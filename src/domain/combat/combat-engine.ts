@@ -17,6 +17,11 @@ import {
   type EvolutionDamageInput,
 } from "./t5-evolution.ts";
 
+import {fateSkills, type Rules, type Cast} from "./part-two-cycle.ts";
+import {partTwoCooldown} from "../skill/glavier-skill-catalog.ts";
+
+// User-selected empirical boss coefficient, not an inferred defense value.
+export const PART_TWO_BOSS_SCALE = 0.46;
 export const DEFENSE_CONSTANT = 6_500;
 // 방어력 상수 6500에서 기준 배율을 만들기 위한 대상 방어력이다.
 export const DEFAULT_TARGET_DEFENSE = 7_830;
@@ -396,6 +401,8 @@ export function calculateCombatStages(
 }
 
 export type SingleSkillCalculationInput = CombatCalculationInput & {
+  partTwo?: Rules;
+  cast?: Cast;
   /** 예상 밸패 전용. 일반 계산 호출은 이 옵션을 전달하지 않는다. */
   expectedBalance?: { additionalCriticalRate: number };
   /** UI/API 원본이 아닌 내부 스냅샷에서 확정한 계산 단계 값. */
@@ -413,6 +420,8 @@ export type SingleSkillCalculationInput = CombatCalculationInput & {
     backAttackSkillDamageMultiplier?: number;
     /** 기본 백어택 피해와 기습의 대가. 백어택 성공 시에만 적용한다. */
     backAttackSuccessDamageMultiplier?: number;
+    /** 2부 백어택은 피해만 증가한다. 기존 세팅은 치적 10%p를 유지한다. */
+    backAttackCriticalRateBonus?: number;
     focusSkillDamageMultiplier?: number;
     flurrySkillDamageMultiplier?: number;
     manaSkillDamageMultiplier?: number;
@@ -433,6 +442,7 @@ export type SingleSkillCalculationInput = CombatCalculationInput & {
     selectedTripodNames?: readonly string[];
     /** 조건부 트라이포드가 시뮬레이션 조건에서 충족됐을 때만 true로 전달한다. */
     includeConditionalTripods?: boolean;
+    damageGemPercent?: number;
     gems?: readonly { type: string; level: number | null }[];
   };
 };
@@ -474,6 +484,13 @@ export type SkillDamageScenarioConditions = {
 };
 
 export type SkillDamageScenarioResult = {
+  rolls?: {
+    reference:number;
+    normal:[number,number];
+    maximized:[number,number];
+    hits: number[];
+    perHit: Array<{reference:number;normal:[number,number];maximized:[number,number];expected:number}>;
+  };
   conditions: SkillDamageScenarioConditions;
   rawCriticalRate: number;
   criticalRate: number;
@@ -486,6 +503,17 @@ export type SkillDamageScenarioResult = {
   expectedCriticalDamage?: number;
   averageDamage: number;
 };
+
+// Relative hit weights only. Do not replace any motion constant or slope.
+// For unknown splits the result remains an aggregate bound and expectation.
+function hitFractions(name:string,tripods:readonly string[]) {
+  if(name==="맹룡난무")
+    return tripods.includes("강인한 타격") ? [0.2/1.75,0.3/1.75,1.25/1.75] : [0.2,0.3,0.5];
+  if(name==="굉열파" && !tripods.includes("공파섬"))
+    return [0.05,0.05,13/60,13/60,13/60,0.25];
+  if(name==="나선창" && tripods.includes("어깨 치기")) return [0.45/1.45,1/1.45];
+  return [1];
+}
 
 function selectedTripodEffects(
   skill: GlavierSkillData,
@@ -526,7 +554,10 @@ function selectedTripodEffects(
 export function calculateSingleSkillDamage(
   input: SingleSkillCalculationInput,
 ): SingleSkillCalculationResult {
+  const rules = input.partTwo;
+  if (rules) input = {...input,evolutionContext:undefined,leapEffects:undefined};
   const skill = GLAVIER_SKILL_BY_NAME[input.skill.name];
+  const names = input.skill.selectedTripodNames ?? [];
   if (!skill) throw new Error(`알 수 없는 스킬입니다: ${input.skill.name}`);
   const level = input.skill.level;
   if (!Number.isInteger(level) || level < 1 || level > 14)
@@ -534,7 +565,7 @@ export function calculateSingleSkillDamage(
 
   const { selected, pending } = selectedTripodEffects(
     skill,
-    input.skill.selectedTripodNames ?? [],
+    rules && !rules.boss ? names.filter(name=>name!=="약점 포착") : names,
     input.skill.includeConditionalTripods === true,
   );
   const comboTripodBySkill: Record<string, string> = {
@@ -566,7 +597,7 @@ export function calculateSingleSkillDamage(
     isAwakeningSkill
       ? (input.leapEffects?.find((effect) => effect.name === name)?.level ?? 0)
       : 0;
-  const piercingFinisherLevel = skill.name === "적룡필살" ? leapLevel("관통 필살") : 0;
+  const piercingFinisherLevel = skill.name === "적룡필살" ? (rules ? Number(names.includes("관통 필살")) * 3 : leapLevel("관통 필살")) : 0;
   const forcedCriticalTripod: Record<string, string> = {
     사두룡격: "그림자 찌르기",
     굉열파: "파괴하는 창",
@@ -651,6 +682,7 @@ export function calculateSingleSkillDamage(
     ...input,
     effects: [...criticalEffects, ...enlightenmentEffects],
   }).applied;
+  if (rules?.boss) combat.stages.defenseMultiplier = rules.bossScale ?? PART_TWO_BOSS_SCALE;
   const snapshot = input.snapshot;
   if (snapshot) {
     const stages = combat.stages;
@@ -679,6 +711,7 @@ export function calculateSingleSkillDamage(
     } else if (snapshot.outgoingDamageMultiplier !== undefined) {
       stages.outgoingDamageMultiplier = snapshot.outgoingDamageMultiplier;
     }
+    if (rules) stages.criticalOutgoingMultiplier *= rules.critical;
     stages.criticalMultiplier =
       1 -
       stages.criticalRate +
@@ -712,7 +745,9 @@ export function calculateSingleSkillDamage(
   const tripodDamageMultiplier = selected
     .filter((effect) => effect.effectType === "대미지 배율")
     .reduce((product, effect) => product * (effect.appliedMultiplier ?? 1), 1);
-  const gemDamageMultiplier = (input.skill.gems ?? [])
+  const gemDamageMultiplier = rules && isAwakeningSkill ? 1 : input.skill.damageGemPercent !== undefined
+    ? 1 + input.skill.damageGemPercent / 100
+    : (input.skill.gems ?? [])
     .filter((gem) => gem.type === "겁화" || gem.type === "멸화")
     .reduce((product, gem) => {
       const levelValues = gemDamageValues[
@@ -720,7 +755,12 @@ export function calculateSingleSkillDamage(
       ] as Record<string, number> | undefined;
       return product * (1 + (levelValues?.[String(gem.level ?? 0)] ?? 0));
     }, 1);
-  const awakeningDamageMultiplier = isAwakeningSkill
+  if (rules && !snapshot) combat.stages.criticalOutgoingMultiplier *= rules.critical;
+  // 맹룡난무 tooltip splits damage 20/30/50, so only half receives +150%.
+  const hyperBonus = skill.name==="적룡필살"
+    ? piercingFinisherLevel ? 1.2 : names.includes("내지르기") ? 1.75 : 1
+    : names.includes("강인한 타격") ? 1.75 : rules?.gauge && names.includes("최후의 판단") ? 1.9 : 1;
+  const awakeningDamageMultiplier = rules ? (isAwakeningSkill ? 1.15*hyperBonus : 1) : isAwakeningSkill
     ? (1 + leapLevel("풀려난 힘") * 0.03) *
       (skill.name === "적룡필살"
         ? (piercingFinisherLevel > 0 ? ([0.9, 1.05, 1.2][piercingFinisherLevel - 1] ?? 1.2) : 1) *
@@ -732,7 +772,7 @@ export function calculateSingleSkillDamage(
         : 1)
     : 1;
   const rawSkillCriticalRate =
-    input.base.criticalRate +
+    input.base.criticalRate + (input.cast?.critDelta ?? 0) +
     sumBucket(appliedSkillEffects, "criticalRate") +
     arkGridOrder.criticalRateBonus;
   combat.stages.criticalRate = Math.min(1, Math.max(0, rawSkillCriticalRate));
@@ -802,7 +842,7 @@ export function calculateSingleSkillDamage(
     ? (input.snapshot?.backAttackSkillDamageMultiplier ?? 1)
     : 1;
   const backAttackSuccessScale = skill.tags.backAttack
-    ? (input.snapshot?.backAttackSuccessDamageMultiplier ?? 1)
+    ? (rules ? 1.05*rules.back : (input.snapshot?.backAttackSuccessDamageMultiplier ?? 1))
     : 1;
   const focusSkillScale = skill.tags.focus
     ? (input.snapshot?.focusSkillDamageMultiplier ?? 1)
@@ -811,7 +851,7 @@ export function calculateSingleSkillDamage(
     ? (input.snapshot?.flurrySkillDamageMultiplier ?? 1)
     : 1;
   const manaSkillScale = skill.tags.mana
-    ? (input.snapshot?.manaSkillDamageMultiplier ?? 1)
+    ? (rules?.mana ?? input.snapshot?.manaSkillDamageMultiplier ?? 1)
     : 1;
   const holdingCastingSkillScale = skill.tags.holdingOrCasting
     ? (input.snapshot?.holdingCastingSkillDamageMultiplier ?? 1)
@@ -827,10 +867,16 @@ export function calculateSingleSkillDamage(
     (skill.tags.flurry && enlightenmentLevel("절제") > 0 ? 1.6 : 1) *
     (skill.tags.flurry ? 1 + enlightenmentLevel("전환 난무") * 0.007 : 1) *
     (skill.tags.focus ? 1 + enlightenmentLevel("강력한 찌르기") * 0.012 : 1) *
+    // The legacy coefficient predates the transfer of the +200% passive to base damage.
     (skill.name === "연가비기"
-      ? 1 + Math.max(0, enlightenmentLevel("연가비기") - 1)
+      ? (rules ? rules.yeongaSecret : 1 + Math.max(0, enlightenmentLevel("연가비기") - 1))
       : 1);
-  const skillTypeDamageMultiplier =
+  const breakthrough = !rules ? 1
+    : ["사두룡격","굉열파","적룡포"].includes(skill.name) ? rules.strikeDamage
+    : skill.name==="유성강천" && names.includes("화력 조절") ? rules.meteorDamage
+    : 1;
+  const raidCaptain = rules ? 1 + Math.min(40,Math.max(0,rules.moveSpeed-100))*rules.speedRate/100 : 1;
+  const skillTypeDamageMultiplier = breakthrough * raidCaptain *
     focusSkillScale *
     flurrySkillScale *
     manaSkillScale *
@@ -840,7 +886,7 @@ export function calculateSingleSkillDamage(
     arkGridOrder.damageMultiplier;
   const yeongaSimGongLevel = enlightenmentLevel("연가심공");
   const yeongaDefinition = enlightenmentSkillEffects["연가심공"];
-  const yeongaSimGongMultiplier =
+  const yeongaSimGongMultiplier = rules ? (rules.yeonga && rules.gauge ? 1.75 : 1) :
     1 + (yeongaSimGongLevel * yeongaDefinition.damagePerLevelPercent) / 100;
   const bluntSpikesCriticalCap = bluntSpikesLevel > 0 ? 0.8 : 1;
   const scenarioBackAttackValues = skill.tags.backAttack
@@ -855,7 +901,9 @@ export function calculateSingleSkillDamage(
           rawSkillCriticalRate +
           (input.expectedBalance?.additionalCriticalRate ?? 0) +
           (azureDragonBuff ? 0.2 : 0) +
-          (effectiveBackAttack && skill.tags.backAttack ? 0.1 : 0);
+          (effectiveBackAttack && skill.tags.backAttack
+            ? rules ? 0 : (snapshot?.backAttackCriticalRateBonus ?? 0.1)
+            : 0);
         const criticalRate = Math.min(
           forcedCritical ? 1 : bluntSpikesCriticalCap,
           Math.max(0, rawCriticalRate),
@@ -873,7 +921,12 @@ export function calculateSingleSkillDamage(
           gemDamageMultiplier *
           (1 + scenarioEvolutionDamageRate) *
           awakeningDamageMultiplier;
-        const baseDamage =
+        const triggered = rules && yeongaSimGong && rules.yeonga && rules.gauge && rules.focus>=14;
+        const marked = fateSkills.has(skill.name);
+        const fate = input.cast?.fate ?? (triggered && rules.red>=17 && marked);
+        const weakness = input.cast?.weakness ?? (rules?.weakness || (triggered && rules.red>=14));
+        const criticalScale = combat.stages.criticalOutgoingMultiplier * (weakness ? 1.08 : 1);
+        const baseDamage = (fate && rules ? rules.fateDamage : 1) *
           scenarioSkillBaseDamage *
           nonCriticalScale *
           backAttackSkillScale *
@@ -886,19 +939,19 @@ export function calculateSingleSkillDamage(
         const maximumDamage =
           nonCriticalDamage *
           combat.stages.criticalDamageMultiplier *
-          combat.stages.criticalOutgoingMultiplier;
+          criticalScale;
         const criticalExpectedMultiplier =
           1 -
           hitCriticalRate +
           hitCriticalRate *
             combat.stages.criticalDamageMultiplier *
-            combat.stages.criticalOutgoingMultiplier;
+            criticalScale;
         const extraCriticalCount = bluntSpikesLevel > 0 || forcedCritical
           ? 0
           : Math.max(0, rawCriticalRate - 1);
         const extraCriticalDamage =
           (combat.stages.criticalDamageMultiplier - 1) *
-          combat.stages.criticalOutgoingMultiplier;
+          criticalScale;
         const slamEvolutionRate = ironSlam && input.evolutionContext
           ? evolutionDamageRate({ ...input.evolutionContext, criticalRate: 0, skillName: skill.name })
           : 0;
@@ -906,6 +959,23 @@ export function calculateSingleSkillDamage(
           ? maximumDamage / (1 + scenarioEvolutionDamageRate) *
             (1 + slamEvolutionRate) * (1 + Math.max(0, rawCriticalRate) * 0.6)
           : 0;
+        const reference = maximumDamage + slamDamage + nonCriticalDamage *
+            Math.ceil(extraCriticalCount) * Math.max(0, extraCriticalDamage);
+        const weights = hitFractions(skill.name,names);
+        // Independent per-hit rolls. Do not sample once for an entire cast.
+        const expected = slamDamage + nonCriticalDamage *
+          (criticalExpectedMultiplier + extraCriticalCount * extraCriticalDamage);
+        // The expected sum is independent of the split between hits. In
+        // particular, a skill with unknown hit weights still has a valid mean.
+        const mean = rules
+          ? (rules.minimum + 1.05) / 2 + rules.probability * (0.2 + 0.5) / 2
+          : 1;
+        const perHit = rules ? weights.map((weight)=>{
+          const damage=reference*weight;
+          const normal:[number,number]=[damage*rules.minimum,damage*1.05];
+          const maximized:[number,number]=[damage*(rules.minimum+0.2),damage*1.55];
+          return {reference:damage,normal,maximized,expected:expected*weight*mean};
+        }) : [];
         scenarios.push({
           conditions: { azureDragonBuff, backAttack, yeongaSimGong },
           rawCriticalRate,
@@ -917,12 +987,16 @@ export function calculateSingleSkillDamage(
             ? backAttackSuccessScale
             : 1,
           nonCriticalDamage: nonCriticalDamage + slamDamage,
-          maximumDamage: maximumDamage + slamDamage + nonCriticalDamage *
-            Math.ceil(extraCriticalCount) * Math.max(0, extraCriticalDamage),
+          rolls: rules ? {
+            reference,
+            normal:[reference*rules.minimum,reference*1.05],
+            maximized:[reference*(rules.minimum+0.2),reference*1.55],
+            hits: perHit.map(hit=>hit.reference),perHit,
+          } : undefined,
+          maximumDamage: rules ? reference*(rules.probability>0 ? 1.55 : 1.05) : reference,
           expectedCriticalDamage: maximumDamage + slamDamage + nonCriticalDamage *
             extraCriticalCount * extraCriticalDamage,
-          averageDamage: slamDamage + nonCriticalDamage *
-            (criticalExpectedMultiplier + extraCriticalCount * extraCriticalDamage),
+          averageDamage: expected * mean,
         });
       }
     }
@@ -943,7 +1017,7 @@ export function calculateSingleSkillDamage(
       code: skill.code,
       operationType: effectiveOperationType,
       tags: skill.tags,
-      baseCooldownSeconds: skill.baseCooldownSeconds,
+      baseCooldownSeconds: rules ? partTwoCooldown(skill.name,skill.baseCooldownSeconds) : skill.baseCooldownSeconds,
     },
     level,
     motionConstant,

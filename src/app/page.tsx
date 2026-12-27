@@ -1,5 +1,13 @@
 "use client";
 
+import { loadAttackSettings, saveAttackSettings } from "@/lib/attack-settings";
+import { calculatePartTwo } from "@/domain/combat/part-two";
+import { PartTwoPanel } from "./part-two-panel";
+import { BattleEditor, GrowthEditor, ResultRail, CycleReport } from "./battle-editor";
+import { createRotation, type Cast } from "@/domain/combat/part-two-cycle";
+import { hyperTripods } from "@/domain/skill/glavier-skill-catalog";
+import { SIMULATOR_PREFIX } from "@/lib/simulator-storage";
+import { readDraft, writeDraft } from "@/lib/character-storage";
 import packageJson from "../../package.json";
 import {
   type ChangeEvent,
@@ -10,7 +18,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
+import { changeCombatStyle, fixedPassives, supportsStyleSkill } from "@/domain/combat/part-two-style";
+import { canEquipGem } from "@/domain/combat/part-two-loadout";
 import {
   mapCharacterResponse,
   type CharacterProfile,
@@ -69,12 +78,6 @@ import {
   resolveGlavierSkillCooldown,
 } from "@/domain/skill/glavier-skill-catalog";
 import { createInternalGearSnapshot } from "@/domain/combat/internal-gear-snapshot";
-import {
-  runCombatSimulations,
-  resolveSimulationInputDelay,
-  SUPPORTED_SIMULATION_SKILLS,
-  type SimulationPlayerLevel,
-} from "@/domain/simulation/combat-simulation";
 import {
   createAdditionalDamageSnapshot,
   createSpecificTypeDamageSnapshot,
@@ -666,7 +669,7 @@ function parseDpsScreenshotSkillRatios(
 }
 
 type MainMenu = "simulation" | "api" | "notice" | "guide" | "bug";
-type SimulationTab = "아크 패시브&사이클" | "기본 장비" | "시뮬레이션";
+type SimulationTab = "아크 패시브&사이클" | "기본 장비";
 type CycleSection =
   | "encounter"
   | "repeat-flurry"
@@ -793,6 +796,7 @@ type SavedSettingComparisonSummary = {
   averageCooldownRate: number;
 };
 type SavedSettingSnapshot = {
+  alternateStyle?: SavedSettingSnapshot;
   version?: 2;
   character: CharacterProfile;
   gems: GemProfile[];
@@ -1205,6 +1209,39 @@ function buildUnifiedCombatSnapshot(
   attackMoveSpeedSynergyValue = "",
 ) {
   const classEngraving = glavierClassEngraving(character);
+  if (character.partTwo) {
+    const common = calculatePartTwo(character, gems, banquetBuff);
+    const criticalRate = common.crit / 100 +
+      (criticalRateSynergyEnabled ? Math.min(30, Math.max(0, Number(criticalRateSynergyValue))) / 100 : 0);
+    const buff = (supportRageBuff ? 9 : 0) + (banquetBuff ? 5 : 0) +
+      (attackMoveSpeedSynergyEnabled ? Math.min(30, Math.max(0, Number(attackMoveSpeedSynergyValue))) : 0);
+    const combatAttributes = Object.fromEntries(
+      Object.entries(common.attributes).map(([key,value]) => [key,{internalTotal:value ?? 0}]),
+    );
+    return {
+      partTwo: common,
+      combatAttributes,
+      finalAttackPower: common.attack ?? 0,
+      finalAttackPowerSnapshot: { total: common.attack ?? 0 },
+      criticalRate,
+      criticalRateSnapshot: { total: criticalRate },
+      criticalDamageMultiplier: common.critDamage / 100,
+      criticalOutgoingMultiplier: 1,
+      additionalDamageSnapshot: { total: common.additional },
+      specificTypeDamageSnapshot: { total: common.species ?? 0 },
+      cardAttributeDamageSnapshot: { totalMultiplier: (1 + (common.card ?? 0) / 100) * (vulnerableAttribute ? 1.1 : 1) },
+      enemyDamageSnapshot: { totalMultiplier: common.enemyMultiplier },
+      backAttackDamageSnapshot: createBackAttackDamageSnapshot([]),
+      conditionalSkillDamageSnapshot: createConditionalSkillDamageSnapshot({engravings: [], stoneEffects: []}),
+      attackSpeedPercent: character.partTwo.attackSpeed ?? common.attackSpeed + buff + (blessingFood ? 3 : 0),
+      moveSpeedPercent: character.partTwo.moveSpeed ?? common.moveSpeed + buff + (wineFood ? 3 : 0),
+      targetDefense: DEFAULT_TARGET_DEFENSE,
+      defenseReductionRate: 0,
+      incomingDamageMultiplier: 1,
+
+      ...common.skillModifiers,
+    };
+  }
   const attributes = character.initialCombatAttributes
     ? createCurrentCombatAttributeSnapshots({
         baseline: character.initialCombatAttributes,
@@ -1347,6 +1384,7 @@ function buildUnifiedCombatSnapshot(
     );
   }, 0);
   return {
+    partTwo: null,
     combatAttributes: attributes,
     internalGearSnapshot,
     combatStatsSnapshot: combatStats,
@@ -1491,7 +1529,6 @@ const errors: Record<number, string> = {
 const simTabs: SimulationTab[] = [
   "아크 패시브&사이클",
   "기본 장비",
-  "시뮬레이션",
 ];
 const siteNotices = [
   {
@@ -1501,7 +1538,7 @@ const siteNotices = [
     items: [
       "치적 100%를 넘는 구간의 다중 치명타와 뭉툭한 가시의 새 피해 전환 규칙을 반영했습니다.",
       "창술사 트라이포드와 관통 필살의 확정 치명타 및 치적 피해 환산, 연가 창식 14p의 집중 스킬 피해 7%를 반영했습니다.",
-      "전투 시뮬레이션에서 섬광구슬 가동률에 따른 치명타율과 피해를 반영합니다.",
+      "전투 시뮬레이션 탭을 종료했습니다. 아크 패시브&사이클에서 예상 DPS를 확인할 수 있습니다.",
     ],
   },
   {
@@ -1658,8 +1695,8 @@ const sortedSiteNotices = [...siteNotices].sort((left, right) => {
   }
   return 0;
 });
-const SAVED_SETTINGS_KEY = "glavier-dps-simulator:saved-settings";
-const USER_CYCLE_PRESETS_KEY = "glavier-dps-simulator:user-cycle-presets";
+const SAVED_SETTINGS_KEY = SIMULATOR_PREFIX + "saved-settings";
+const USER_CYCLE_PRESETS_KEY = SIMULATOR_PREFIX + "user-cycle-presets";
 const API_KEY_STORAGE_KEY = "glavier-dps-simulator:lostark-api-key";
 const gearGrades = ["결단", "전율"] as const;
 const esterWeaponGrades = ["참월 : 의"] as const;
@@ -1714,6 +1751,7 @@ function gemDisplayIcon(
   return gemIconFor(type, level) ?? gem.icon;
 }
 function normalizeGem(gem: GemProfile): GemProfile {
+  if (gem.slot) return gem;
   const level = Math.max(6, Math.min(10, gem.level ?? 10));
   const cooldown = /재사용 대기시간|쿨타임/.test(gem.effect ?? "");
   const type =
@@ -2816,6 +2854,7 @@ function GemBoard({
   );
 }
 function SkillEditorV2({
+  partTwo,
   skill,
   gems,
   calculation,
@@ -2825,6 +2864,7 @@ function SkillEditorV2({
   onRemoveGem,
   onAddGem,
 }: {
+  partTwo: boolean;
   skill: SkillProfile;
   gems: GemProfile[];
   calculation?: SingleSkillCalculationResult;
@@ -2905,7 +2945,7 @@ function SkillEditorV2({
   );
   const backAttackDisplayScenario =
     defaultBackAttackScenario ?? defaultScenario;
-  const displayGemTypes =
+  const displayGemTypes = partTwo ? [] :
     skill.name === "맹룡난무" || skill.name === "적룡필살"
       ? []
       : ["겁화", "작열"];
@@ -3009,6 +3049,11 @@ function SkillEditorV2({
         })}
       </div>
       <div className="skill-gem-inline">
+        {partTwo ? gems.map((gem) => (
+          <span key={gem.id} title={gem.effect ?? "수치 미확인"}>
+            {gem.slot} Lv.{gem.level ?? "?"}
+          </span>
+        )) : null}
         {displayGemTypes.map((type) => {
           const gem = gems.find((candidate) => candidate.type === type);
           return gem ? (
@@ -4040,6 +4085,13 @@ function InternalGearSnapshotDebug({
   }[];
   onExportJson?: () => void;
 }) {
+  if (snapshot.partTwo) {
+    return (
+      <button type="button" className="debug-json-export-button" onClick={onExportJson}>
+        2부 입력 및 추정 결과 JSON 추출
+      </button>
+    );
+  }
   const format = (value: number | null, suffix = "") =>
     value === null ? "미등록" : value.toLocaleString() + suffix;
   return (
@@ -4458,6 +4510,10 @@ export default function Home() {
   const [flashOrbUptime, setFlashOrbUptime] = useState("36.41");
   const [dopingPanelLeft, setDopingPanelLeft] = useState<number | null>(null);
   const [menu, setMenu] = useState<MainMenu>("simulation");
+  const alternateStyle = useRef<SavedSettingSnapshot | undefined>(undefined);
+  const [screen,setScreen]=useState("전투 세팅");
+  const [selectedName,selectName]=useState("적룡포");
+  const [baseline,setBaseline]=useState<SavedSettingSnapshot|null>(null);
   const [tab, setTab] = useState<SimulationTab>("아크 패시브&사이클");
   const [apiKey, setApiKey] = useState("");
   const [rememberApiKey, setRememberApiKey] = useState(false);
@@ -4481,14 +4537,6 @@ export default function Home() {
   const [cycleSkill, setCycleSkill] = useState("");
   const [cycleSection, setCycleSection] = useState<CycleSection>("repeat-flurry");
   const [cyclePresetId, setCyclePresetId] = useState("");
-  const [simulationDuration, setSimulationDuration] = useState("700");
-  const [simulationPlayerLevel, setSimulationPlayerLevel] =
-    useState<SimulationPlayerLevel>(85);
-  const [simulationFinisherThreshold, setSimulationFinisherThreshold] =
-    useState("8");
-  const [simulationRuns, setSimulationRuns] = useState("50");
-  const [simulationRunning, setSimulationRunning] = useState(false);
-  const [simulationResult, setSimulationResult] = useState<ReturnType<typeof runCombatSimulations> | null>(null);
   const [userCyclePresets, setUserCyclePresets] = useState<UserCyclePreset[]>(
     [],
   );
@@ -4499,8 +4547,7 @@ export default function Home() {
   const arkPassivePanelRef = useRef<HTMLDivElement | null>(null);
   const cycleBuilderPanelRef = useRef<HTMLElement | null>(null);
   const dopingPanelRef = useRef<HTMLElement | null>(null);
-  const dopingInlineRef = useRef<HTMLDivElement | null>(null);
-  const [dopingInline, setDopingInline] = useState(false);
+  const [dopingInline, setDopingInline] = useState(true);
   const [cyclePanelLeft, setCyclePanelLeft] = useState<number | null>(null);
   const dpsScreenshotInputRef = useRef<HTMLInputElement>(null);
   const [dpsScreenshotStatus, setDpsScreenshotStatus] = useState("");
@@ -4625,7 +4672,7 @@ export default function Home() {
   );
   const braceletFreeSnapshot = useMemo(
     () =>
-      character
+      character && !character.partTwo
         ? buildUnifiedCombatSnapshot(
             {
               ...character,
@@ -4668,7 +4715,7 @@ export default function Home() {
   );
   const braceletFreeFlashOrbSnapshot = useMemo(
     () =>
-      character && flashOrbCriticalRate > 0
+      character && !character.partTwo && flashOrbCriticalRate > 0
         ? buildUnifiedCombatSnapshot(
             {
               ...character,
@@ -4710,7 +4757,24 @@ export default function Home() {
       attackMoveSpeedSynergyValue,
     ],
   );
+  useEffect(() => {
+    if (!character?.partTwo) return;
+    try {
+      saveAttackSettings(character.name, character.partTwo);
+    } catch {
+      setMessage("동료·아제나 설정을 브라우저에 저장하지 못했습니다.");
+    }
+  }, [character?.name, character?.partTwo]);
+
   function applyProfile(profile: CharacterProfile) {
+    alternateStyle.current = undefined;
+    setScreen("전투 세팅");
+    setBaseline(current=>current?.character.name===profile.name ? current : null);
+    automaticCycleKeyRef.current=null;
+    if (profile.partTwo) {
+      setSupportRageBuff(false);
+      setBanquetBuff(false);
+    }
     const profileWithClassSkill = ensureJeoljeYeongaSkill(profile);
     const cleanProfile = {
       ...profileWithClassSkill,
@@ -4732,16 +4796,21 @@ export default function Home() {
         ),
       },
     };
-    cleanProfile.initialCriticalStat = {
-      evolutionT1Level:
-        cleanProfile.arkPassive.evolution.find(
-          (effect) => effect.name === "치명",
-        )?.level ?? 0,
-      braceletStat: criticalBraceletStat(cleanProfile),
-    };
-    cleanProfile.initialCombatAttributes = createCombatAttributeSnapshots(
-      combatAttributeInput(cleanProfile),
-    );
+    if (!cleanProfile.partTwo) {
+      cleanProfile.initialCriticalStat = {
+        evolutionT1Level:
+          cleanProfile.arkPassive.evolution.find(
+            (effect) => effect.name === "치명",
+          )?.level ?? 0,
+        braceletStat: criticalBraceletStat(cleanProfile),
+      };
+      cleanProfile.initialCombatAttributes = createCombatAttributeSnapshots(
+        combatAttributeInput(cleanProfile),
+      );
+    }
+    if (cleanProfile.partTwo) {
+      cleanProfile.partTwo = { ...cleanProfile.partTwo, ...loadAttackSettings(cleanProfile.name) };
+    }
     setCharacter(cleanProfile);
     setCharacterName(cleanProfile.name);
     automaticCycleKeyRef.current = null;
@@ -4751,19 +4820,23 @@ export default function Home() {
     setVisibleSkillIds(
       cleanProfile.skills
         .filter(
-          (skill) => skill.level >= 2 || alwaysVisibleSkills.has(skill.name),
+          (skill) => skill.level >= 2 || alwaysVisibleSkills.has(skill.name) || skill.name === "연가비기",
         )
         .map((skill) => skill.id),
     );
-    setStoneEffects(initialStoneEffects(cleanProfile));
+    setStoneEffects(cleanProfile.partTwo ? [] : initialStoneEffects(cleanProfile));
     setAvatarGrades(initialAvatarGrades(cleanProfile));
     setGemMessage("");
   }
   useEffect(() => {
     loadLatestCharacter()
-      .then((stored) => {
+      .then(async (stored) => {
         if (stored) {
-          applyProfile(stored.source);
+          const draft = await readDraft<SavedSettingSnapshot>(stored.source.name).catch(() => null);
+          if (draft?.current?.character?.partTwo && draft?.baseline?.character?.partTwo) {
+            setBaseline(draft.baseline);
+            restoreSnapshot(draft.current);
+          } else applyProfile(stored.source);
           setMessage(`${stored.source.name}의 저장된 정보를 복원했습니다.`);
         }
       })
@@ -4772,7 +4845,10 @@ export default function Home() {
   useEffect(() => {
     try {
       const saved = localStorage.getItem(SAVED_SETTINGS_KEY);
-      if (saved) setSavedSettings(JSON.parse(saved) as SavedSetting[]);
+      if (saved) {
+        const settings: SavedSetting[] = JSON.parse(saved);
+        setSavedSettings(settings.filter((setting) => setting?.snapshot?.character?.partTwo));
+      }
     } catch {
       /* 복원 실패는 무시한다. */
     }
@@ -4804,15 +4880,15 @@ export default function Home() {
   const arkGridShorthand = character
     ? deriveGridShorthand(character.arkGrid.cores, classEngraving)
     : null;
-  const hasYeongaChangshikCore = Boolean(
-    character?.arkGrid.cores.some((core) => core.name === "연가 창식"),
-  );
   const excludesScreenshotCooldownRatio =
     classEngraving === "절정" && arkGridShorthand === "222";
   const isClassSkillVisible = (skill: SkillProfile) =>
-    classEngraving === "절제" && skill.name === "연가비기";
+    !character?.partTwo && classEngraving === "절제" && skill.name === "연가비기";
+  const styleSkills = character?.skills.filter((skill) =>
+    !character.partTwo || supportsStyleSkill(skill.name, classEngraving),
+  ) ?? [];
   const visibleSkills =
-    character?.skills.filter(
+    styleSkills.filter(
       (skill) => visibleSkillIds.includes(skill.id) || isClassSkillVisible(skill),
     ) ?? [];
   // 사이클 선택지는 현재 스킬 영역에 실제로 노출된 스킬과 완전히 같은 목록을 쓴다.
@@ -4871,6 +4947,10 @@ export default function Home() {
     }
   }, []);
   useEffect(() => {
+    if (character?.partTwo) {
+      cycleBuilderPanelRef.current?.style.removeProperty("height");
+      return;
+    }
     const arkPanel = arkPassivePanelRef.current;
     const cyclePanel = cycleBuilderPanelRef.current;
     if (!arkPanel || !cyclePanel || tab !== "아크 패시브&사이클") return;
@@ -4957,7 +5037,7 @@ export default function Home() {
     setDraggedCycleIndex(null);
     setCycleBuilderMode(nextMode);
   }
-  const commonCooldownReductionPercent =
+  const commonCooldownReductionPercent = sharedCombatSnapshot?.partTwo?.cooldown ?? (
     character && sharedCombatSnapshot
       ? commonCooldownReductionRate({
           swiftness:
@@ -4965,11 +5045,11 @@ export default function Home() {
           evolution: character.arkPassive.evolution,
           bracelet: character.equipment.find((item) => item.slot === "팔찌"),
         }) * 100
-      : 0;
-  const hasBluntEdge = character?.arkPassive.evolution.some(
+      : 0);
+  const hasBluntEdge = character?.partTwo ? false : character?.arkPassive.evolution.some(
     (effect) => effect.name === "뭉툭한 가시" && (effect.level ?? 0) > 0,
   ) ?? false;
-  const hasManaFurnace = character?.arkPassive.evolution.some(
+  const hasManaFurnace = character?.partTwo ? false : character?.arkPassive.evolution.some(
     (effect) => effect.name === "마나 용광로" && (effect.level ?? 0) > 0,
   ) ?? false;
   const cyclePresets = createCyclePresets(
@@ -4978,10 +5058,12 @@ export default function Home() {
     hasBluntEdge,
     hasManaFurnace,
     visibleSkills,
-  );
+  ).map(preset=>character?.partTwo ? {
+    ...preset,label:preset.label.replace(/\s*\((마용|뭉가)\)/g,""),
+  }:preset);
   const automaticCyclePreset =
     classEngraving === "절제"
-      ? cyclePresets.find((preset) => preset.id === `jeolje-${arkGridShorthand}-count`) ?? null
+      ? cyclePresets.find((preset) => preset.id === `jeolje-${arkGridShorthand}-count`) ?? cyclePresets[0] ?? null
       : classEngraving === "절정"
         ? cyclePresets.find(
             (preset) =>
@@ -4989,7 +5071,7 @@ export default function Home() {
               (hasManaFurnace && arkGridShorthand === "333" && preset.id === "jeoljeong-mana") ||
               (hasBluntEdge && preset.id === "jeoljeong-blunt") ||
               (!hasBluntEdge && ["113", "111", "122"].includes(arkGridShorthand ?? "") && preset.id === "jeoljeong-blunt"),
-          ) ?? null
+          ) ?? (character?.simulatedStyle === "절정" ? cyclePresets[0] : null)
         : null;
   const availableCyclePresets: CyclePreset[] = [
     ...cyclePresets,
@@ -5011,7 +5093,7 @@ export default function Home() {
   const azureDragonCycleIcon =
     visibleSkills.find((skill) => skill.name === "청룡진")?.icon ?? null;
   const yeongaSimGongCycleIcon =
-    character?.arkPassive.enlightenment.find(
+    (character?.arkPassive.styles ?? character?.arkPassive.enlightenment)?.find(
       (effect) => effect.name === "연가심공",
     )?.icon ?? null;
   const addableSkills =
@@ -5027,14 +5109,14 @@ export default function Home() {
     simulationSnapshot: NonNullable<typeof sharedCombatSnapshot>,
     includeBracelet = true,
   ) => {
-    if (!character) return null;
+    if (!character || simulationSnapshot.partTwo?.attack === null) return null;
     const evolutionRank =
-      character.arkPassive.points.find((point) => point.name === "진화")
+      simulationSnapshot.partTwo ? null : character.arkPassive.points.find((point) => point.name === "진화")
         ?.rank ?? null;
-    const evolutionLevel = (name: string) =>
+    const evolutionLevel = (name: string) => simulationSnapshot.partTwo ? 0 :
       character.arkPassive.evolution.find((effect) => effect.name === name)
         ?.level ?? 0;
-    const braceletCooldownIncrease = includeBracelet
+    const braceletCooldownIncrease = includeBracelet && !simulationSnapshot.partTwo
       ? braceletCooldownIncreaseRate(
           character.equipment.find((item) => item.slot === "팔찌"),
         )
@@ -5044,13 +5126,16 @@ export default function Home() {
         if (!GLAVIER_SKILL_BY_NAME[skill.name]) return [];
         const effectiveSkillLevel = FIXED_LEVEL_ONE_SKILLS.has(skill.name)
           ? 1
-          : skill.level;
-        const selectedTripodNames = activeTripodNamesForSkill({
+          : Math.max(1,skill.level);
+        const v11 = simulationSnapshot.partTwo;
+        const selectedTripodNames = v11 && hyperTripods[skill.name] ? skill.tripods.slice(0,1).map(t=>t.name) : activeTripodNamesForSkill({
           ...skill,
           level: effectiveSkillLevel,
         });
         const skillGems = gems.filter((gem) => gem.skill === skill.name);
-        const calculation = calculateSingleSkillDamage({
+        const resolveCast = (cast?:Cast) => calculateSingleSkillDamage({
+          partTwo:v11 ? {...v11.combatRules,moveSpeed:simulationSnapshot.moveSpeedPercent} : undefined,
+          cast,
           base: {
             primaryStat: 6,
             weaponAttack: simulationSnapshot.finalAttackPower ** 2,
@@ -5091,6 +5176,8 @@ export default function Home() {
               simulationSnapshot.backAttackDamageSnapshot.skillMultiplier,
             backAttackSuccessDamageMultiplier:
               simulationSnapshot.backAttackDamageSnapshot.successMultiplier,
+            backAttackCriticalRateBonus:
+              simulationSnapshot.partTwo?.skillModifiers.backAttackCriticalRateBonus,
             focusSkillDamageMultiplier:
               simulationSnapshot.focusSkillDamageMultiplier,
             flurrySkillDamageMultiplier:
@@ -5107,7 +5194,7 @@ export default function Home() {
             arkGridOrderSkillEffects:
               simulationSnapshot.arkGridOrderSkillEffects,
           },
-          evolutionContext: {
+          evolutionContext: simulationSnapshot.partTwo ? undefined : {
             evolution: character.arkPassive.evolution,
             enlightenment: character.arkPassive.enlightenment,
             evolutionRank,
@@ -5115,15 +5202,18 @@ export default function Home() {
             moveSpeedPercent: simulationSnapshot.moveSpeedPercent,
             supportRageBuff,
           },
-          leapEffects: character.arkPassive.leap,
+          leapEffects: v11 ? undefined : character.arkPassive.leap,
           skill: {
             name: skill.name,
             level: effectiveSkillLevel,
             selectedTripodNames,
-            gems: skillGems,
+            gems: simulationSnapshot.partTwo ? [] : skillGems,
+            damageGemPercent: simulationSnapshot.partTwo?.skillGems[skill.name]?.damage,
           },
         });
+        const calculation = resolveCast();
         const baseCooldown = resolveGlavierSkillCooldown({
+          partTwo:!!v11,
           skillName: skill.name,
           selectedTripodNames,
         });
@@ -5133,7 +5223,7 @@ export default function Home() {
               evolutionLevel("무한한 마력")) *
             0.07
           : 0;
-        const awakeningCooldownReduction =
+        const awakeningCooldownReduction = v11 ? 0 :
           skill.name === "맹룡난무" || skill.name === "적룡필살"
             ? (character.arkPassive.leap.find(
                 (effect) => effect.name === "잠재력 해방",
@@ -5146,8 +5236,12 @@ export default function Home() {
                 baseCooldown.cooldownSeconds +
                   calculation.arkGridOrder.cooldownFlatSeconds,
                 [
-                  cooldownGemReductionRate(skillGems),
-                  simulationSnapshot.combatAttributes["신속"].internalTotal *
+                  simulationSnapshot.partTwo
+                    ? (simulationSnapshot.partTwo.skillGems[skill.name]?.cooldown ?? 0) / 100
+                    : cooldownGemReductionRate(skillGems),
+                  simulationSnapshot.partTwo
+                    ? simulationSnapshot.partTwo.cooldown / 100
+                    : simulationSnapshot.combatAttributes["신속"].internalTotal *
                     0.000215,
                   manaCooldownReduction,
                   evolutionLevel("최적화 훈련") * 0.04,
@@ -5162,7 +5256,7 @@ export default function Home() {
           [
             skill.id,
             {
-              calculation,
+              calculation, resolveCast, selectedTripodNames,
               cooldown,
             },
           ],
@@ -5172,6 +5266,8 @@ export default function Home() {
       string,
       {
         calculation: SingleSkillCalculationResult;
+        resolveCast:(cast?:Cast)=>SingleSkillCalculationResult;
+        selectedTripodNames:string[];
         cooldown: ReturnType<typeof resolveGlavierSkillCooldown>;
       }
     >;
@@ -5332,7 +5428,7 @@ export default function Home() {
       return;
     }
     const available = new Map(
-      character.skills.map((skill) => [skill.name, skill.id]),
+      styleSkills.map((skill) => [skill.name, skill.id]),
     );
     setVisibleSkillIds((current) => [
       ...current,
@@ -5423,7 +5519,11 @@ export default function Home() {
         })),
       ];
       return {
-        entries: [...encounter, ...repeatEntries],
+        entries: [...encounter, ...(character?.partTwo
+          ? Array.from({length:Math.min(1000,Math.ceil(repeatCount))},(_,i)=>
+              [...(i%2 ? flurryOne : flurryTwo), ...focus.map(entry=>({...entry,azureDragon:i%2 ? entry.azureDragon : false}))]
+              .map(entry=>({...entry,useCount:Math.min(1,repeatCount-i)}))).flat()
+          : repeatEntries)],
         seconds: finisherCooldown,
         cpm: targetCpm,
         cycleCount,
@@ -5454,12 +5554,12 @@ export default function Home() {
     return {
       entries: [
         ...encounter,
-        ...repeat.flatMap((entry) =>
+        ...(character?.partTwo ? Array.from({length:repeatCount},()=>repeat).flat() : repeat.flatMap((entry) =>
           Array.from({ length: repeatCount }, (_, index) => ({
             ...entry,
             id: `${entry.id}-repeat-${index}`,
           })),
-        ),
+        )),
         ...trailingFlurry,
       ],
       seconds: baseSeconds * cycleCount,
@@ -5472,7 +5572,9 @@ export default function Home() {
     simulation: typeof unifiedSimulation,
   ) => {
     if (cycleBuilderMode === "sequence") return sequenceDpsCycle?.seconds ?? null;
-    if (!selectedCyclePreset || !simulation) return null;
+    if (!simulation) return null;
+    if (classEngraving === "절제") return selectedCyclePreset?.guidanceSeconds ?? 123;
+    if (!selectedCyclePreset) return null;
     if (
       selectedCyclePreset.guidanceSeconds !== undefined &&
       !selectedCyclePreset.id.startsWith("user-cycle-")
@@ -5499,7 +5601,7 @@ export default function Home() {
       ? targetCooldown
       : targetCooldown * 3;
   };
-  const isJeoljeong222 = classEngraving === "절정" && arkGridShorthand === "222";
+  const isJeoljeong222 = (!character?.partTwo || cycleBuilderMode==="sequence") && classEngraving === "절정" && arkGridShorthand === "222";
   const guidelineCycleCpm = isJeoljeong222 ? 8.5 : null;
   const calculatedGuidelineCycleSeconds = calculateGuidelineCycleSeconds(unifiedSimulation);
   const guidelineCycleSeconds = isJeoljeong222
@@ -5539,6 +5641,7 @@ export default function Home() {
     Number.isFinite(selectedCycleSeconds)
       ? selectedCycleSeconds
       : 0;
+  const castLog: Array<Cast & {time:number;name:string;damage:number}> = [];
   const calculateCycleDamageRows = (
     simulation: typeof unifiedSimulation,
   ) => {
@@ -5547,6 +5650,13 @@ export default function Home() {
       string,
       { skillName: string; count: number; totalDamage: number }
     >();
+    const part = simulation.snapshot.partTwo;
+    const next = part && cycleBuilderMode==="sequence" ? createRotation(part.combatRules) : null;
+    // The editor contains no timestamps. Spread actions over the selected
+    // window by relative cast duration; report cooldown conflicts separately.
+    const duration = (name:string) => 1/(1+(part?.skillGems[name]?.castSpeed??0)/100);
+    const weight = dpsCycleEntries.reduce((sum,e)=>sum+duration(e.skillName),0);
+    let elapsed=0;
     dpsCycleEntries.forEach((entry) => {
       const skill = visibleSkills.find(
         (candidate) => candidate.name === entry.skillName,
@@ -5566,11 +5676,13 @@ export default function Home() {
         : allCycleCooldown
           ? Math.min(100, Math.max(0, Number(allCycleCooldownRate) || 0))
           : Math.min(100, Math.max(0, Number(ratios.cooldownRate) || 0));
+      const cast = next?.(skill.name,entry.yeongaSimGong,simulationSkill.selectedTripodNames,elapsed,simulationSkill.cooldown?.cooldownSeconds??0);
+      const calculation = cast ? simulationSkill.resolveCast(cast) : simulationSkill.calculation;
       const scenarioFor = (backAttack: boolean) =>
-        simulationSkill.calculation.scenarios.find(
+        calculation.scenarios.find(
           (scenario) =>
             scenario.conditions.azureDragonBuff === entry.azureDragon &&
-            scenario.conditions.yeongaSimGong === entry.yeongaSimGong &&
+            scenario.conditions.yeongaSimGong === (cast?.active ?? entry.yeongaSimGong) &&
             scenario.conditions.backAttack === backAttack,
         );
       const nonBackAttackScenario = scenarioFor(false);
@@ -5591,6 +5703,8 @@ export default function Home() {
           : isJeoljeong222
             ? Math.max(0, Number(entry.useCount) || 0)
           : 1;
+      if (cast && simulation===unifiedSimulation) castLog.push({...cast,time:elapsed,name:skill.name,damage:expectedSkillDamage});
+      elapsed+=duration(skill.name)*cycleSeconds/weight;
       current.count += useCount;
       current.totalDamage +=
         expectedSkillDamage * (cooldownRate / 100) * useCount;
@@ -5604,160 +5718,6 @@ export default function Home() {
   const cycleDamageRows = calculateCycleDamageRows(unifiedSimulation);
   const braceletFreeCycleDamageRows =
     calculateCycleDamageRows(braceletFreeSimulation);
-  const unsupportedSimulationSkills = cycle
-    .map((entry) => entry.skillName)
-    .filter((skillName) => !SUPPORTED_SIMULATION_SKILLS.includes(skillName as typeof SUPPORTED_SIMULATION_SKILLS[number]));
-  const missingRequiredSimulationSkill = !cycle.some((entry) => entry.skillName === "맹룡열파");
-  const repeatFinisherDataMissing =
-    classEngraving === "절정" &&
-    arkGridShorthand !== "222" &&
-    !cycle.some((entry) => entry.skillName === "적룡필살") &&
-    !visibleSkills.some(
-      (skill) => skill.name === "적룡필살" && Boolean(unifiedSimulation?.skills[skill.id]),
-    );
-  const simulationSkillDataMissing = cycle.some((entry) => {
-    const skill = visibleSkills.find((candidate) => candidate.name === entry.skillName);
-    const calculated = skill ? unifiedSimulation?.skills[skill.id] : undefined;
-    return !calculated?.cooldown?.cooldownSeconds || !calculated.calculation.scenarios.length;
-  });
-  const unsupportedSimulationBuild =
-    classEngraving !== "절정" ||
-    arkGridShorthand === "222" ||
-    !hasYeongaChangshikCore;
-  const missingCycleSections = classEngraving === "절정" && arkGridShorthand !== "222" && (
-    cycle.some((entry) => !entry.section) ||
-    !cycle.some((entry) => entry.section === "repeat-flurry") ||
-    !cycle.some((entry) => entry.section === "repeat-focus")
-  );
-  const invalidCycleSections = cycle.some((entry) =>
-    entry.section === "repeat-flurry"
-      ? !isSequenceSkillAllowedInSection(entry.skillName, "repeat-flurry")
-      : entry.section === "repeat-focus"
-        ? !isSequenceSkillAllowedInSection(entry.skillName, "repeat-focus")
-        : false,
-  );
-  const simulationUnsupported = cycleBuilderMode === "count" || cycle.length === 0 || unsupportedSimulationSkills.length > 0 || missingRequiredSimulationSkill || repeatFinisherDataMissing || simulationSkillDataMissing || unsupportedSimulationBuild || missingCycleSections || invalidCycleSections;
-  const executeCombatSimulation = () => {
-    if (simulationUnsupported || !unifiedSimulation) return;
-    if (simulationRunning) return;
-    setSimulationRunning(true);
-    window.setTimeout(() => {
-      let worker: Worker | null = null;
-    const playerLevel = Math.max(60, Math.min(100, simulationPlayerLevel));
-    const freeInputDelay = resolveSimulationInputDelay(
-      playerLevel as SimulationPlayerLevel,
-      false,
-    );
-    const patternInputDelay = resolveSimulationInputDelay(
-      playerLevel as SimulationPlayerLevel,
-      true,
-    );
-    const motionSeconds: Record<string, number> = {
-      "청룡진": 0.55, "맹룡열파": 0.9, "반월섬": 0.7, "사두룡격": 0.65,
-      "적룡포": 0.85, "유성강천": 1.25, "굉열파": 1.1, "적룡필살": 1.3,
-    };
-    const currentAttackSpeed = Math.max(1, sharedCombatSnapshot?.attackSpeedPercent ?? 130);
-    const staggerImmuneSkills = new Set(["맹룡열파", "반월섬", "적룡포", "유성강천", "굉열파", "적룡필살"]);
-    const simulationEntries =
-      !cycle.some((entry) => entry.skillName === "적룡필살")
-        ? [
-            ...cycle,
-            {
-              id: `repeat-finisher-${crypto.randomUUID()}`,
-              skillName: "적룡필살",
-              azureDragon: false,
-              yeongaSimGong: false,
-              useCount: 1,
-              section: "repeat-focus" as CycleSection,
-            },
-          ]
-        : cycle;
-    const skills = simulationEntries.map((entry) => {
-      const skill = visibleSkills.find((candidate) => candidate.name === entry.skillName);
-      const calculated = skill ? unifiedSimulation.skills[skill.id] : null;
-      const scenarioFor = (azureDragon: boolean, backAttack: boolean, yeongaSimGong: boolean) => calculated?.calculation.scenarios.find(
-        (scenario) => scenario.conditions.azureDragonBuff === azureDragon &&
-          scenario.conditions.backAttack === backAttack &&
-          scenario.conditions.yeongaSimGong === yeongaSimGong,
-      );
-      const normalScenario = scenarioFor(false, false, false);
-      const backScenario = scenarioFor(false, true, false) ?? normalScenario;
-      const yeongaNormalScenario = scenarioFor(false, false, true) ?? normalScenario;
-      const yeongaBackScenario = scenarioFor(false, true, true) ?? yeongaNormalScenario ?? backScenario;
-      const azureNormalScenario = scenarioFor(true, false, false) ?? normalScenario;
-      const azureBackScenario = scenarioFor(true, true, false) ?? azureNormalScenario;
-      const azureYeongaNormalScenario = scenarioFor(true, false, true) ?? azureNormalScenario;
-      const azureYeongaBackScenario = scenarioFor(true, true, true) ?? azureYeongaNormalScenario ?? azureBackScenario;
-      const catalogSkill = getGlavierSkill(entry.skillName);
-      const isBackAttackSkill = Boolean(catalogSkill?.tags.backAttack) || entry.skillName === "적룡필살";
-      // 시뮬레이션은 전분에서 입력한 스킬별 백어택/쿨타임 비율을 사용하지 않는다.
-      // 사이클의 백어택 기본 설정만 사용하고, 백어택 스킬과 적룡필살만 판정 대상으로 둔다.
-      return {
-        cardId: entry.id,
-        skillName: entry.skillName,
-        damage: normalScenario?.nonCriticalDamage ?? 0,
-        yeongaDamage: yeongaNormalScenario?.nonCriticalDamage ?? normalScenario?.nonCriticalDamage ?? 0,
-        yeongaCriticalDamage: yeongaNormalScenario?.expectedCriticalDamage ?? normalScenario?.expectedCriticalDamage ?? 0,
-        backAttackDamage: backScenario?.nonCriticalDamage ?? normalScenario?.nonCriticalDamage ?? 0,
-        criticalDamage: normalScenario?.expectedCriticalDamage ?? normalScenario?.nonCriticalDamage ?? 0,
-        backAttackCriticalDamage: backScenario?.expectedCriticalDamage ?? normalScenario?.expectedCriticalDamage,
-        yeongaBackAttackDamage: yeongaBackScenario?.nonCriticalDamage ?? yeongaNormalScenario?.nonCriticalDamage,
-        yeongaBackAttackCriticalDamage: yeongaBackScenario?.expectedCriticalDamage ?? yeongaNormalScenario?.expectedCriticalDamage,
-        cooldown: calculated?.cooldown?.cooldownSeconds ?? 0,
-        duration: (motionSeconds[entry.skillName] ?? 0.8) * 130 / currentAttackSpeed,
-        motionSeconds: (motionSeconds[entry.skillName] ?? 0.8) * 130 / currentAttackSpeed,
-        inputDelaySeconds: freeInputDelay,
-        patternChangeDelaySeconds: patternInputDelay,
-        isDragonFinisher: entry.skillName === "적룡필살",
-        staggerImmune: staggerImmuneSkills.has(entry.skillName),
-        criticalRate: normalScenario?.criticalRate ?? 0,
-        backAttackCriticalRate: backScenario?.criticalRate ?? normalScenario?.criticalRate ?? 0,
-        azureDamage: azureNormalScenario?.nonCriticalDamage ?? normalScenario?.nonCriticalDamage ?? 0,
-        azureCriticalDamage: azureNormalScenario?.expectedCriticalDamage ?? normalScenario?.expectedCriticalDamage ?? 0,
-        azureBackAttackDamage: azureBackScenario?.nonCriticalDamage ?? azureNormalScenario?.nonCriticalDamage ?? 0,
-        azureBackAttackCriticalDamage: azureBackScenario?.expectedCriticalDamage ?? azureNormalScenario?.expectedCriticalDamage,
-        azureYeongaDamage: azureYeongaNormalScenario?.nonCriticalDamage ?? azureNormalScenario?.nonCriticalDamage,
-        azureYeongaCriticalDamage: azureYeongaNormalScenario?.expectedCriticalDamage ?? azureNormalScenario?.expectedCriticalDamage,
-        azureYeongaBackAttackDamage: azureYeongaBackScenario?.nonCriticalDamage ?? azureYeongaNormalScenario?.nonCriticalDamage,
-        azureYeongaBackAttackCriticalDamage: azureYeongaBackScenario?.expectedCriticalDamage ?? azureYeongaNormalScenario?.expectedCriticalDamage,
-        azureCriticalRate: azureNormalScenario?.criticalRate ?? normalScenario?.criticalRate ?? 0,
-        azureBackAttackCriticalRate: azureBackScenario?.criticalRate ?? azureNormalScenario?.criticalRate ?? 0,
-        isBackAttackSkill,
-        // 시뮬레이션은 현재 세팅의 전분 백어택 비율을 사용하지 않는다.
-        // 방향 전환으로 인한 손실은 별도 패턴 모델에서 다루기 전까지 100%로 판정한다.
-        backAttackRate: isBackAttackSkill ? 1 : 0,
-      };
-    });
-    const simulationInput = {
-      durationSeconds: Number(simulationDuration) || 700,
-      playerLevel: simulationPlayerLevel,
-      recordActions: true,
-      finisherReserveThresholdSeconds: Number(simulationFinisherThreshold) || 8,
-      simulationBuild: "jeoljeong-non222",
-      cycle: cycle.map((entry) => ({
-        cardId: entry.id,
-        skillName: entry.skillName,
-        azureDragon: entry.azureDragon,
-        yeongaSimGong: entry.yeongaSimGong,
-        useCount: entry.useCount,
-        section: entry.section,
-      })),
-      skills,
-      backAttackModel: "quota",
-    };
-    worker = new Worker(new URL("../domain/simulation/combat-simulation.worker.ts", import.meta.url));
-    worker.onmessage = (event: MessageEvent<ReturnType<typeof runCombatSimulations>>) => {
-      setSimulationResult(event.data);
-      worker?.terminate();
-      setSimulationRunning(false);
-    };
-    worker.onerror = () => {
-      worker?.terminate();
-      setSimulationRunning(false);
-    };
-    worker.postMessage({ input: simulationInput, runs: Number(simulationRuns) || 50 });
-    }, 0);
-  };
   const expectedDps =
     cycleSeconds > 0 && cycleDamageRows.length > 0
       ? cycleDamageRows.reduce((total, row) => total + row.totalDamage, 0) /
@@ -5774,7 +5734,7 @@ export default function Home() {
         ) / braceletFreeCycleSeconds
       : null;
   const braceletEfficiency =
-    expectedDps !== null &&
+    !character?.partTwo && expectedDps !== null &&
     braceletFreeExpectedDps !== null &&
     braceletFreeExpectedDps > 0
       ? (expectedDps / braceletFreeExpectedDps - 1) * 100
@@ -5809,6 +5769,7 @@ export default function Home() {
   const currentComparisonSummary: SavedSettingComparisonSummary | null =
     character &&
     sharedCombatSnapshot &&
+    sharedCombatSnapshot.partTwo?.attack !== null &&
     (cycleBuilderMode === "count" || cycleBuilderMode === "sequence")
       ? {
           classLabel: classEngraving ?? character.className,
@@ -5867,6 +5828,7 @@ export default function Home() {
         buildName: character.buildName,
         level: character.level,
         apiCombatPower: character.apiCombatPower,
+        partTwo: character.partTwo,
         equipment: character.equipment,
         engravings: character.engravingDetails,
         avatars: character.avatars,
@@ -5879,7 +5841,7 @@ export default function Home() {
         banquetBuff,
         blessingFood,
         wineFood,
-        azenaBuff,
+        azenaBuff: sharedCombatSnapshot?.partTwo?.azena ?? azenaBuff,
         vulnerableAttribute,
         stoneEffects,
         avatarGrades,
@@ -5941,7 +5903,13 @@ export default function Home() {
       const profile = mapCharacterResponse(
         await fetchCharacter(characterName.trim(), apiKey.trim() || undefined),
       );
+      if (!profile.partTwo) {
+        setMessage("이전 버전의 캐릭터 정보입니다. 2부 데이터로 다시 조회해주세요.");
+        return;
+      }
+      const saved = await readDraft<SavedSettingSnapshot>(profile.name).catch(() => null);
       applyProfile(profile);
+      if (saved?.baseline?.character?.partTwo) setBaseline(saved.baseline);
       setActiveCycle([]);
       await saveCharacter(profile);
       setMessage("캐릭터 정보와 현재 세팅을 불러왔습니다.");
@@ -6311,6 +6279,49 @@ export default function Home() {
         : current,
     );
   }
+  function switchCombatStyle(target: GlavierClassEngraving) {
+    if (!character?.partTwo || target === classEngraving) return;
+    const current = currentSettingSnapshot();
+    if (!current) return;
+    const previous = alternateStyle.current;
+    delete current.alternateStyle;
+    if (previous?.character.name === character.name && glavierClassEngraving(previous.character) === target) {
+      restoreSnapshot({ ...previous, alternateStyle: current }, target);
+    } else {
+      alternateStyle.current = current;
+      const next = ensureJeoljeYeongaSkill(changeCombatStyle(character, target));
+      const allowed = (name: string) => supportsStyleSkill(name, target);
+      automaticCycleKeyRef.current = null;
+      setCharacter(next);
+      setGems((items) => items.filter((g) => g.skill && allowed(g.skill) && canEquipGem(g.skill)));
+      setVisibleSkillIds(next.skills.filter((skill) => allowed(skill.name) &&
+        (visibleSkillIds.includes(skill.id) || alwaysVisibleSkills.has(skill.name) || skill.name === "연가비기")
+      ).map((skill) => skill.id));
+      setCycleSkillRatioSettings({});
+      setCycleDurationMode("guideline");
+      setMessage(target + " 기본 세팅을 적용했습니다. 스킬 레벨과 트라이포드를 확인해주세요.");
+    }
+    selectName(target === "절제" ? "연가비기" : "적룡포");
+  }
+
+  function removeBattleSkill(skill: SkillProfile) {
+    const withoutSkill = (entries: CycleEntry[]) =>
+      entries.filter((entry) => entry.skillName !== skill.name);
+    manualCycleEditRef.current = true;
+    setVisibleSkillIds((ids) => ids.filter((id) => id !== skill.id));
+    setGems((items) => items.filter((gem) => gem.skill !== skill.name));
+    setSequenceCycle(withoutSkill);
+    setCountCycle(withoutSkill);
+    setSequenceCycleBackup((entries) => entries && withoutSkill(entries));
+    setCountModeBaselineSignature(null);
+    setCycleSkillRatioSettings((settings) => {
+      const next = { ...settings };
+      delete next[skill.name];
+      return next;
+    });
+    selectName(visibleSkills.find((other) => other !== skill && GLAVIER_SKILL_BY_NAME[other.name])?.name ?? "");
+  }
+
   function addSkillToList() {
     if (!skillToAdd) return;
     const selectedSkill = character?.skills.find(
@@ -6429,6 +6440,7 @@ export default function Home() {
     return JSON.parse(
       JSON.stringify({
         version: 2,
+        alternateStyle: alternateStyle.current,
         character,
         gems,
         stoneEffects,
@@ -6443,6 +6455,7 @@ export default function Home() {
         cyclePresetId,
         cycleDurationMode,
         manualCycleSeconds,
+        manualCycleCpm,
         cycleSkillRatioSettings,
         allCycleBackAttack,
         allCycleCooldown,
@@ -6452,7 +6465,7 @@ export default function Home() {
         banquetBuff,
         blessingFood,
         wineFood,
-        azenaBuff,
+        azenaBuff: sharedCombatSnapshot?.partTwo?.azena ?? azenaBuff,
         vulnerableAttribute,
         criticalRateSynergyEnabled,
         criticalRateSynergyValue,
@@ -6479,9 +6492,9 @@ export default function Home() {
         name,
       cycle: sequenceCycle.map((entry) => entry.skillName),
         itemLevel: character.level,
-        attackPower:
-          sharedCombatSnapshot?.finalAttackPowerSnapshot.total.toFixed(2) ??
-          "0",
+        attackPower: sharedCombatSnapshot?.partTwo?.attack === null
+          ? "미확인"
+          : sharedCombatSnapshot?.finalAttackPowerSnapshot.total.toFixed(2) ?? "0",
         savedAt,
         snapshot,
       };
@@ -6514,7 +6527,7 @@ export default function Home() {
 
   function loadSavedSetting(id: string) {
     const setting = savedSettings.find((candidate) => candidate.id === id);
-    if (!setting?.snapshot) {
+    if (!setting?.snapshot?.character?.partTwo) {
       setMessage("이전 형식으로 저장된 세팅입니다. 현재 세팅을 다시 저장해주세요.");
       return;
     }
@@ -6524,25 +6537,23 @@ export default function Home() {
     const snapshot = JSON.parse(
       JSON.stringify(setting.snapshot),
     ) as SavedSettingSnapshot;
+    restoreSnapshot(snapshot,setting.name);
+  }
+  function restoreSnapshot(snapshot:SavedSettingSnapshot,name="기준") {
     restoreSavedCycleRef.current = true;
     manualCycleEditRef.current = true;
     const characterWithClassSkill = ensureJeoljeYeongaSkill(snapshot.character);
-    if (characterWithClassSkill.combatAttributeBaselineVersion !== 1) {
-      const originalProfile = mapCharacterResponse(characterWithClassSkill.raw);
-      characterWithClassSkill.initialCombatAttributes = createCombatAttributeSnapshots(
-        combatAttributeInput(originalProfile),
-      );
-      characterWithClassSkill.initialCriticalStat = {
-        evolutionT1Level: originalProfile.arkPassive.evolution.find(
-          (effect) => effect.name === "치명",
-        )?.level ?? 0,
-        braceletStat: criticalBraceletStat(originalProfile),
-      };
-      characterWithClassSkill.combatAttributeBaselineVersion = 1;
-    }
-    setCharacter(characterWithClassSkill);
+    alternateStyle.current = snapshot.alternateStyle;
+    const learned = fixedPassives(characterWithClassSkill);
+    setCharacter({
+      ...characterWithClassSkill,
+      gems: characterWithClassSkill.gems.filter((g) => canEquipGem(g.skill)),
+      arkPassive: { ...characterWithClassSkill.arkPassive, styles: learned, effects: learned },
+    });
     setCharacterName(characterWithClassSkill.name);
-    setGems(snapshot.gems);
+    setGems(snapshot.gems.filter((g) => canEquipGem(g.skill)).map((g) =>
+      g.manualPercent == null ? g : { ...g, manualPercent: undefined },
+    ));
     setStoneEffects(snapshot.stoneEffects);
     setAvatarGrades(snapshot.avatarGrades);
     setVisibleSkillIds(snapshot.visibleSkillIds);
@@ -6550,7 +6561,7 @@ export default function Home() {
       ...entry,
       id: entry.id ?? crypto.randomUUID(),
       section: normalizeCycleSection(entry),
-      useCount: Math.max(0, Math.floor(Number(entry.useCount) || 1)),
+      useCount: Math.max(0, Math.floor(Number(entry.useCount ?? 1))),
     }));
     const hasSplitCycle = Boolean(snapshot.sequenceCycle || snapshot.countCycle);
     const legacySequence = restoredLegacyCycle.map((entry) => ({
@@ -6575,10 +6586,10 @@ export default function Home() {
           ...entry,
           id: entry.id ?? crypto.randomUUID(),
           section: undefined,
-          useCount: Math.max(0, Math.floor(Number(entry.useCount) || 1)),
+          useCount: Math.max(0, Math.floor(Number(entry.useCount ?? 1))),
         })),
     );
-    setCycleBuilderMode(snapshot.cycleBuilderMode ?? "sequence");
+    setCycleBuilderMode(glavierClassEngraving(characterWithClassSkill) === "절제" ? "count" : snapshot.cycleBuilderMode ?? "sequence");
     setSequenceCycleBackup(
       snapshot.sequenceCycleBackup?.map((entry) => ({
         ...entry,
@@ -6610,7 +6621,7 @@ export default function Home() {
     setFlashOrbUptime(snapshot.flashOrbUptime ?? "36.41");
     setTab("아크 패시브&사이클");
     setMenu("simulation");
-    setMessage(`'${setting.name}' 세팅을 불러왔습니다.`);
+    setMessage(`'${name}' 세팅을 불러왔습니다.`);
   }
 
   const sequenceSectionKeys: CycleSection[] = [
@@ -6685,6 +6696,15 @@ export default function Home() {
     setDraggedCycleIndex(null);
   };
   const endSequenceDrag = () => setDraggedCycleIndex(null);
+  const base = baseline?.character.name===character?.name ? baseline : null;
+  useEffect(()=>{
+    if(!character?.partTwo) return;
+    const current=currentSettingSnapshot();
+    if(!current) return;
+    const initial=base ?? current;
+    if(!base && (expectedDps || !automaticCyclePreset)) setBaseline(initial);
+    void writeDraft(character.name,current,initial).catch(()=>setMessage("편집본을 저장할 수 없습니다."));
+  },[character,gems,baseline,sequenceCycle,countCycle,cycleSkillRatioSettings,cycleBuilderMode,cycleDurationMode,manualCycleSeconds,manualCycleCpm,allCycleBackAttack,allCycleCooldown,allCycleBackAttackRate,allCycleCooldownRate,supportRageBuff,banquetBuff,wineFood,blessingFood,vulnerableAttribute,criticalRateSynergyEnabled,criticalRateSynergyValue,attackMoveSpeedSynergyEnabled,attackMoveSpeedSynergyValue,visibleSkillIds]);
   const sequenceSections: { key: CycleSection; label: string; required: boolean }[] = [
     { key: "encounter", label: "조우 사이클", required: false },
     { key: "repeat-flurry", label: "난무 사이클", required: true },
@@ -6695,7 +6715,7 @@ export default function Home() {
   ];
 
   return (
-    <main className="shell simulator-shell">
+    <main className="shell simulator-shell" data-battle={character?.partTwo ? "" : undefined}>
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark">G</span>
@@ -6811,6 +6831,27 @@ export default function Home() {
               ref={simulationWorkspaceRef}
             >
               <div className="profile-strip">
+                {character.partTwo ? (
+                  <div className="battle-actions">
+                    <button type="button" onClick={()=>setBaseline(currentSettingSnapshot())}>기준 저장</button>
+                    <button type="button" disabled={!base} onClick={()=>base && restoreSnapshot(structuredClone(base))}>기준 복원</button>
+                    <button type="button" onClick={()=>{
+                      if(window.confirm("현재 편집을 조회 당시 값으로 되돌릴까요?")){
+                        applyProfile(mapCharacterResponse(character.raw));
+                        setBaseline(base);
+                        setAllCycleBackAttack(true);
+                        setAllCycleBackAttackRate("100");
+                        setAllCycleCooldown(true);
+                        setAllCycleCooldownRate("95");
+                        setBlessingFood(false);
+                        setWineFood(false);
+                        setCriticalRateSynergyEnabled(false);
+                        setAttackMoveSpeedSynergyEnabled(false);
+                        setVulnerableAttribute(false);
+                      }
+                    }}>초기화</button>
+                  </div>
+                ) : null}
                 <Artwork icon={character.characterImage} label="⚔" />
                 <div className="profile-identity">
                   <span>
@@ -6820,6 +6861,7 @@ export default function Home() {
                 </div>
                 <div
                   className="profile-combat-summary"
+                  data-part-two={character.partTwo ? "" : undefined}
                   aria-label="현재 계산 스냅샷 요약"
                 >
                   <div className="profile-build">
@@ -6830,7 +6872,7 @@ export default function Home() {
                     </strong>
                   </div>
                   <div className="profile-dps">
-                    <span>예상 DPS</span>
+                    <span>{character.partTwo ? "추정 DPS · 2부" : "예상 DPS"}</span>
                     <strong>
                       {expectedDps === null
                         ? "계산 준비 중"
@@ -6838,12 +6880,13 @@ export default function Home() {
                     </strong>
                   </div>
                   <div className="profile-attributes">
-                    {(["특화", "신속", "치명", "제압"] as const).map(
+                    {(["특화", "신속", "치명", character.partTwo ? "기량" : "제압"] as const).map(
                       (name) => (
                         <span key={name}>
                           {name}{" "}
                           <b>
-                            {sharedCombatSnapshot!.combatAttributes[
+                            {sharedCombatSnapshot?.partTwo?.attributes[name] === null ? "미확인" :
+                              sharedCombatSnapshot!.combatAttributes[
                               name
                             ].internalTotal.toLocaleString()}
                           </b>
@@ -6854,13 +6897,13 @@ export default function Home() {
                   <div>
                     <span>최종 공격력</span>
                     <strong>
-                      {Math.floor(
+                      {sharedCombatSnapshot?.partTwo?.attack === null ? "미확인" : Math.floor(
                         sharedCombatSnapshot!.finalAttackPower,
                       ).toLocaleString()}
                     </strong>
                   </div>
                   <div>
-                    <span>기본 치적</span>
+                    <span>{character.partTwo ? "추정 기본 치적" : "기본 치적"}</span>
                     <strong>
                       {ceilPercentToTwoDecimals(
                         sharedCombatSnapshot!.criticalRateSnapshot.total * 100
@@ -6869,16 +6912,18 @@ export default function Home() {
                     </strong>
                   </div>
                   <div>
-                    <span>공속 / 이속</span>
+                    <span>{character.partTwo ? "추정 공속 / 이속" : "공속 / 이속"}</span>
                     <strong>
                       {sharedCombatSnapshot!.attackSpeedPercent.toFixed(2)}% /{" "}
                       {sharedCombatSnapshot!.moveSpeedPercent.toFixed(2)}%
                     </strong>
                   </div>
                   <div>
-                    <span>팔찌 효율</span>
+                    <span>{character.partTwo ? "기량 피해" : "팔찌 효율"}</span>
                     <strong>
-                      {braceletEfficiency === null
+                      {sharedCombatSnapshot?.partTwo
+                        ? (sharedCombatSnapshot.partTwo.prowessDamage?.toFixed(2) ?? "?") + "%"
+                        : braceletEfficiency === null
                         ? "계산 준비 중"
                         : `${braceletEfficiency.toFixed(2)}%`}
                     </strong>
@@ -6939,7 +6984,7 @@ export default function Home() {
                   ) : null}
                 </div>
               </div>
-              <section className="profile-skill-damage-chart" aria-label="스킬별 딜량">
+              {!character.partTwo ? <section className="profile-skill-damage-chart" aria-label="스킬별 딜량">
                 <div className="profile-skill-damage-chart-heading">
                   <strong>전체 사이클 스킬별 평균 딜량</strong>
                   <small>딜지분 3% 이상</small>
@@ -7075,7 +7120,7 @@ export default function Home() {
                     </div>
                   );
                 })()}
-              </section>
+              </section> : null}
               <section className="profile-setting-comparison" aria-label="세팅 비교">
                 <div className="profile-setting-comparison-heading">
                   <strong>세팅 비교</strong>
@@ -7275,19 +7320,25 @@ export default function Home() {
                   </div>
                 )}
               </section>
-              <div ref={dopingInlineRef} className="doping-inline-slot" />
-              {typeof document !== "undefined"
-                ? createPortal(
+              {character.partTwo ? (
+                <nav className="sim-tabs battle-tabs" aria-label="시뮬레이션 탭">
+                  {["전투 세팅","장비·성장","사이클 분석"].map(item=>(
+                    <button key={item} className={item===screen?"active":""} type="button" onClick={()=>setScreen(item)}>
+                      {item}
+                    </button>
+                  ))}
+                </nav>
+              ) : null}
               <aside
                 className={`floating-doping-panel${dopingInline ? " doping-panel-inline" : ""}`}
                 ref={dopingPanelRef}
                 style={
-                  dopingPanelLeft === null
+                  dopingInline || dopingPanelLeft === null
                     ? undefined
                     : { left: `${dopingPanelLeft}px` }
                 }
               >
-                <strong>도핑</strong>
+                <strong>도핑 · 시너지</strong>
                 <label>
                   <input
                     type="checkbox"
@@ -7296,7 +7347,7 @@ export default function Home() {
                       setSupportRageBuff(event.target.checked)
                     }
                   />{" "}
-                  <span className="doping-buff-label" title="진화형 피해 +14%, 공이속 +9%">정열</span>
+                  <span className="doping-buff-label" title={character.partTwo ? "공이속 +9%" : "진화형 피해 +14%, 공이속 +9%"}>정열</span>
                 </label>
                 <label>
                   <input
@@ -7304,7 +7355,7 @@ export default function Home() {
                     checked={banquetBuff}
                     onChange={(event) => setBanquetBuff(event.target.checked)}
                   />{" "}
-                  <span className="doping-buff-label" title="무기 공격력 +1600, 공이속 +5%">만찬</span>
+                  <span className="doping-buff-label" title={character.partTwo ? "공이속 +5%, 주스탯 증가율 미확인 시 0%" : "무기 공격력 +1600, 공이속 +5%"}>만찬</span>
                 </label>
                 <label>
                   <input
@@ -7325,10 +7376,17 @@ export default function Home() {
                 <label>
                   <input
                     type="checkbox"
-                    checked={azenaBuff}
-                    onChange={(event) => setAzenaBuff(event.target.checked)}
+                    checked={sharedCombatSnapshot?.partTwo?.azena ?? azenaBuff}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      if (!character.partTwo) return setAzenaBuff(checked);
+                      setCharacter({
+                        ...character,
+                        partTwo: { ...character.partTwo, azenaMode: checked ? "on" : "off" },
+                      });
+                    }}
                   />{" "}
-                  <span className="doping-buff-label" title="힘/민/지 +6000">아제나</span>
+                  <span className="doping-buff-label" title={character.partTwo ? "주스탯 +6000 · 자동 복귀는 2부 공통 스탯에서" : "힘/민/지 +6000"}>아제나</span>
                 </label>
                 <label>
                   <input
@@ -7348,7 +7406,7 @@ export default function Home() {
                       setCriticalRateSynergyEnabled(event.target.checked)
                     }
                   />
-                  <span title="치명타 적중률 시너지">치확 시너지</span>
+                  <span title="치명타 적중률 시너지">치적</span>
                   <input
                     aria-label="치명타 적중률 시너지"
                     type="number"
@@ -7407,7 +7465,7 @@ export default function Home() {
                   />
                   <span>%</span>
                 </label>
-                <label className="flash-orb-control">
+                {!character.partTwo ? <label className="flash-orb-control">
                   <input
                     type="checkbox"
                     checked={flashOrbEnabled}
@@ -7449,13 +7507,14 @@ export default function Home() {
                     />
                     <span>%</span>
                   </span>
-                </label>
-              </aside>,
-                  dopingInline && dopingInlineRef.current
-                    ? dopingInlineRef.current
-                    : document.body,
-                )
-                : null}
+                </label> : null}
+              </aside>
+              <details className="conditions" open={character.partTwo ? undefined : true} key={character.partTwo?"battle":"legacy"}>
+                {character.partTwo ? (
+                  <summary>
+                    전투 조건　{character.partTwo.nonBoss ? "일반" : "보스"} · 백어택 {allCycleBackAttack?allCycleBackAttackRate+"%":"개별"} · 사이클 및 세부 수치
+                  </summary>
+                ) : <summary hidden>전투 조건</summary>}
               <aside
                 className={`floating-cycle-ratio-panel${cyclePanelLeft === null ? " cycle-panel-inline" : ""}`}
                 style={cyclePanelLeft === null ? undefined : { left: cyclePanelLeft }}
@@ -7611,7 +7670,23 @@ export default function Home() {
                   </small>
                 ) : null}
               </aside>
-              <nav className="sim-tabs" aria-label="시뮬레이션 탭">
+                {sharedCombatSnapshot?.partTwo ? (
+                  <PartTwoPanel
+                    profile={character}
+                    common={sharedCombatSnapshot.partTwo}
+                    onChange={(partTwo, resetStats) =>
+                      setCharacter((current) => current ? {
+                        ...current,
+                        partTwo,
+                        arkPassive: resetStats
+                          ? { ...current.arkPassive, stats: mapCharacterResponse(current.raw).arkPassive.stats }
+                          : current.arkPassive,
+                      } : current)
+                    }
+                  />
+                ) : null}
+              </details>
+              {!character.partTwo ? <nav className="sim-tabs" aria-label="시뮬레이션 탭">
                 {simTabs.map((item) => (
                   <button
                     type="button"
@@ -7622,9 +7697,44 @@ export default function Home() {
                     {item}
                   </button>
                 ))}
-              </nav>
+              </nav> : null}
               <div className="sim-content">
-                {tab === "기본 장비" ? (
+                {sharedCombatSnapshot?.partTwo ? (
+                  <>
+                    <ResultRail
+                      common={sharedCombatSnapshot.partTwo}
+                      dps={expectedDps}
+                      baseline={base?.comparisonSummary?.expectedDps}
+                      skills={unifiedSimulation?.skills ?? {}}
+                      selected={selectedName}
+                      select={selectName}
+                      move={sharedCombatSnapshot.moveSpeedPercent}
+                      speed={sharedCombatSnapshot.attackSpeedPercent}
+                    />
+                    {screen==="전투 세팅" ? (
+                      <BattleEditor
+                        profile={character}
+                        common={sharedCombatSnapshot.partTwo}
+                        change={setCharacter}
+                        skills={visibleSkills}
+                        selected={selectedName}
+                        select={selectName}
+                        updateSkill={updateSkill}
+                        gems={gems}
+                        setGems={setGems}
+                        add={(id) => setVisibleSkillIds((ids) => [...ids, id])}
+                        remove={removeBattleSkill}
+                        style={classEngraving}
+                        switchStyle={switchCombatStyle}
+                      />
+                    ) : screen==="장비·성장" ? (
+                      <GrowthEditor profile={character} change={setCharacter} />
+                    ) : (
+                      <CycleReport skills={visibleSkills} rows={cycleDamageRows} log={castLog} seconds={cycleSeconds}/>
+                    )}
+                  </>
+                ) : null}
+                {!character.partTwo && tab === "기본 장비" ? (
                   <div className="equipment-left-stack">
                     <div className="equipment-layout">
                       <div className="equipment-column">
@@ -7719,7 +7829,7 @@ export default function Home() {
                     </section>
                   </div>
                 ) : null}
-                {tab === "아크 패시브&사이클" || tab === "기본 장비" ? (
+                {!character.partTwo && (tab === "아크 패시브&사이클" || tab === "기본 장비") ? (
                   <div
                     className="ark-board equipment-ark-grid"
                     ref={arkPassivePanelRef}
@@ -7917,9 +8027,9 @@ export default function Home() {
                     ) : null}
                   </div>
                 ) : null}
-                {tab === "아크 패시브&사이클" ? (
+                {(character.partTwo ? screen==="사이클 분석" : tab === "아크 패시브&사이클") ? (
                   <>
-                  <div className="skills-cycle">
+                  {!character.partTwo ? <div className="skills-cycle">
                     <section className="skill-list-section">
                       <div className="section-heading">
                         <div>
@@ -7946,23 +8056,26 @@ export default function Home() {
                               </button>
                             </div>
                           ) : null}
-                          <div className="skill-bulk-controls">
-                            <strong>일괄 변경</strong>
-                            {[10, 9, 8, 7].map((level) => (
-                              <button
-                                type="button"
-                                onClick={() => updateAllGemLevels(level)}
-                                key={level}
-                              >
-                                {level}겁작
-                              </button>
-                            ))}
-                          </div>
+                          {character.partTwo ? null : (
+                            <div className="skill-bulk-controls">
+                              <strong>일괄 변경</strong>
+                              {[10, 9, 8, 7].map((level) => (
+                                <button
+                                  type="button"
+                                  onClick={() => updateAllGemLevels(level)}
+                                  key={level}
+                                >
+                                  {level}겁작
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       </div>
                       <div className="skills-list">
                         {visibleSkills.map((skill) => (
                           <SkillEditorV2
+                            partTwo={!!character.partTwo}
                             skill={skill}
                             gems={gems.filter(
                               (gem) => gem.skill === skill.name,
@@ -7986,14 +8099,19 @@ export default function Home() {
                         ))}
                       </div>
                     </section>
-                  </div>
+                  </div> : null}
                     <section
                       className="cycle-builder cycle-panel"
                       ref={cycleBuilderPanelRef}
                     >
                       <div className="section-heading">
                         <div>
-                          <h2>전투 사이클 구성</h2>
+                          <h2>사이클 편집</h2>
+                          {character.partTwo ? (
+                            <small>
+                              {cycleBuilderMode === "count" ? "스킬별 사용 횟수를 입력하세요." : "스킬을 끌어 순서를 바꾸고 청룡진과 연가심공을 지정하세요."}
+                            </small>
+                          ) : null}
                         </div>
                       </div>
                       <div className="cycle-add">
@@ -8009,7 +8127,7 @@ export default function Home() {
                               setCyclePresetId(event.target.value);
                               if (!preset) return;
                               const available = new Map(
-                                character?.skills.map((skill) => [
+                                styleSkills.map((skill) => [
                                   skill.name,
                                   skill.id,
                                 ]),
@@ -8048,7 +8166,7 @@ export default function Home() {
                                 }));
                               setSequenceCycle(presetCycle.map((entry) => ({ ...entry, useCount: 1 })));
                               setCountCycle(groupCycleEntriesByUsage(countEntries));
-                              setCycleBuilderMode(preset.builderMode === "count" ? "count" : "sequence");
+                              setCycleBuilderMode(classEngraving === "절제" || preset.builderMode === "count" ? "count" : "sequence");
                               setSequenceCycleBackup(null);
                               setCountModeBaselineSignature(null);
                               if (preset.guidanceSeconds !== undefined) {
@@ -8117,6 +8235,7 @@ export default function Home() {
                               <option value="repeat-focus">집중 사이클</option>
                             </select>
                             <select
+                              aria-label="사이클 스킬 추가"
                               value={cycleSkill}
                               onChange={(event) => {
                               const selectedSkill = event.target.value;
@@ -8305,8 +8424,11 @@ export default function Home() {
                               return (
                                 <section className="cycle-section-panel" data-cycle-section={key} key={key}>
                                   <div className="cycle-section-panel-heading">
-                                    <strong>{label}{required ? " (필수)" : " (선택)"}</strong>
-                                    {entries.length === 0 ? <span>{required ? "이 구간에 스킬을 추가하세요." : "조우 스킬이 없으면 비워둘 수 있습니다."}</span> : null}
+                                    <strong>
+                                      {label}
+                                      <small>{entries.length}회</small>
+                                    </strong>
+                                    {entries.length === 0 ? <span>{required || isJeoljeong222 ? "이 구간에 스킬을 추가하세요." : "선택 구간"}</span> : null}
                                   </div>
                                   <div className="cycle-list sequence-mode">
                                     {entries.map((entry, index) => (
@@ -8664,52 +8786,14 @@ export default function Home() {
                     </section>
                   </>
                 ) : null}
-                {tab === "시뮬레이션" ? (
-                  <section className="combat-simulation-panel">
-                    <div className="simulation-panel-heading">
-                      <div>
-                        <h2>벨가르딘 나메 2관 전투 시뮬레이션</h2>
-                        <p>입력한 전투시간까지 현재 사이클을 반복해 예상 피해를 계산합니다.</p>
-                      </div>
-                      <span className="simulation-mode-badge">사이클 방식 전용</span>
-                    </div>
-                    <div className="simulation-controls">
-                      <label>전투시간(초)<input type="number" min="1" value={simulationDuration} onChange={(event) => { setSimulationDuration(event.target.value); setSimulationResult(null); }} /></label>
-                      <label>플레이 수준<select value={simulationPlayerLevel} onChange={(event) => { setSimulationPlayerLevel(Number(event.target.value) as SimulationPlayerLevel); setSimulationResult(null); }}><option value="100">100% 이론상</option><option value="90">90% 최상위권</option><option value="85">85% 상위권</option><option value="80">80% 중상위권</option><option value="70">70% 중위권</option><option value="60">60% 하위권</option></select></label>
-                      <label>필살 예약 기준(초)<input type="number" min="1" max="10" step="0.1" value={simulationFinisherThreshold} onChange={(event) => { setSimulationFinisherThreshold(event.target.value); setSimulationResult(null); }} /></label>
-                      <label>시뮬레이션 횟수<input type="number" min="1" max="10000" value={simulationRuns} onChange={(event) => { setSimulationRuns(event.target.value); setSimulationResult(null); }} /></label>
-                      <button type="button" onClick={executeCombatSimulation} disabled={simulationUnsupported || simulationRunning}>{simulationRunning ? "시뮬레이션 계산 중..." : "시뮬레이션 실행"}</button>
-                    </div>
-                    {simulationRunning ? <div className="simulation-loading" role="status" aria-live="polite">
-                      <div className="simulation-loading-label">시뮬레이션 계산 중...</div>
-                      <div className="simulation-loading-track" aria-hidden="true"><span /></div>
-                      <small>지정한 횟수를 계산하고 있습니다. 잠시만 기다려 주세요.</small>
-                    </div> : null}
-                    {simulationUnsupported ? <p className="simulation-warning">{cycleBuilderMode === "count" ? "사이클 방식만 지원하며 횟수 방식은 실행할 수 없습니다." : unsupportedSimulationBuild ? "현재 시뮬레이션은 333 창식이만 지원합니다." : unsupportedSimulationSkills.length > 0 ? `현재 시뮬레이션은 ${[...new Set(unsupportedSimulationSkills)].join(", ")} 스킬을 지원하지 않습니다.` : invalidCycleSections ? "난무·집중 구간에 맞는 스킬만 배치할 수 없습니다." : missingRequiredSimulationSkill ? "현재 시뮬레이션은 맹룡열파가 포함된 절정 사이클만 지원합니다." : repeatFinisherDataMissing ? "반복 적룡필살의 계산 데이터를 불러오지 못했습니다." : simulationSkillDataMissing ? "현재 사이클 스킬의 최종 쿨타임·대미지 계산 데이터를 불러오지 못했습니다." : missingCycleSections ? "조우·난무 사이클·집중 사이클 구간을 카드별로 지정해야 합니다." : "사이클 방식으로 스킬을 구성한 뒤 실행할 수 있습니다."}</p> : null}
-                    {simulationResult ? <div className="simulation-results" aria-live="polite">
-                      <div><span>평균 총 대미지</span><strong>{simulationResult.totalDamage.toLocaleString(undefined, { maximumFractionDigits: 0 })}</strong></div>
-                      <div><span>예상 DPS</span><strong>{simulationResult.dps.toLocaleString(undefined, { maximumFractionDigits: 0 })}</strong></div>
-                      <div><span>치명타율</span><strong>{simulationResult.successfulUses ? ((simulationResult.criticals / simulationResult.successfulUses) * 100).toFixed(2) : "0.00"}%</strong></div>
-                    </div> : <p className="empty-copy">현재 세팅을 기준으로 실행 버튼을 눌러 결과를 확인하세요.</p>}
-                    {simulationResult ? <div className="simulation-detail-table-wrap">
-                      <h3>스킬별 평균 실행 결과 ({simulationResult.runs}회)</h3>
-                      <table className="simulation-detail-table">
-                        <thead><tr><th>스킬</th><th>사용</th><th>치명타율</th><th>백어택률</th><th>청룡진 적용률</th><th>쿨비</th><th>총 대미지</th></tr></thead>
-                        <tbody>{simulationResult.skillStatistics.map((row) => <tr key={row.skillName}>
-                          <th scope="row">{row.skillName}</th><td>{row.uses.toFixed(2)}</td><td>{row.hits ? ((row.criticals / row.hits) * 100).toFixed(2) : "0.00"}%</td><td>{row.hits ? ((row.backAttacks / row.hits) * 100).toFixed(2) : "0.00"}%</td><td>{row.hits ? ((row.azureHits / row.hits) * 100).toFixed(2) : "0.00"}%</td><td>{(row.cooldownRatio * 100).toFixed(2)}%</td><td>{row.totalDamage.toLocaleString(undefined, { maximumFractionDigits: 0 })}</td>
-                        </tr>)}</tbody>
-                      </table>
-                    </div> : null}
-                  </section>
-                ) : null}
               </div>
-              <footer className="simulation-debug-footer">
+              {!character.partTwo ? <footer className="simulation-debug-footer">
                 <InternalGearSnapshotDebug
                   snapshot={sharedCombatSnapshot!}
                   cycleDamageRows={cycleDamageRows}
                   onExportJson={exportDebugJson}
                 />
-              </footer>
+              </footer> : null}
             </section>
           ) : (
             <section className="empty-start">

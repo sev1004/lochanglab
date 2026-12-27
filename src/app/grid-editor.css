@@ -1,0 +1,197 @@
+[data-battle] .workshop .ark-core-editor {
+  display: grid;
+  gap: 14px;
+  padding: 22px 24px 24px;
+  container-type: inline-size;
+}
+.ark-core-editor header,
+.core-pair,
+.grid-gems {
+  display: grid;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.ark-core-editor header {
+  grid-template-columns: 1fr auto;
+}
+[data-battle] .ark-core-editor h2 {
+  margin: 0;
+  font-size: 20px;
+}
+[data-battle] .simulation-workspace .ark-core-editor header button {
+  font-size: 13px;
+  height: 33px;
+}
+.core-pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.core-pair article,
+.grid-gems label {
+  display: grid;
+  align-items: center;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--box);
+  padding: 14px;
+}
+.core-pair article {
+  grid-template-columns: 74px minmax(0, 1fr);
+  grid-template-rows: 46px 46px;
+  gap: 7px 14px;
+}
+.ark-core-editor .core-emblem {
+  grid-column: 1;
+  grid-row: 1;
+  width: 74px;
+  height: 59px;
+  display: grid;
+  place-items: center;
+  align-self: start;
+  background: radial-gradient(ellipse at bottom, #714028, #2a2220);
+  border: 1px solid #735541;
+  border-radius: 9px;
+  color: var(--accent);
+}
+.ark-core-editor [data-chaos="true"] .core-emblem {
+  background: radial-gradient(ellipse at bottom, #2c4d78, #172237);
+  border-color: #385076;
+}
+.ark-core-editor .core-emblem img {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+}
+[data-battle] .simulation-workspace .ark-core-editor select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  height: 42px;
+  font-size: 15px;
+  font-weight: 600;
+  padding: 0 10px;
+  grid-column: 2;
+}
+[data-battle] .simulation-workspace .ark-core-editor .core-points {
+  grid-column: 1;
+  grid-row: 2;
+  height: 33px;
+  align-self: end;
+  color: #251a0b;
+  background: #efc166;
+  border: 1px solid #f4c778;
+  padding: 0 4px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 750;
+}
+[data-battle] .ark-core-editor .core-points option {
+  background: var(--panel);
+  color: var(--text);
+}
+[data-battle]
+  .simulation-workspace
+  .ark-core-editor
+  [data-grade="유물"]
+  .core-points {
+  background: #e7875d;
+  border-color: #e7875d;
+}
+.grid-gems {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.grid-gems label {
+  grid-template-columns: 1fr minmax(74px, 36%);
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 650;
+}
+[data-battle] .simulation-workspace .grid-gems select {
+  color: var(--mint, #7cead5);
+  font-variant-numeric: tabular-nums;
+}
+@container (max-width:650px) {
+  .ark-core-editor .core-pair {
+    gap: 10px;
+  }
+  .core-pair article {
+    padding: 10px;
+    grid-template-columns: 60px minmax(0, 1fr);
+    gap: 6px 9px;
+  }
+  .ark-core-editor .core-emblem {
+    width: 60px;
+    height: 57px;
+  }
+  .ark-core-editor .core-emblem img {
+    width: 52px;
+    height: 52px;
+  }
+  .grid-gems label {
+    padding: 10px;
+    font-size: 14px;
+  }
+  [data-battle] .simulation-workspace .ark-core-editor select {
+    padding: 0 5px;
+    font-size: 14px;
+  }
+}
+@container (max-width:515px) {
+  .core-pair article {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 43px 35px 35px;
+    gap: 7px;
+    padding: 9px;
+  }
+  .ark-core-editor .core-emblem,
+  .ark-core-editor .core-emblem img {
+    width: 43px;
+    height: 43px;
+  }
+  [data-battle] .simulation-workspace .ark-core-editor select {
+    grid-column: 1;
+    height: 35px;
+    font-size: 13px;
+    padding: 0 3px;
+  }
+  [data-battle] .simulation-workspace .ark-core-editor .core-points {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: end;
+    align-self: center;
+    width: calc(100% - 49px);
+    max-width: 75px;
+    min-width: 50px;
+    padding: 0;
+    font-size: 13px;
+  }
+  .ark-core-editor .grid-gems {
+    gap: 7px;
+  }
+  .grid-gems label {
+    grid-template-columns: minmax(0, 1fr);
+    text-align: center;
+    gap: 7px;
+    font-size: 13px;
+    padding: 8px 5px;
+  }
+  .grid-gems select {
+    text-align: center;
+  }
+}
+@container (max-width:590px) {
+  [data-battle] .workshop .ark-core-editor {
+    gap: 10px;
+    padding: 12px 10px;
+  }
+}
+@container (max-width:272px) {
+  .ark-core-editor .core-pair,
+  .ark-core-editor .grid-gems {
+    grid-template-columns: 1fr;
+  }
+}

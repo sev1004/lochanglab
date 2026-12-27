@@ -1,3 +1,4 @@
+import { canEquipGem } from "../combat/part-two-loadout.ts";
 import type {
   LostArkGem,
   LostArkGems,
@@ -8,11 +9,14 @@ import {
   arkGridOrderCoreNumber,
   arkGridOrderCoreOptions,
   findArkGridOrderCoreDefinition,
-} from "@/data/ark-grid-order-core-catalog";
+} from "../../data/ark-grid-order-core-catalog.ts";
 
 type UnknownRecord = Record<string, unknown>;
 
 export type GemProfile = {
+  slot?: "피해" | "가속";
+  manualPercent?: number;
+  lines?: string[];
   id: string;
   name: string;
   type: string;
@@ -32,6 +36,8 @@ export type ArkPointProfile = {
 };
 
 export type ArkEffectProfile = {
+  original?:{level:number;value:number};
+  tooltip?: string | null;
   id: string;
   name: string;
   level: number | null;
@@ -41,6 +47,10 @@ export type ArkEffectProfile = {
 };
 
 export type ArkPassiveProfile = {
+  title?: string | null;
+  icon?: string | null;
+  styles?: ArkEffectProfile[];
+  stats?: ArkEffectProfile[];
   isActive: boolean;
   points: ArkPointProfile[];
   evolution: ArkEffectProfile[];
@@ -56,6 +66,9 @@ export type ArkGridProfile = {
 };
 
 export type ArkGridCoreProfile = {
+  tooltip?: string | null;
+  index?: number | null;
+  activeGems?: {disabled?:boolean;index: number | null; grade: string | null; tooltip: string | null}[];
   id: string;
   name: string;
   grade: string | null;
@@ -175,6 +188,7 @@ function mapArkEffects(value: unknown, prefix: string) {
       const name = firstString(record, ["Name", "EffectName", "Title"]);
       if (!name) return null;
       return {
+        tooltip: stringValue(record.Tooltip),
         id: `${prefix}-${index}-${name}`,
         name,
         level: firstNumber(record, ["Level", "Rank", "Stage"]),
@@ -234,6 +248,23 @@ function gemTooltipInfo(tooltip?: string) {
   return { skill: match?.[1].trim() ?? null, effect };
 }
 
+export function mapSkillGems(skills: LostArkSkill[] = []): GemProfile[] {
+  const slots = new Map<string, GemProfile>();
+  for (const skill of skills) {
+    if (!skill.Name || !canEquipGem(skill.Name)) continue;
+    for (const slot of ["피해", "가속"] as const) {
+      const gem = slot === "피해" ? skill.DamageGem : skill.HasteGem;
+      const id = skill.Name + "-" + slot;
+      if (!gem || slots.has(id)) continue;
+      const lines = (tooltipLines(gem.Tooltip) ?? []).flatMap(line => line.split(" · "));
+      slots.set(id, { id, slot, lines, name: gem.Name ?? slot, type: slot,
+        level: numberValue(Number(String(gem.Level).replace(/^Lv\.\s*/i, ""))), icon: gem.Icon ?? null, grade: gem.Grade ?? "",
+        skill: skill.Name, effect: lines.join(" · ") });
+    }
+  }
+  return [...slots.values()];
+}
+
 export function mapGems(
   gems: LostArkGems | LostArkGem[] | null | undefined,
 ): GemProfile[] {
@@ -250,7 +281,7 @@ export function mapGems(
       id: `gem-${index}-${gem.Name ?? "unknown"}`,
       name: gem.Name ?? "이름 없는 보석",
       type: gemType(gem.Name ?? ""),
-      level: gem.Level ?? null,
+      level: numberValue(gem.Level),
       grade: gem.Grade ?? "등급 미상",
       icon: gem.Icon ?? null,
       skill: info.skill ?? fallbackSkill,
@@ -262,6 +293,7 @@ export function mapGems(
 export function mapSkills(
   skills: LostArkSkill[] | null | undefined,
   gems: GemProfile[],
+  v11 = false,
 ): SkillProfile[] {
   return (skills ?? []).map((skill, index) => ({
     id: `skill-${index}-${skill.Name ?? "unknown"}`,
@@ -275,7 +307,7 @@ export function mapSkills(
         name: tripod.Name ?? "트라이포드",
         level: tripod.Level ?? null,
       })),
-    rune: skill.Rune?.Name ?? null,
+    rune: v11 ? null : skill.Rune?.Name ?? null,
     gems: gems.filter((gem) => gem.skill === skill.Name),
   }));
 }
@@ -301,8 +333,18 @@ export function mapAvatars(value: unknown): AvatarProfile[] {
     .filter((item): item is AvatarProfile => item !== null);
 }
 
-export function mapArkPassive(value: unknown): ArkPassiveProfile {
+export function mapArkPassive(value: unknown, v11 = false): ArkPassiveProfile {
   const record = asRecord(value);
+  if (v11) {
+    const styles = mapArkEffects(asArray(record?.Styles).filter(item => asRecord(item)?.IsLearned === true), "style");
+    const stats = mapArkEffects(asArray(record?.Stats).map(item => ({
+      ...item, Level: item?.Point, Description: item?.ToolTip,
+    })), "stat");
+    return {
+      isActive: styles.length > 0, title: stringValue(record?.Title), icon: stringValue(record?.Icon),
+      styles, stats, evolution: [], enlightenment: [], leap: [], points: [], effects: styles,
+    };
+  }
   if (!record)
     return {
       isActive: false,
@@ -364,7 +406,7 @@ export function mapArkPassive(value: unknown): ArkPassiveProfile {
   };
 }
 
-export function mapArkGrid(value: unknown): ArkGridProfile {
+export function mapArkGrid(value: unknown, v11 = false): ArkGridProfile {
   if (Array.isArray(value))
     return {
       cores: [],
@@ -398,7 +440,7 @@ export function mapArkGrid(value: unknown): ArkGridProfile {
         firstNumber(slot, ["Level", "Rank", "Stage"]) ??
         firstNumber(core, ["Level", "Rank", "Stage"]) ??
         Number(description?.match(/Lv\.\s*(\d+)/i)?.[1] ?? NaN);
-      const level = Number.isFinite(explicitLevel)
+      const level = v11 ? null : Number.isFinite(explicitLevel)
         ? explicitLevel
         : normalizedPoint === null
           ? null
@@ -411,6 +453,11 @@ export function mapArkGrid(value: unknown): ArkGridProfile {
                 : 0;
       if (!name && normalizedPoint === null) return null;
       return {
+        tooltip: stringValue(core.Tooltip) ?? stringValue(slot.Tooltip),
+        index: numberValue(slot.Index),
+        activeGems: asArray(slot.Gems).filter(gem => gem?.IsActive === true).map(gem => ({
+          index: numberValue(gem.Index), grade: stringValue(gem.Grade), tooltip: stringValue(gem.Tooltip),
+        })),
         id: `core-${index}-${name ?? "unknown"}`,
         name: name ?? `${index < 3 ? "질서" : "혼돈"} 코어 ${index + 1}`,
         grade:
@@ -442,7 +489,7 @@ export function mapArkGrid(value: unknown): ArkGridProfile {
     (core) => findArkGridOrderCoreDefinition(core.name) === null,
   );
   const normalizedCores = [...orderCores, ...nonOrderCores];
-  const candidates = ["Effects", "ArkGridEffects", "Cores", "Nodes"];
+  const candidates = v11 ? ["Effects"] : ["Effects", "ArkGridEffects", "Cores", "Nodes"];
   const effects = candidates
     .flatMap((key) => mapArkEffects(record[key], key.toLocaleLowerCase()))
     .filter(

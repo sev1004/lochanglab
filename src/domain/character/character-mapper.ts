@@ -1,22 +1,25 @@
-import { CharacterApiResponse } from "@/types/lostark-api";
-import { mapEquipment, type EquipmentProfile } from "@/domain/character/equipment-parser";
-import { parseCombatStats } from "@/domain/character/combat-stat-parser";
-import { engravingIcon } from "@/data/engraving-catalog";
+import type { CharacterApiResponse } from "@/types/lostark-api";
+import { mapEquipment, type EquipmentProfile } from "./equipment-parser.ts";
+import { parseCombatStats } from "./combat-stat-parser.ts";
+import { engravingIcon } from "../../data/engraving-catalog.ts";
 import type { CombatAttributeBaseline } from "@/domain/combat/combat-stat-snapshot";
 import {
   mapArkGrid,
   mapArkPassive,
   mapAvatars,
   mapGems,
+  mapSkillGems,
   mapSkills,
   type AvatarProfile,
   type ArkGridProfile,
   type ArkPassiveProfile,
   type GemProfile,
   type SkillProfile,
-} from "@/domain/character/character-systems-parser";
+} from "./character-systems-parser.ts";
 
 export type CharacterProfile = {
+  simulatedStyle?: "절정" | "절제";
+  partTwo?: import("../combat/part-two.ts").ManualStats;
   name: string;
   server: string;
   className: string;
@@ -32,7 +35,7 @@ export type CharacterProfile = {
   buildName: string;
   skills: SkillProfile[];
   avatars: AvatarProfile[];
-  combat: { criticalStat: number; specializationStat: number; swiftnessStat: number; dominationStat: number; enduranceStat: number; expertiseStat: number; attackSpeed: string; moveSpeed: string; criticalChance: string; attackPower: string };
+  combat: { prowessStat?: number | null; criticalStat: number; specializationStat: number; swiftnessStat: number; dominationStat: number; enduranceStat: number; expertiseStat: number; cooldownReduction?: string; attackSpeed: string; moveSpeed: string; criticalChance: string; attackPower: string };
   gems: GemProfile[];
   arkPassive: ArkPassiveProfile;
   arkGrid: ArkGridProfile;
@@ -47,18 +50,29 @@ export type EngravingProfile = {
   grade: "유물" | "전설";
   level: number;
   abilityStoneLevel: number;
+  enhanceLevel?: number | null;
+  description?: string;
+  apiGrade?: string | null;
+  apiLevel?: number | null;
   icon: string | null;
 };
 
 export function mapCharacterResponse(data: CharacterApiResponse): CharacterProfile {
   const profile = data.profile ?? {};
   const stats = (profile.Stats ?? []).map((stat) => [stat.Type ?? "알 수 없음", stat.Value ?? "-"] as [string, string]);
-  const engravingItems = data.engravings?.ArkPassiveEffects?.length
+  const v11 = data.apiVersion === 11 || Boolean(
+    (data.engravings && "Effects" in data.engravings) ||
+    data.skills?.some(skill => "DamageGem" in skill || "HasteGem" in skill) ||
+    data.equipment?.some(item => "EnhanceLevel" in item || "EnchantLevel" in item || "EnhanceTier" in item) ||
+    (data.arkPassive && typeof data.arkPassive === "object" && ("Styles" in data.arkPassive || "Stats" in data.arkPassive)) ||
+    stats.some(([name]) => name === "기량")
+  );
+  const engravingItems = v11 ? data.engravings?.Effects ?? [] : data.engravings?.ArkPassiveEffects?.length
     ? data.engravings.ArkPassiveEffects
     : data.engravings?.Engravings ?? [];
-  const gems = mapGems(data.gems);
-  const arkPassive = mapArkPassive(data.arkPassive);
-  const arkGrid = mapArkGrid(data.arkGrid);
+  const gems = v11 ? mapSkillGems(data.skills ?? []) : mapGems(data.gems);
+  const arkPassive = mapArkPassive(data.arkPassive, v11);
+  const arkGrid = mapArkGrid(data.arkGrid, v11);
   const combat = parseCombatStats(profile.Stats ?? []);
   const engravingNameAliases: Record<string, string> = {
     기습: "기습의 대가",
@@ -75,11 +89,16 @@ export function mapCharacterResponse(data: CharacterApiResponse): CharacterProfi
     const abilityStoneLevel = "AbilityStoneLevel" in item && typeof item.AbilityStoneLevel === "number" ? item.AbilityStoneLevel : 0;
     const rawName = item.Name ?? "이름 없음";
     const name = engravingNameAliases[rawName] ?? rawName;
-    return { name, grade, level: Math.min(4, Math.max(0, level)), abilityStoneLevel: Math.min(4, Math.max(0, abilityStoneLevel)), icon: engravingIcon(name) ?? item.Icon ?? null };
+    return { name, grade, ...(v11 ? {
+      description: item.Description, apiGrade: "Grade" in item ? item.Grade ?? null : null,
+      apiLevel: "Level" in item ? item.Level ?? null : null,
+      enhanceLevel: "EnhanceLevel" in item ? item.EnhanceLevel ?? null : null,
+    } : {}), level: v11 ? level : Math.min(4, Math.max(0, level)), abilityStoneLevel: Math.min(4, Math.max(0, abilityStoneLevel)), icon: engravingIcon(name) ?? ("Icon" in item ? item.Icon : null) ?? null };
   });
-  const identityText = [...arkPassive.enlightenment, ...arkPassive.effects].map((effect) => `${effect.name} ${effect.description ?? ""}`).join(" ");
+  const identityText = v11 ? [arkPassive.title, ...arkPassive.effects.map(effect => effect.name)].join(" ") : [...arkPassive.enlightenment, ...arkPassive.effects].map((effect) => `${effect.name} ${effect.description ?? ""}`).join(" ");
   const identity = identityText.includes("절제") ? "절제" : identityText.includes("절정") ? "절정" : engravingItems.some((item) => item.Name?.includes("절제")) ? "절제" : engravingItems.some((item) => item.Name?.includes("절정")) ? "절정" : "직업 각인 미상";
   return {
+    partTwo: v11 ? {} : undefined,
     name: profile.CharacterName ?? "이름 없음",
     server: profile.ServerName ?? "서버 미상",
     className: profile.CharacterClassName ?? "직업 미상",
@@ -88,12 +107,12 @@ export function mapCharacterResponse(data: CharacterApiResponse): CharacterProfi
     characterImage: profile.CharacterImage ?? null,
     apiCombatPower: profile.CombatPower ?? null,
     stats,
-    equipment: mapEquipment(data.equipment ?? []),
+    equipment: mapEquipment(data.equipment ?? [], v11),
     engravings: engravingItems.map((item) => item.Name ?? "이름 없음"),
     engravingDetails,
     buildName: `${identity}${arkGrid.shorthand ? ` ${arkGrid.shorthand}` : ""}`,
     gems,
-    skills: mapSkills(data.skills, gems),
+    skills: mapSkills(data.skills, gems, v11),
     avatars: mapAvatars(data.avatars),
     combat,
     arkPassive,

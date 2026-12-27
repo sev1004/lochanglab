@@ -33,7 +33,11 @@ test("Coordinator executed error, cache and concurrency contracts", async (t) =>
       if (mode === "json") return new Response("secret-sentinel");
       if (typeof mode === "number") return new Response("", { status: mode, headers: { "Retry-After": "17" } });
     }
-    return Response.json(endpoint === "armory" ? { ArmoryProfile: { CharacterName: "test" }, ArkGrid: { fallback: true } } : {});
+    return Response.json(endpoint === "armory" ? { ArmoryProfile: { CharacterName: "test" },
+      ArmorySkills: [{ DamageGem: { Level: 5 }, HasteGem: { Level: 2 } }],
+      ArmoryEngraving: { Effects: [{ EnhanceLevel: 6 }] },
+      ArmoryEquipment: [{ Type: "인장", EnchantLevel: 3 }],
+      ArmoryGem: {}, ArmoryCard: {}, ArkGrid: { fallback: true } } : {});
   };
   const query = () => worker.fetch(new Request("https://worker/v1/characters?name=test"), env);
   const reset = () => { values.clear(); logs.length = 0; calls = 0; storageFailure = ""; mode = "success"; endpointFailure = "arkgrid"; coordinator = new Coordinator(state, env); };
@@ -43,7 +47,13 @@ test("Coordinator executed error, cache and concurrency contracts", async (t) =>
       const responses = await Promise.all(Array.from({ length: 101 }, query));
       assert.ok(responses.every((response) => response.status === 200));
       assert.equal(calls, 3);
-      assert.equal((await (await query()).json()).meta.cache, "hit");
+      const cached = await (await query()).json();
+      assert.equal(cached.meta.cache, "hit");
+      assert.equal(cached.data.apiVersion, 11);
+      assert.equal(cached.data.skills[0].HasteGem.Level, 2);
+      assert.equal(cached.data.engravings.Effects[0].EnhanceLevel, 6);
+      assert.equal(cached.data.equipment[0].EnchantLevel, 3);
+      assert.ok(!("gems" in cached.data || "cards" in cached.data));
       assert.equal(calls, 3);
     });
     for (const endpoint of ["armory", "arkpassive", "arkgrid"]) {

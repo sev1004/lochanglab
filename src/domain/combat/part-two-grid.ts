@@ -1,0 +1,155 @@
+import {
+  GLAVIER_ORDER_CORE_OPTIONS,
+  mapArkGrid,
+  type ArkGridProfile,
+  type ArkGridCoreProfile,
+  type ArkEffectProfile,
+} from "../character/character-systems-parser.ts";
+import { arkGridOrderCoreNumber } from "../../data/ark-grid-order-core-catalog.ts";
+import type { CharacterProfile } from "../character/character-mapper.ts";
+export const gridOptions = [
+  ...GLAVIER_ORDER_CORE_OPTIONS,
+  [
+    "현란한 공격",
+    "안정적인 공격",
+    "재빠른 공격",
+    "신념의 강화",
+    "흐르는 마나",
+    "불굴의 강화",
+  ],
+  [
+    "불타는 일격",
+    "흡수의 일격",
+    "부수는 일격",
+    "낙인의 흔적",
+    "강철의 흔적",
+    "치명적인 흔적",
+  ],
+  ["공격", "무기", "구원", "생명", "속도", "방어"],
+];
+export const gridGems = ["추가 피해", "공격력", "보스 피해"] as const;
+export type GridGem = (typeof gridGems)[number];
+const hundredths: Record<GridGem, number> = {
+  "추가 피해": 970,
+  공격력: 650,
+  "보스 피해": 1300,
+};
+// 13623: attack and boss at 120. The additional rate and truncation match
+// the previous additional table and 21 profile totals (2026-12-28).
+export function gridGemPercent(kind: GridGem, level: number) {
+  return (
+    Math.floor(
+      (hundredths[kind] * Math.min(120, Math.max(0, Math.trunc(level)))) / 120,
+    ) / 100
+  );
+}
+const matches = (name: string, kind: GridGem) =>
+  name.replaceAll(" ", "") === kind.replaceAll(" ", "");
+export function gridGem(grid: ArkGridProfile, kind: GridGem) {
+  return grid.effects.find((x) => matches(x.name, kind));
+}
+export function setGridGem(
+  p: CharacterProfile,
+  kind: GridGem,
+  level: number,
+): CharacterProfile {
+  if (!Number.isInteger(level) || level < 0 || level > 120) return p;
+  const grid = p.arkGrid;
+  const original = gridGem(mapArkGrid(p.raw.arkGrid, true), kind);
+  const current = gridGem(grid, kind);
+  if ((current?.level ?? 0) === level) return p;
+  const description =
+    kind + " +" + gridGemPercent(kind, level).toFixed(2) + "%";
+  const next: ArkEffectProfile | undefined =
+    (original?.level ?? 0) === level
+      ? original
+      : {
+          id: current?.id ?? "grid-" + kind,
+          name: kind,
+          level,
+          description,
+          tooltip: description,
+          grade: current?.grade ?? null,
+          icon: current?.icon ?? null,
+        };
+  const effects = grid.effects.filter((x) => !matches(x.name, kind));
+  if (next)
+    effects.splice(
+      current ? grid.effects.indexOf(current) : effects.length,
+      0,
+      next,
+    );
+  return { ...p, arkGrid: { ...grid, effects } };
+}
+export function gridSlots(grid: ArkGridProfile) {
+  const slots = Array<ArkGridCoreProfile | undefined>(6).fill(undefined);
+  const others: ArkGridCoreProfile[] = [];
+  for (const core of grid.cores) {
+    const slot = gridOptions.findIndex((names) => names.includes(core.name));
+    if (slot >= 0 && !slots[slot]) slots[slot] = core;
+    else others.push(core);
+  }
+  for (const core of others) {
+    const index = core.index;
+    const slot =
+      index != null && index >= 0 && index < 6 && !slots[index]
+        ? index
+        : slots.findIndex((x) => !x);
+    if (slot >= 0) slots[slot] = core;
+  }
+  return slots;
+}
+type Patch = Partial<Pick<ArkGridCoreProfile, "name" | "grade" | "point">>;
+export function setGridCore(
+  p: CharacterProfile,
+  slot: number,
+  patch: Patch,
+): CharacterProfile {
+  if (
+    !gridOptions[slot] ||
+    (patch.point != null &&
+      (!Number.isInteger(patch.point) || patch.point < 0 || patch.point > 20))
+  )
+    return p;
+  const slots = gridSlots(p.arkGrid);
+  const current = slots[slot];
+  const original = gridSlots(mapArkGrid(p.raw.arkGrid, true))[slot];
+  if (
+    patch.name !== undefined &&
+    !gridOptions[slot].includes(patch.name) &&
+    patch.name !== original?.name &&
+    patch.name !== ""
+  )
+    return p;
+  const name = patch.name ?? current?.name;
+  const grade = patch.grade ?? current?.grade ?? original?.grade ?? "고대";
+  const same = original?.name === name && original?.grade === grade;
+  const source = current ?? original;
+  slots[slot] = name
+    ? {
+        ...source,
+        id: source?.id ?? "manual-core-" + slot,
+        index: source ? source.index : slot,
+        name,
+        grade,
+        level: null,
+        point: patch.point ?? source?.point ?? 0,
+        icon: source?.icon ?? null,
+        description: same ? (original?.description ?? null) : null,
+        tooltip: same ? (original?.tooltip ?? null) : null,
+      }
+    : undefined;
+  const numbers = slots
+    .slice(0, 3)
+    .map((x) => x && arkGridOrderCoreNumber(x.name));
+  const shorthand = numbers.every(Boolean) ? numbers.join("") : null;
+  const cores = slots.filter((x): x is ArkGridCoreProfile => !!x);
+  return {
+    ...p,
+    partTwo:
+      slot === 5 && p.partTwo?.attackCore20
+        ? { ...p.partTwo, attackCore20: false }
+        : p.partTwo,
+    arkGrid: { ...p.arkGrid, cores, shorthand },
+  };
+}

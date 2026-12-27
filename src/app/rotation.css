@@ -1,0 +1,394 @@
+[data-battle] .sim-style-note {
+  display: block;
+  margin-bottom: 14px;
+}
+[data-battle] .stance-switch {
+  display: inline-flex;
+  gap: 4px;
+  margin-right: 6px;
+}
+[data-battle] .atelier .stance-switch button {
+  height: 33px;
+  padding: 0 14px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--sub);
+}
+[data-battle] .atelier .stance-switch button[aria-pressed="true"] {
+  background: #3f3327;
+  border-color: #93754d;
+  color: var(--accent);
+}
+[data-battle] :is(.cycle-report, .cycle-panel) {
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  line-height: 1.45;
+}
+[data-battle] .cycle-totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 18px;
+}
+.cycle-totals > div {
+  border-radius: 11px;
+  padding: 13px 16px;
+  background: var(--box);
+}
+.cycle-totals dt,
+.rank-heading,
+.cast-line time,
+[data-battle] .cycle-panel .section-heading small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.cycle-totals dd {
+  margin: 4px 0 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+.cycle-totals > div:first-child dd {
+  color: var(--accent);
+}
+.damage-line,
+.cast-line {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr) 80px 100px;
+  gap: 14px;
+  align-items: center;
+  border-bottom: 1px solid #ffffff0b;
+  padding: 9px 2px;
+  text-align: right;
+}
+.damage-line > strong,
+.share-meter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.damage-line > :nth-child(-n + 2) {
+  text-align: left;
+}
+.damage-line > :nth-child(3) {
+  color: var(--sub);
+}
+.damage-line > strong img {
+  border-radius: 7px;
+}
+.share-meter > span {
+  flex: 1;
+  background: #303441;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.share-meter i {
+  display: block;
+  height: 8px;
+  background: linear-gradient(90deg, #677cb9, #9bbcff);
+  border-radius: inherit;
+}
+.share-meter b {
+  min-width: 54px;
+  text-align: right;
+  color: #aec7ff;
+}
+.damage-line:nth-child(2) .share-meter i {
+  background: linear-gradient(90deg, #c89155, #f9d292);
+}
+.damage-line:nth-child(2) .share-meter b {
+  color: var(--accent);
+}
+.cast-list {
+  margin-top: 16px;
+}
+.cast-list summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.cast-list summary span {
+  color: var(--sub);
+  font-weight: 400;
+  margin-left: 12px;
+}
+.cast-list > small {
+  display: block;
+  margin: 12px 0 6px;
+}
+.cast-line {
+  grid-template-columns: 75px 95px minmax(0, 1fr) 90px;
+  text-align: left;
+}
+.cast-line > b {
+  text-align: right;
+}
+.cast-line > div {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.cast-line :is(span, em) {
+  padding: 2px 6px;
+  background: #27364c;
+  color: #afceff;
+  font-size: 12px;
+  border-radius: 5px;
+  font-style: normal;
+}
+.cast-line em {
+  background: #482e36;
+  color: #ffbdbe;
+}
+
+[data-battle] .sim-content > .cycle-panel {
+  container-type: inline-size;
+  height: auto;
+  max-height: none;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 20px 22px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+[data-battle] .cycle-panel .section-heading {
+  margin-bottom: 15px;
+}
+[data-battle] .cycle-panel .section-heading > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+[data-battle] .cycle-panel .section-heading h2 {
+  font-size: 19px;
+  margin: 0;
+}
+[data-battle] .cycle-panel .cycle-add {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+  padding-bottom: 16px;
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+}
+[data-battle]
+  .cycle-panel
+  :is(.cycle-selection-controls, .cycle-duration-controls) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+[data-battle] .cycle-panel .cycle-duration-controls {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+[data-battle] .cycle-panel .cycle-duration-option {
+  grid-column: 1/-1;
+}
+[data-battle]
+  .cycle-panel
+  .cycle-duration-controls
+  > :is(.cycle-builder-mode-options, .cycle-clear-button) {
+  grid-row: auto;
+  grid-column: auto;
+  order: 1;
+  min-height: 36px;
+  box-sizing: border-box;
+}
+[data-battle]
+  .cycle-panel
+  .cycle-duration-controls
+  .cycle-builder-mode-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-evenly;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+[data-battle] .cycle-panel .cycle-builder-mode-option {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+}
+[data-battle] .cycle-panel input {
+  accent-color: var(--accent);
+}
+[data-battle]
+  .cycle-panel
+  .cycle-add
+  :is(select, button, .cycle-duration-option) {
+  color: var(--text);
+  background: var(--box);
+  border: 1px solid #393d4a;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 14px;
+  min-height: 36px;
+  height: 36px;
+  padding: 0 9px;
+  white-space: nowrap;
+}
+[data-battle] .cycle-panel .cycle-add button {
+  cursor: pointer;
+  background: #282d3d;
+}
+[data-battle] .cycle-panel .cycle-add .cycle-clear-button {
+  color: #ffb7b2;
+}
+[data-battle] .cycle-panel .cycle-add button:hover:enabled {
+  border-color: var(--accent);
+}
+[data-battle] .cycle-panel .cycle-section-panels {
+  gap: 15px;
+  margin-top: 16px;
+}
+[data-battle] .cycle-panel .cycle-section-panel-heading {
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 15px;
+  min-height: 23px;
+  color: #bbd5ff;
+}
+[data-battle] .cycle-section-panel[data-cycle-section="repeat-focus"] strong {
+  color: #ffafa5;
+}
+[data-battle] .cycle-section-panel[data-cycle-section="encounter"] strong {
+  color: var(--accent);
+}
+[data-battle] .cycle-section-panel-heading strong small {
+  margin-left: 9px;
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 500;
+}
+[data-battle] .cycle-panel .cycle-list:not(.legacy-cycle-list.sequence-mode) {
+  grid-template-columns: repeat(auto-fill, minmax(98px, 1fr));
+  gap: 8px;
+  padding: 0;
+}
+[data-battle] .cycle-panel .cycle-list.count-mode {
+  margin-top: 16px;
+}
+[data-battle] .cycle-panel .cycle-list > .cycle-skill-tile {
+  border-radius: 10px;
+  background: var(--box);
+  border: 1px solid var(--line);
+  padding: 10px 8px 8px;
+  height: auto;
+  min-width: 0;
+  width: 100%;
+  gap: 6px;
+  grid-template-rows: auto;
+}
+[data-battle] .cycle-panel .cycle-list > .cycle-skill-tile:hover {
+  border-color: #767e94;
+}
+[data-battle] .cycle-panel .cycle-skill-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+[data-battle] .cycle-panel .cycle-skill-tile > :is(img, .skill-icon) {
+  border-radius: 9px;
+}
+[data-battle]
+  .cycle-panel
+  :is(.cycle-skill-buffs, .cycle-skill-actions)
+  button {
+  border-radius: 5px;
+  height: 26px;
+  background: #282d3d;
+}
+[data-battle] .cycle-panel .cycle-skill-buffs img {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+}
+[data-battle] .cycle-panel .cycle-skill-buffs button.active {
+  background: #3d3329;
+}
+[data-battle] .cycle-panel .cycle-skill-remove {
+  background: #303544;
+}
+@container (max-width: 760px) {
+  [data-battle] .cycle-panel .cycle-add {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  [data-battle] .cycle-panel .cycle-duration-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 660px) {
+  .damage-line {
+    grid-template-columns: 104px minmax(0, 1fr) 58px 76px;
+    gap: 6px;
+  }
+  .cast-line {
+    grid-template-columns: 65px 1fr 88px;
+    gap: 5px;
+  }
+  .cast-line > div {
+    grid-row: 2;
+    grid-column: 1/-1;
+  }
+  .cast-line > div:empty {
+    display: none;
+  }
+  .cycle-totals > div {
+    padding: 10px;
+  }
+  .cycle-totals dd {
+    font-size: 16px;
+  }
+}
+@container (max-width: 490px) {
+  [data-battle] .stance-switch {
+    grid-column: 1/-1;
+    flex-basis: 100%;
+  }
+  .damage-line {
+    grid-template-columns: minmax(0, 1fr) 54px 76px;
+    gap: 5px;
+    font-size: 13px;
+  }
+  .share-meter {
+    grid-row: 2;
+    grid-column: 1/-1;
+  }
+  .rank-heading {
+    display: none;
+  }
+  .cycle-totals dt {
+    font-size: 12px;
+  }
+  .cycle-totals dd {
+    font-size: 14px;
+  }
+  [data-battle] .cycle-totals {
+    gap: 5px;
+  }
+  .cycle-totals > div {
+    padding: 7px 5px;
+  }
+  [data-battle]
+    .cycle-panel
+    .cycle-duration-controls
+    .cycle-builder-mode-options {
+    grid-column: 1/-1;
+    min-height: 36px;
+  }
+  [data-battle] .cycle-panel .cycle-duration-controls .cycle-clear-button {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 570px) {
+  [data-battle] .sim-content > .cycle-panel {
+    padding: 14px 12px;
+  }
+}
