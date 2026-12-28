@@ -91,7 +91,7 @@ export function FreeOptimizer({ profile, base, style, activeNames, score, inspec
         activeNames={activeNames}
         inspect={inspect}
         ranking={ranking}
-        constraints={JSON.stringify([books,[...owned]])}
+        constraints={JSON.stringify([books,[...owned],limitSwiftness,base])}
         candidates={() => freeChanges(profile,activeNames,style,owned,books)}
         apply={preview}
         undo={last?.after === profile ? () => {apply(last.before);setLast(undefined);} : undefined}

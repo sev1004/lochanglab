@@ -2543,6 +2543,7 @@ export default function Home() {
         "보석 " + inventory.map(g=>g.skill+" "+g.slot+g.level).join(", "),
         ...rows.slice(0,16).map(row=>row.skillName+" DPS "+Math.round(row.totalDamage/seconds)+" · 사용 "+row.count.toFixed(2)+"회 · 백어택 설정 "+cycleRatioFor(row.skillName,"backAttackRate")+"% · 청룡진 "+(row.azureCount??0)+"회 · 연가심공 "+(row.yeongaCount??0)+"회"),
       ],
+      supportGain: snapshot.partTwo?.supportGain,
       gaugeBonus: classEngraving === "절정" ? snapshot.partTwo?.gaugeBonus : null,
       dps: rows.reduce((sum, row) => sum + row.totalDamage, 0) / seconds,
       attackSpeed: snapshot.attackSpeedPercent,

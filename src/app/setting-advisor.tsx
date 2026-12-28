@@ -8,6 +8,7 @@ import {
 } from "../lib/setting-advisor";
 
 export type Inspect = (profile: CharacterProfile) => {
+  supportGain?: number;
   gaugeBonus?: number | null;
   context?:string[];
   dps: number; seconds: number; attackSpeed: number; moveSpeed: number;

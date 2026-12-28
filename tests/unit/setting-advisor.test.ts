@@ -256,3 +256,94 @@ test("창술사 질문 32건의 근거를 스타일과 주제별로 확인한다
     assert.ok(notes.some(({entry})=>(entry.title+entry.note).includes(needle)),question);
   }
 });
+
+import { allocationScope, compareAllocations } from "../../src/domain/combat/consult-allocation.ts";
+import { meets222SpeedFloor } from "../../src/domain/combat/free-optimizer.ts";
+import { calculatePartTwo } from "../../src/domain/combat/part-two.ts";
+import { setEngravingStage } from "../../src/domain/combat/part-two-loadout.ts";
+
+function allocationProfile() {
+  const p=mapCharacterResponse({
+    apiVersion:11,
+    profile:{Stats:[{Type:"공격력",Value:"1116539"},{Type:"신속",Value:"577"},{Type:"기량",Value:"1179"}]},
+    arkPassive:{Stats:[{Name:"신속",Point:5},{Name:"기량",Point:11}]},
+    engravings:{Effects:["원한","기습의 대가","돌격대장","저주받은 인형","아드레날린"].map((Name,i)=>({
+      Name,Grade:"유물",Level:4,EnhanceLevel:i<2?7:1,
+    }))},
+  });
+  p.engravingDetails=p.engravingDetails.map((e,i)=>setEngravingStage(e,4,i<2?7:1));
+  return p;
+}
+
+test("신속·기량과 77111 슬롯을 교차 계산하고 단독 순위 밖의 두 교환도 찾는다",async()=>{
+  const p=allocationProfile();
+  p.engravingDetails[3]=setEngravingStage(p.engravingDetails[3],2,1);
+  const original=JSON.stringify(p);
+  const scope=allocationScope("지금 기량/신속 스탯 배치와 슬롯 각인 배치 어떻게 하면대?");
+  assert.deepEqual(scope,["신속","기량"]);
+  assert.deepEqual(allocationScope("슬롯 랜마몽 기준 7 7 1 1 1 어떻게 배치해야대?"),[]);
+  assert.equal(allocationScope("보석 슬롯 추천"),null);
+  const changes=freeChanges(p,new Set(),"절정",new Set(),{});
+  const score=(q:typeof p)=>{
+    const swift=q.arkPassive.stats!.find(x=>x.name==="신속")!.level!;
+    const speed=138.91+(swift-5)*1.72;
+    if(!meets222SpeedFloor(p,q,{attackSpeedPercent:speed,moveSpeedPercent:speed}))return 0;
+    const slots=q.engravingDetails.map(e=>e.enhanceLevel);
+    assert.deepEqual(slots,[7,7,1,1,1]);
+    assert.equal(q.engravingDetails.find(e=>e.name==="저주받은 인형")!.apiLevel,2);
+    const top=q.engravingDetails.slice(0,2).map(e=>e.name);
+    return 100-swift+(swift===6 && top.includes("돌격대장") && top.includes("아드레날린") ? 50 : 0);
+  };
+  const signal=new AbortController().signal;
+  const result=await compareAllocations(p,changes,scope!,score,signal);
+  assert.equal(result.checked,129);
+  assert.equal(result.ranking.length,10);
+  assert.deepEqual(result.best.map(x=>x?.dps),[96,95,144]);
+  assert.equal(JSON.stringify(p),original);
+  const exact=requestedPlans(p,changes,"신속 1P를 기량으로, 원한과 저받 슬롯 교체",score);
+  assert.equal(exact.length,1);
+  const limited=await compareAllocations(p,changes,scope!,score,signal,exact[0].changes);
+  assert.equal(limited.checked,3);
+  await assert.rejects(compareAllocations(p,changes,scope!,score,AbortSignal.abort()),{name:"AbortError"});
+});
+
+test("아드 6중첩은 +1에서 +7로 옮길 때 공증 4.26%p만 추가된다",async()=>{
+  const p=allocationProfile();
+  const stats=calculatePartTwo(p,[]);
+  const result=await compareAllocations(p,[],[],q=>calculatePartTwo(q,[]).attack!,new AbortController().signal);
+  const after=calculatePartTwo(result.best[1]!.profile,[]);
+  assert.equal(result.checked,9);
+  assert.equal(stats.crit,after.crit);
+  assert.equal(stats.adrenaline.toFixed(2),"6.12");
+  assert.equal(after.adrenaline.toFixed(2),"10.38");
+  assert.ok(Math.abs(after.attack!/stats.attack!-110.38/106.12)<0.00001);
+});
+
+test("상담에서 깨진 숫자와 계산기에 없는 DPS를 거른다",()=>{
+  const check=(answer:string)=>validReply({answer,picks:[],sources:[]},{...consult,current:{...metrics,dps:5973084251}});
+  assert.ok(check("현재 DPS 5,973,084,251"));
+  assert.ok(!check("5,973,?가 아니라 5,973,?"));
+  assert.ok(!check("현재 DPS 5,973,084,252"));
+});
+
+import { supportPreview } from "../../src/domain/combat/support-preview.ts";
+
+test("랜마몽 138.91% 이속에서 서폿 공증 합산 여부에 따른 10개 슬롯 배치 비교",async()=>{
+  const p=allocationProfile();
+  const score=(q:typeof p)=>{
+    const x=calculatePartTwo(q,[]);
+    return x.attack!*x.enemyMultiplier*(1+0.3891*x.combatRules.speedRate);
+  };
+  const rank=()=>compareAllocations(p,[],[],score,new AbortController().signal);
+  const solo=await rank();
+  assert.match(solo.ranking[0].label,/저주받은 인형 · 아드레날린/);
+  const support=supportPreview(mapCharacterResponse({apiVersion:11,profile:{CharacterClassName:"도화가",Stats:[
+    {Type:"공격력",Value:"804512",Tooltip:["공격력 증감 효과로 공격력이 8989 증가되었습니다."]},
+  ]}}));
+  support.skills=[{name:"해그리기",rate:22,gem:11,gain:300000,fateGain:0}];
+  support.uptime.attack=100;
+  p.support=support;
+  const linked=await rank();
+  assert.match(linked.ranking[0].label,/저주받은 인형 · 기습의 대가/);
+  assert.ok(Math.abs(linked.ranking[0].dps/score(p)-5980316592/5973084251)<0.000001);
+});

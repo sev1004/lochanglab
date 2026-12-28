@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import type { CharacterProfile } from "../domain/character/character-mapper";
 import { rankFreeChanges, requestedPlans, type Change, type Plan } from "../domain/combat/free-optimizer";
+import { allocationNames, allocationScope, compareAllocations } from "../domain/combat/consult-allocation";
 import { knowledge } from "../data/glavier-knowledge";
 import { material, validConsultation, validReply, type Consultation, type Metrics } from "../lib/glavier-consult";
 import { endpoint, type Inspect } from "./setting-advisor";
 import "./glavier-consult.css";
 
 type Ranked = Awaited<ReturnType<typeof rankFreeChanges>>;
-type Card = { plan:Plan; stats:Metrics; label:string };
+type Card = { plan:Plan; stats:Metrics; label:string; kind?:string };
 type Turn = {
   question:string; answer:string; sources:number[]; cards:Card[]; current:Metrics;
-  source:CharacterProfile; constraints:string; offline:boolean;
+  source:CharacterProfile; constraints:string; offline:boolean; calculated?:boolean; ranking?:{label:string;dps:number}[];
 };
 const examples = ["기량을 신속으로 1~3P 옮기면 딜과 공이속이 얼마나 바뀌어?", "아드와 예둔 중 내 세팅에 맞는 건?", "내 사이클에서 주의할 점은?"];
 const dps = (n:number) => (n/1e8).toFixed(3)+"억";
@@ -40,13 +41,14 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
     status(""); fail("");
     return ()=>{ task.current?.abort(); task.current=null; };
   },[profile,constraints]);
-  useEffect(()=>{if(latest) bottom.current?.scrollIntoView({block:"nearest"});},[latest]);
+  useEffect(()=>{if(latest?.calculated) bottom.current?.previousElementSibling?.scrollIntoView({block:"start"});
+    else if(latest) bottom.current?.scrollIntoView({block:"nearest"});},[latest]);
   function cancel() {task.current?.abort();task.current=null;status("");}
-  async function ask() {
-    if(task.current || !question.trim()) return;
+  async function ask(prompt=question) {
+    if(task.current || !prompt.trim()) return;
     const base=inspect(profile);
     if(!style || !base?.dps) { fail("먼저 스킬과 사이클을 설정해 현재 DPS를 확인하세요.");return; }
-    const text=question.trim();
+    const text=prompt.trim();
     if(/sk-[\w-]{12,}|eyJ[\w-]{15,}\.|Bearer\s+\S{10,}/i.test(text)) {
       fail("질문에서 API 키를 지워 주세요.");return;
     }
@@ -60,9 +62,45 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
       const score=(p:CharacterProfile)=>{
         const x=inspect(p);cache.set(p,x);return x?.dps ?? 0;
       };
+      const scope=allocationScope(text);
+      const direct=requestedPlans(profile,changes,text,score);
+      const pair=direct.length===1 && direct[0].changes.length===2 &&
+        direct[0].changes.some(c=>c.group==="특성") && direct[0].changes.some(c=>c.group==="각인" && !c.book);
+      if(pair || (scope && !direct.length)){
+        status("장착 각인의 슬롯 배치와 특성별 사이클 DPS를 계산하고 있어요…");
+        const {best,checked,fixed,ranking:slots}=await compareAllocations(profile,changes,scope??[],score,signal,pair?direct[0].changes:undefined);
+        signal.throwIfAborted();
+        const cards:Card[]=best.flatMap((plan,i)=>{
+          if(!plan) return [];
+          const stats=metrics(cache.get(plan.profile)!);
+          const label=plan.changes.map(c=>c.group==="특성"
+            ? [c.from,c.to].map(k=>k+" "+profile.arkPassive.stats?.find(x=>x.name===k)?.level+"→"+plan.profile.arkPassive.stats?.find(x=>x.name===k)?.level+"P").join(" · ")
+            : c.text).join(" / ");
+          return [{plan,stats,label,kind:allocationNames[i]}];
+        });
+        const winner=cards.reduce<Card|undefined>((prev,c)=>!prev||c.stats.dps>prev.stats.dps?c:prev,undefined);
+        const current=metrics(base);
+        const note=winner && winner.stats.dps>current.dps
+          ? "가장 높은 DPS는 ‘"+winner.kind+"’이에요. 현재보다 "+((winner.stats.dps/current.dps-1)*100).toFixed(2)+"% 상승합니다."
+          : checked ? "현재 배치보다 높은 DPS가 나오는 안이 없어요." : "현재 조건에서 바꿀 수 있는 배치가 없어요.";
+        const summary=[
+          note,
+          !pair && slots[0]?.label.includes("(현재)") ? "현재 특성에서는 "+slots[0].label+" 배치가 가장 높아요." : "",
+          pair ? "요청한 변경을 개별로 적용한 뒤 두 변경을 함께 적용해 다시 계산했어요." :
+            (scope?.length ? scope.join("·")+" 간 포인트 이동과 " : "")+"장착 각인 슬롯 재배치를 비교했어요. 현재 포함 총 "+(checked+1)+"가지예요.",
+          "현재 공속 "+current.attackSpeed+"% · 이속 "+current.moveSpeed+"%",
+          profile.engravingDetails.some(e=>e.name==="아드레날린") && base.supportGain
+            ? "서폿 공증 +"+Math.round(base.supportGain).toLocaleString("ko-KR")+"은 아드 공증 계산 후 더해요. 이 가정에서는 아드 슬롯 효율이 낮아져요." : "",
+          fixed ? "등급·효과를 확인할 수 없는 각인 "+fixed+"개는 고정했어요." : "",
+          (pair || scope?.length) && !best[2] ? "조건을 만족하는 동시 변경안이 없어요." : "",
+        ].filter(Boolean).join("\n");
+        const next:Turn={question:text,answer:summary,sources:[],current,source:profile,constraints,
+          cards,offline:false,calculated:true,ranking:slots};
+        update(prev=>[...prev.slice(-5),next]);edit("");
+        return;
+      }
       const ranked=ranking ?? await rankFreeChanges(profile,base.dps,changes,score,signal);
       signal.throwIfAborted();
-      const direct=requestedPlans(profile,changes,text,score);
       const pool=new Map<string,Card>();
       for(const plan of [...direct,...ranked.plans,...ranked.singles]){
         const label=plan.changes.map(c=>c.text).join(" / ");
@@ -110,7 +148,7 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
         const result=await response.json();
         if(!response.ok) throw Error(result.error);
         if(!validReply(result,req)) throw Error("invalid");
-        next={question:text,answer:result.answer,sources:result.sources,current:req.current,source:profile,
+        next={question:text,answer:result.answer.replaceAll("**",""),sources:result.sources,current:req.current,source:profile,
           constraints,cards:result.picks.map(id=>list[Number(id.slice(1))]),offline:false};
       }catch(e){
         if(signal.aborted && signal.reason!=="timeout") return;
@@ -143,8 +181,16 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
           {turns.map((turn,i)=>(
             <article key={i}>
               <p className="consult-user">{turn.question}</p>
-              <strong>{turn.offline?"계산기 참고 자료":"GPT 상담"} · 당시 DPS {dps(turn.current.dps)}</strong>
+              <strong>{turn.calculated?"세팅 계산 결과":turn.offline?"계산기 참고 자료":"GPT 상담"} · 당시 DPS {dps(turn.current.dps)}</strong>
               <p className="consult-answer">{turn.answer}</p>
+              {!!turn.ranking?.length && (
+                <details>
+                  <summary>현재 특성 기준 슬롯 배치 {turn.ranking.length}개 비교</summary>
+                  {turn.ranking.map((row,index)=>(
+                    <div key={row.label}>{index+1}. {row.label} · {dps(row.dps)} ({((row.dps/turn.current.dps-1)*100).toFixed(3)}%)</div>
+                  ))}
+                </details>
+              )}
               {turn.sources.map(id=>{
                 const note=knowledge[id];
                 return (
@@ -155,12 +201,12 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
                   </details>
                 );
               })}
-              {turn.cards.map(({label,stats,plan},n)=>{
+              {turn.cards.map(({label,stats,plan,kind},n)=>{
                 const delta=(stats.dps/turn.current.dps-1)*100;
                 const active=latest===turn && turn.source===profile && turn.constraints===constraints;
                 return (
-                  <div className="consult-card" key={label}>
-                    <strong>{n+1}안 · {label}</strong>
+                  <div className="consult-card" key={kind??label}>
+                    <strong>{kind??(n+1)+"안"} · {label}</strong>
                     <span>{dps(stats.dps)} ({delta>0?"+":""}{delta.toFixed(2)}%)</span>
                     <span>공속 {stats.attackSpeed}% · 이속 {stats.moveSpeed}% · 치적 {stats.crit}%</span>
                     {active && <button type="button" disabled={!!busy} onClick={()=>{
@@ -169,7 +215,7 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
                         fail("조건이 달라졌어요. 다시 질문해 주세요.");return;
                       }
                       apply(plan.profile);
-                    }}>{n+1}안 적용</button>}
+                    }}>{kind??(n+1)+"안"} 적용</button>}
                   </div>
                 );
               })}
@@ -180,6 +226,9 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
       )}
       {undo && <button type="button" onClick={undo}>적용 전으로 되돌리기</button>}
       <div className="consult-samples">
+        <button type="button" disabled={!!busy} onClick={()=>void ask("기량·신속과 각인 슬롯 동시 비교")}>
+          기량·신속 + 각인 슬롯 비교
+        </button>
         {examples.map((q,i)=>(
           <button key={q} type="button" disabled={!!busy} onClick={()=>edit(q)}>{["공이속 조정","아드 vs 예둔","사이클 진단"][i]}</button>
         ))}
@@ -188,7 +237,7 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
         placeholder="예) 기량 2P를 신속으로 옮기면 딜이 얼마나 떨어져?" rows={3} maxLength={600}
         onChange={e=>edit(e.target.value)} />
       <div className="consult-send">
-        {endpoint() && <small>질문·최근 대화 6회·세팅과 계산값을 전송합니다. API 키와 개인정보는 쓰지 마세요. 탭을 떠나면 대화가 초기화됩니다.</small>}
+        {endpoint() && <small>슬롯 비교는 기기에서 계산합니다. GPT 질문은 최근 대화 6회·세팅과 계산값을 전송합니다. API 키와 개인정보는 쓰지 마세요. 탭을 떠나면 대화가 초기화됩니다.</small>}
         {busy ? <button type="button" onClick={cancel}>중단</button> :
           <button type="button" disabled={!question.trim()} onClick={()=>void ask()}>{endpoint() ? "상담 보내기" : "자료 검색"}</button>}
       </div>
