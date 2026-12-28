@@ -8,11 +8,87 @@
     "ALLOWED_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000",
     "ENABLED": "false"
   },
-  "durable_objects": {"bindings":[{"name":"BUDGET","class_name":"DailyBudget"}]},
-  "migrations": [{"tag":"v1","new_sqlite_classes":["DailyBudget"]}],
-  "kv_namespaces": [{ "binding": "SETTINGS" }],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "BUDGET",
+        "class_name": "DailyBudget"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "DailyBudget"
+      ]
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "SETTINGS"
+    }
+  ],
   "ratelimits": [
-    { "name": "PER_CLIENT", "namespace_id": "28301", "simple": { "limit": 6, "period": 60 } },
-    { "name": "TOTAL", "namespace_id": "28302", "simple": { "limit": 30, "period": 60 } }
-  ]
+    {
+      "name": "PER_CLIENT",
+      "namespace_id": "28301",
+      "simple": {
+        "limit": 6,
+        "period": 60
+      }
+    },
+    {
+      "name": "TOTAL",
+      "namespace_id": "28302",
+      "simple": {
+        "limit": 30,
+        "period": 60
+      }
+    }
+  ],
+  "env": {
+    "production": {
+      "name": "lochanglab-setting-advisor",
+      "ratelimits": [
+        {
+          "name": "PER_CLIENT",
+          "namespace_id": "28301",
+          "simple": {
+            "limit": 6,
+            "period": 60
+          }
+        },
+        {
+          "name": "TOTAL",
+          "namespace_id": "28302",
+          "simple": {
+            "limit": 30,
+            "period": 60
+          }
+        }
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "BUDGET",
+            "class_name": "DailyBudget"
+          }
+        ]
+      },
+      "workers_dev": true,
+      "preview_urls": false,
+      "kv_namespaces": [
+        {
+          "binding": "SETTINGS",
+          "id": "3bfa53007b464278becd61583d2258a7"
+        }
+      ],
+      "vars": {
+        "ALLOWED_ORIGINS": "https://lochanglab.pages.dev,https://sev1004.github.io",
+        "ENABLED": "true",
+        "DAILY_REQUEST_LIMIT": "50"
+      }
+    }
+  }
 }
