@@ -178,7 +178,11 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
       }catch(e){
         if(signal.aborted && signal.reason!=="timeout") return;
         const reason=e instanceof Error?e.message:"";
-        const detail=reason==="quota"?"GPT 사용 한도를 확인하세요.":reason==="limit"?"잠시 후 다시 질문해 주세요.":
+        const detail=reason==="output_limit"?"GPT 답변이 출력 한도에서 잘렸어요. 질문을 한 가지씩 나눠 보세요.":
+          reason==="incomplete"?"GPT가 답변을 끝까지 생성하지 못했어요.":
+          reason==="invalid"?"상담 답변의 형식이나 수치를 검증하지 못했어요.":
+          reason==="timeout"?"상담 응답 시간이 초과됐어요.":
+          reason==="quota"?"GPT 사용 한도를 확인하세요.":reason==="limit"?"잠시 후 다시 질문해 주세요.":
           reason==="disabled"?(notes.some(x=>x.hits)?"관련 자료를 찾았어요.":"해당 키워드의 자료가 없어요. 다른 스킬명이나 코어명으로 검색하세요."):"GPT 답변을 받지 못했습니다.";
         const local=notes.filter(x=>x.hits>0).slice(0,3);
         next={question:text,answer:[detail,...local.map(n=>n.entry.kind+" · "+n.entry.note)].join("\n\n"),

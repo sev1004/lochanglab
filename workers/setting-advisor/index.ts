@@ -183,8 +183,12 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
     }
     const result = await response.json() as {
       status: string;
+      incomplete_details?: {reason?:string};
       output: Array<{type:string; content?: Array<{type:string;text?:string}>}>;
     };
+    if (chat && result.status==="incomplete") {
+      return fail(502,result.incomplete_details?.reason==="max_output_tokens"?"output_limit":"incomplete");
+    }
     const part = result.output?.find(x => x.type === "message")?.content?.find(x=>x.type === "output_text");
     if (result.status !== "completed" || !part?.text) return fail(502,"invalid");
     const advice: unknown = JSON.parse(part.text);

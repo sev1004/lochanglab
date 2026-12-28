@@ -375,3 +375,15 @@ test("질문에 지정한 저순위 각인과 후속 질문의 근거를 상담 
   const payload=JSON.parse(consultPayload(req).input);
   assert.equal(payload.options[0].dpsChangePct,1);
 });
+
+test("GPT 상담은 출력 한도 중단과 미완성 응답을 구별하고 부분 답변을 표시하지 않는다",async()=>{
+  for(const reason of ["max_output_tokens","unknown"]){
+    const res=await handle(new Request("http://localhost/v1/glavier-consult",{
+      headers,method:"POST",body:JSON.stringify(consult)}),env,async(_,init)=>{
+        assert.equal(JSON.parse(String(init?.body)).max_output_tokens,4600);
+        return Response.json({status:"incomplete",incomplete_details:{reason},output:[]});
+      });
+    assert.equal(res.status,502);
+    assert.deepEqual(await res.json(),{error:reason==="max_output_tokens"?"output_limit":"incomplete"});
+  }
+});
