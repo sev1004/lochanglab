@@ -1,6 +1,9 @@
 import type { CharacterProfile } from "../domain/character/character-mapper.ts";
 import type { GemProfile } from "../domain/character/character-systems-parser.ts";
 
+// An empty reference means no comparison, including drafts from before explicit selection.
+export const ORIGINAL_REFERENCE = "original";
+
 export type CycleSection =
   | "encounter"
   | "repeat-flurry"

@@ -1,4 +1,5 @@
 import { MAX_SKILL_POINTS, skillCost, spentPoints } from "@/domain/combat/skill-budget";
+import { ORIGINAL_REFERENCE } from "./setting-types";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { GlavierClassEngraving } from "@/data/ark-grid-order-core-catalog";
@@ -1032,6 +1033,7 @@ export function ResultRail({
   dps,
   baseline,
   referenceLabel,
+  referenceId, choices, ready, chooseReference, saveCurrent, loadReference,
   skills,
   selected,
   select,
@@ -1044,6 +1046,12 @@ export function ResultRail({
   baseline?: number | null;
   comparison?: import("./setting-types").SavedSettingComparisonSummary | null;
   referenceLabel: string;
+  referenceId: string;
+  choices: {id: string; name: string}[];
+  ready: boolean;
+  chooseReference: (id: string) => void;
+  saveCurrent: () => void;
+  loadReference: () => void;
   skills: Record<
     string,
     {
@@ -1070,6 +1078,8 @@ export function ResultRail({
         (x && c.combatRules.yeonga && c.combatRules.gauge) &&
       s.conditions.azureDragonBuff === azure,
   );
+  const [showComparison, setShowComparison] = useState(false);
+  const difference = dps != null && baseline != null ? dps - baseline : null;
   const delta = dps != null && baseline ? (dps / baseline - 1) * 100 : null;
   const ref = comparison?.rail;
   const before = skill && row ? ref?.rows[railKey(skill.calculation.skill.name, row.conditions)] : undefined;
@@ -1103,15 +1113,42 @@ export function ResultRail({
             />
           </svg>
           <strong data-trend={trend(dps, baseline)}>{eok(dps)}</strong>
-          <span data-down={(delta ?? 0) < 0}>
+          {referenceId && <span data-down={(delta ?? 0) < 0}>
             {delta == null
               ? "비교 대기"
               : (delta > 0 ? "+" : "") + delta.toFixed(2) + "%"}
-          </span>
-          <small className="rail-reference" title={referenceLabel}>
-            {referenceLabel} {eok(baseline)}
-          </small>
+          </span>}
         </div>
+        <section className="rail-compare" aria-label="DPS 비교" data-expanded={showComparison}>
+          <button type="button" className="compare-toggle" aria-expanded={showComparison}
+            onClick={() => setShowComparison(value => !value)}>
+            {showComparison ? "비교 설정 접기 ▴" : <>비교 대상 <strong title={referenceLabel}>{referenceLabel}</strong>▾</>}
+          </button>
+          <div className="compare-body" data-ui-width-group="DPS 비교">
+            <label data-ui-width-row="">
+              비교 대상
+              <select value={referenceId} title={referenceLabel} disabled={!ready}
+                onChange={event => chooseReference(event.target.value)}>
+                <option value="">비교 안 함</option>
+                <option value={ORIGINAL_REFERENCE}>조회 원본</option>
+                {choices.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>
+            {referenceId && <dl data-ui-width-row="" aria-live="polite">
+              <div><dt>기준 DPS</dt><dd>{eok(baseline)}</dd></div>
+              <div><dt>DPS 차이</dt><dd data-trend={trend(dps, baseline)}>
+                {difference == null ? "—" : difference === 0 ? "0" :
+                  (difference > 0 ? "+" : "−") + (Math.abs(difference) < 1e6
+                    ? Math.abs(difference).toLocaleString("ko-KR", {maximumFractionDigits: 2})
+                    : eok(Math.abs(difference)))}
+              </dd></div>
+            </dl>}
+            <div className="compare-actions" data-ui-width-row="">
+              <button type="button" disabled={!ready} onClick={saveCurrent}>현재 세팅 저장</button>
+              {referenceId && <button type="button" disabled={!ready} onClick={loadReference}>비교 대상 불러오기</button>}
+            </div>
+          </div>
+        </section>
         <h3 className="result-title">스킬별 기대 피해</h3>
         <div className="picked">
           <select
