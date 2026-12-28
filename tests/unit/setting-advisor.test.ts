@@ -239,6 +239,8 @@ test("상담의 명시적 DPS와 속도 수치는 선택된 카드와 대조한�
   assert.ok(check("DPS는 14.25억, 공속 125%"));
   assert.ok(!check("DPS는 17.5억"));
   assert.ok(!check("이속 140%"));
+  assert.ok(!check("**이속** **140%**"));
+  assert.ok(check("### 근거\n- **이속 125%**"));
 });
 test("창술사 질문 32건의 근거를 스타일과 주제별로 확인한다",()=>{
   const cases=[
@@ -257,7 +259,7 @@ test("창술사 질문 32건의 근거를 스타일과 주제별로 확인한다
   }
 });
 
-import { allocationScope, compareAllocations } from "../../src/domain/combat/consult-allocation.ts";
+import { allocationScope, compareAllocations, supportSlotCases } from "../../src/domain/combat/consult-allocation.ts";
 import { meets222SpeedFloor } from "../../src/domain/combat/free-optimizer.ts";
 import { calculatePartTwo } from "../../src/domain/combat/part-two.ts";
 import { setEngravingStage } from "../../src/domain/combat/part-two-loadout.ts";
@@ -344,6 +346,15 @@ test("랜마몽 138.91% 이속에서 서폿 공증 합산 여부에 따른 10개
   support.uptime.attack=100;
   p.support=support;
   const linked=await rank();
+  support.uptime.attack=35;
+  const original=JSON.stringify(p);
+  const rows=await supportSlotCases(p,score,new AbortController().signal);
+  assert.deepEqual(rows.map(x=>x.ranking.length),[10,10,10]);
+  assert.equal(rows[0].ranking[0].label,linked.ranking[0].label);
+  assert.equal(rows[1].ranking[0].label,solo.ranking[0].label);
+  assert.equal(rows[2].baseline,solo.ranking.find(x=>x.label.includes("(현재)"))!.dps);
+  assert.equal(JSON.stringify(p),original);
+  assert.deepEqual(await supportSlotCases({...p,support:undefined},score,new AbortController().signal),[]);
   assert.match(linked.ranking[0].label,/저주받은 인형 · 기습의 대가/);
-  assert.ok(Math.abs(linked.ranking[0].dps/score(p)-5980316592/5973084251)<0.000001);
+  assert.ok(Math.abs(linked.ranking[0].dps/rows[0].baseline-5980316592/5973084251)<0.000001);
 });

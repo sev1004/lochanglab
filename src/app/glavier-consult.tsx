@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CharacterProfile } from "../domain/character/character-mapper";
 import { rankFreeChanges, requestedPlans, type Change, type Plan } from "../domain/combat/free-optimizer";
-import { allocationNames, allocationScope, compareAllocations } from "../domain/combat/consult-allocation";
+import { allocationNames, allocationScope, compareAllocations, supportSlotCases } from "../domain/combat/consult-allocation";
 import { knowledge } from "../data/glavier-knowledge";
 import { material, validConsultation, validReply, type Consultation, type Metrics } from "../lib/glavier-consult";
 import { endpoint, type Inspect } from "./setting-advisor";
@@ -11,7 +11,7 @@ type Ranked = Awaited<ReturnType<typeof rankFreeChanges>>;
 type Card = { plan:Plan; stats:Metrics; label:string; kind?:string };
 type Turn = {
   question:string; answer:string; sources:number[]; cards:Card[]; current:Metrics;
-  source:CharacterProfile; constraints:string; offline:boolean; calculated?:boolean; ranking?:{label:string;dps:number}[];
+  source:CharacterProfile; constraints:string; offline:boolean; calculated?:boolean; comparisons?:Awaited<ReturnType<typeof supportSlotCases>>;
 };
 const examples = ["기량을 신속으로 1~3P 옮기면 딜과 공이속이 얼마나 바뀌어?", "아드와 예둔 중 내 세팅에 맞는 건?", "내 사이클에서 주의할 점은?"];
 const dps = (n:number) => (n/1e8).toFixed(3)+"억";
@@ -21,7 +21,7 @@ function metrics(x:NonNullable<ReturnType<Inspect>>):Metrics {
     attackSpeed:rounded(x.attackSpeed),moveSpeed:rounded(x.moveSpeed),seconds:rounded(x.seconds)};
 }
 function description(turn:Turn) {
-  return [turn.question,turn.answer.slice(0,760),...turn.cards.map((c,i)=>
+  return [turn.question,...(turn.comparisons??[]).map(c=>c.label+" "+c.ranking[0].label+" DPS "+Math.round(c.ranking[0].dps)),turn.answer.slice(0,760),...turn.cards.map((c,i)=>
     (i+1)+"안 "+c.label+" DPS "+c.stats.dps+" 공속 "+c.stats.attackSpeed+" 이속 "+c.stats.moveSpeed)].join("\n").slice(0,1800);
 }
 
@@ -41,8 +41,9 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
     status(""); fail("");
     return ()=>{ task.current?.abort(); task.current=null; };
   },[profile,constraints]);
-  useEffect(()=>{if(latest?.calculated) bottom.current?.previousElementSibling?.scrollIntoView({block:"start"});
-    else if(latest) bottom.current?.scrollIntoView({block:"nearest"});},[latest]);
+  useEffect(()=>{
+    if(latest) bottom.current?.previousElementSibling?.scrollIntoView({block:"start"});
+  },[latest]);
   function cancel() {task.current?.abort();task.current=null;status("");}
   async function ask(prompt=question) {
     if(task.current || !prompt.trim()) return;
@@ -70,6 +71,12 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
         status("장착 각인의 슬롯 배치와 특성별 사이클 DPS를 계산하고 있어요…");
         const {best,checked,fixed,ranking:slots}=await compareAllocations(profile,changes,scope??[],score,signal,pair?direct[0].changes:undefined);
         signal.throwIfAborted();
+        const comparisons=slots.length && !pair ? await supportSlotCases(profile,score,signal) : [];
+        signal.throwIfAborted();
+        const support=profile.support;
+        const uptime=support?.enabled.attack ? support.uptime.attack??100 : 0;
+        const currentLabel=support ? "현재 유효율 "+uptime+"%" : "현재 설정";
+        if(slots.length) comparisons.unshift({label:pair?"요청한 교환 비교":currentLabel,baseline:base.dps,ranking:slots});
         const cards:Card[]=best.flatMap((plan,i)=>{
           if(!plan) return [];
           const stats=metrics(cache.get(plan.profile)!);
@@ -78,24 +85,30 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
             : c.text).join(" / ");
           return [{plan,stats,label,kind:allocationNames[i]}];
         });
+        if(!pair && !scope?.length && cards[0]?.stats.dps<=Math.round(base.dps)) cards.length=0;
         const winner=cards.reduce<Card|undefined>((prev,c)=>!prev||c.stats.dps>prev.stats.dps?c:prev,undefined);
         const current=metrics(base);
-        const note=winner && winner.stats.dps>current.dps
+        const note=!pair && !scope?.length && slots.length
+          ? slots[0].dps<=base.dps ? "현재 슬롯을 유지하세요. 더 높은 DPS가 나오는 배치가 없어요."
+            : "현재 설정 추천 · "+slots[0].label+" ("+difference(slots[0].dps,base.dps)+")"
+          : winner && winner.stats.dps>current.dps
           ? "가장 높은 DPS는 ‘"+winner.kind+"’이에요. 현재보다 "+((winner.stats.dps/current.dps-1)*100).toFixed(2)+"% 상승합니다."
           : checked ? "현재 배치보다 높은 DPS가 나오는 안이 없어요." : "현재 조건에서 바꿀 수 있는 배치가 없어요.";
         const summary=[
-          note,
-          !pair && slots[0]?.label.includes("(현재)") ? "현재 특성에서는 "+slots[0].label+" 배치가 가장 높아요." : "",
+          "**"+note+"**",
           pair ? "요청한 변경을 개별로 적용한 뒤 두 변경을 함께 적용해 다시 계산했어요." :
             (scope?.length ? scope.join("·")+" 간 포인트 이동과 " : "")+"장착 각인 슬롯 재배치를 비교했어요. 현재 포함 총 "+(checked+1)+"가지예요.",
-          "현재 공속 "+current.attackSpeed+"% · 이속 "+current.moveSpeed+"%",
-          profile.engravingDetails.some(e=>e.name==="아드레날린") && base.supportGain
-            ? "서폿 공증 +"+Math.round(base.supportGain).toLocaleString("ko-KR")+"은 아드 공증 계산 후 더해요. 이 가정에서는 아드 슬롯 효율이 낮아져요." : "",
+          "현재 공속 "+current.attackSpeed+"% · 이속 "+current.moveSpeed+"%"+
+            (base.supportGain ? " · 서폿 공증 +"+Math.round(base.supportGain).toLocaleString("ko-KR") : ""),
+          !pair && slots.length && !profile.support ? "서포터를 연결하면 공증 유무에 따른 순위도 비교할 수 있어요." : "",
+          !pair && slots.length && profile.support && comparisons.length<4 ? "서폿 공증 수치를 확인할 수 없어 공증 비교는 생략했어요." : "",
+          profile.engravingDetails.some(e=>e.name==="아드레날린") && profile.support && slots.length
+            ? "서폿 공증은 아드 계산 후 더해요. 이 순서에서는 아드 슬롯 효율이 낮아져요. 인게임 적용 순서는 미검증입니다." : "",
           fixed ? "등급·효과를 확인할 수 없는 각인 "+fixed+"개는 고정했어요." : "",
           (pair || scope?.length) && !best[2] ? "조건을 만족하는 동시 변경안이 없어요." : "",
         ].filter(Boolean).join("\n");
         const next:Turn={question:text,answer:summary,sources:[],current,source:profile,constraints,
-          cards,offline:false,calculated:true,ranking:slots};
+          cards,offline:false,calculated:true,comparisons};
         update(prev=>[...prev.slice(-5),next]);edit("");
         return;
       }
@@ -148,7 +161,7 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
         const result=await response.json();
         if(!response.ok) throw Error(result.error);
         if(!validReply(result,req)) throw Error("invalid");
-        next={question:text,answer:result.answer.replaceAll("**",""),sources:result.sources,current:req.current,source:profile,
+        next={question:text,answer:result.answer,sources:result.sources,current:req.current,source:profile,
           constraints,cards:result.picks.map(id=>list[Number(id.slice(1))]),offline:false};
       }catch(e){
         if(signal.aborted && signal.reason!=="timeout") return;
@@ -182,14 +195,30 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
             <article key={i}>
               <p className="consult-user">{turn.question}</p>
               <strong>{turn.calculated?"세팅 계산 결과":turn.offline?"계산기 참고 자료":"GPT 상담"} · 당시 DPS {dps(turn.current.dps)}</strong>
-              <p className="consult-answer">{turn.answer}</p>
-              {!!turn.ranking?.length && (
-                <details>
-                  <summary>현재 특성 기준 슬롯 배치 {turn.ranking.length}개 비교</summary>
-                  {turn.ranking.map((row,index)=>(
-                    <div key={row.label}>{index+1}. {row.label} · {dps(row.dps)} ({((row.dps/turn.current.dps-1)*100).toFixed(3)}%)</div>
+              <ConsultAnswer text={turn.answer} />
+              {!!turn.comparisons?.length && (
+                <section className="slot-cases">
+                  <h3>현재 특성 기준 · 각인 슬롯 비교</h3>
+                  {turn.comparisons.map(({label,baseline,ranking})=>(
+                    <details key={label}>
+                      <summary>
+                        <span>{label}</span>
+                        <strong>{ranking[0].label}</strong>
+                        <b>{difference(ranking[0].dps,baseline)}</b>
+                      </summary>
+                      {ranking.map((row,index)=>(
+                        <div className="slot-rank" key={row.label}>
+                          <span>{index+1}. {row.label}</span>
+                          <span>{dps(row.dps)} · {difference(row.dps,baseline)}</span>
+                        </div>
+                      ))}
+                    </details>
                   ))}
-                </details>
+                  <small>각 조건에서 현재 슬롯 대비 상승률입니다. 펼치면 전체 순위가 보여요.</small>
+                  {turn.comparisons.length>1 && (
+                    <small>수동 시너지는 유지합니다. 공증만 바꿀 때는 다른 서폿 버프도 유지합니다.</small>
+                  )}
+                </section>
               )}
               {turn.sources.map(id=>{
                 const note=knowledge[id];
@@ -229,6 +258,9 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
         <button type="button" disabled={!!busy} onClick={()=>void ask("기량·신속과 각인 슬롯 동시 비교")}>
           기량·신속 + 각인 슬롯 비교
         </button>
+        <button type="button" disabled={!!busy} onClick={()=>void ask("각인 슬롯 서폿 공증 비교")}>
+          서폿 유무별 슬롯 비교
+        </button>
         {examples.map((q,i)=>(
           <button key={q} type="button" disabled={!!busy} onClick={()=>edit(q)}>{["공이속 조정","아드 vs 예둔","사이클 진단"][i]}</button>
         ))}
@@ -245,4 +277,46 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
       {error && <p role="alert">{error}</p>}
     </div>
   );
+}
+
+function difference(value:number,base:number) {
+  return ((value/base-1)*100).toLocaleString("ko-KR",{
+    signDisplay:"exceptZero",minimumFractionDigits:3,maximumFractionDigits:3,
+  })+"%";
+}
+
+// Only render the supported text formatting. Model output cannot create links or HTML.
+function emphasis(text:string) {
+  return text.split(/\*\*([^*\n]+)\*\*/g).map((part,i)=>
+    i%2 ? <strong key={i}>{part}</strong> : part
+  );
+}
+
+function ConsultAnswer({text}:{text:string}) {
+  const lines=text.trim().split(/\r?\n/);
+  const nodes=[];
+  for(let i=0;i<lines.length;i++) {
+    const line=lines[i].trim();
+    if(!line) continue;
+    const heading=line.match(/^#{1,4}\s+(.+)/);
+    const bullet=/^[-*•]\s+/;
+    const number=/^\d+[.)]\s+/;
+    const marker=bullet.test(line)?bullet:number.test(line)?number:null;
+    if(heading) {
+      nodes.push(<h3 key={i}>{emphasis(heading[1])}</h3>);
+    } else if(marker) {
+      const List=marker===bullet?"ul":"ol";
+      const start=i;
+      const items=[];
+      while(i<lines.length && marker.test(lines[i].trim())) {
+        items.push(<li key={i}>{emphasis(lines[i].trim().replace(marker,""))}</li>);
+        i++;
+      }
+      nodes.push(<List key={start}>{items}</List>);
+      i--;
+    } else {
+      nodes.push(<p key={i}>{emphasis(line)}</p>);
+    }
+  }
+  return <div className="consult-answer">{nodes}</div>;
 }

@@ -5,7 +5,7 @@ import { setEngravingStage, supportsEngraving } from "./part-two-loadout.ts";
 const names = ["치명", "특화", "신속", "기량"];
 export function allocationScope(question: string) {
   const stats = names.filter(name => question.includes(name));
-  const slots = /각인\s*(?:슬롯|강화|배치|순서|위치)|슬롯\s*각인|슬롯.*(?:배치|비교|추천|변경|바꿔|효율|강화)|^슬롯$/.test(question);
+  const slots = /슬롯.*(?:서폿|서포터|공증)|(?:서폿|서포터|공증).*슬롯|각인\s*(?:슬롯|강화|배치|순서|위치)|슬롯\s*각인|슬롯.*(?:배치|비교|추천|변경|바꿔|효율|강화)|^슬롯$/.test(question);
   if (!slots || /대신|교체|미장착|트포|트라이포드|보석/.test(question)) return null;
   if (!stats.length && !/특성|스탯|스텟/.test(question)) return [];
   return stats.length >= 2 ? stats : names;
@@ -95,6 +95,35 @@ export async function compareAllocations(
       }
     }
   }
-  if (ranking.length) ranking.push({label:twoLevels ? topNames(profile)+" (현재)" : "현재 배치",dps:score(profile)});
+  if (ranking.length) ranking.unshift({label:twoLevels ? topNames(profile)+" (현재)" : "현재 배치",dps:score(profile)});
   return {best,checked,fixed:slots.fixed,ranking:ranking.sort((a,b)=>b.dps-a.dps)};
+}
+
+
+// Each comparison keeps the dealer's current points, skills, cycle and manual synergies.
+export async function supportSlotCases(
+  profile:CharacterProfile, score:(p:CharacterProfile)=>number, signal:AbortSignal,
+) {
+  const support=profile.support;
+  if (!support) return [];
+  const cases: {label:string; candidate:CharacterProfile}[]=[];
+  if (support.skills.some(s=>(s.gain??0)>0)) {
+    for (const enabled of [true,false]) {
+      cases.push({
+        label:enabled?"공증 100%":"공증만 끔",
+        candidate:{...profile,support:{...support,enabled:{...support.enabled,attack:enabled},
+          uptime:{...support.uptime,attack:enabled?100:0}}},
+      });
+    }
+  }
+  cases.push({label:"서폿 제외",candidate:{...profile,support:undefined}});
+  const rows=[];
+  for (const {label,candidate} of cases) {
+    signal.throwIfAborted();
+    const baseline=score(candidate);
+    if (!Number.isFinite(baseline)||baseline<=0) continue;
+    const {ranking}=await compareAllocations(candidate,[],[],score,signal);
+    if (ranking.length) rows.push({label,baseline,ranking});
+  }
+  return rows;
 }

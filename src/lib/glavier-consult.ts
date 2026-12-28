@@ -31,6 +31,7 @@ export function material(req:Consultation) {
 }
 // Only allow explicit DPS (억) and speed/crit claims that can be checked against the returned cards.
 function matchesCards(answer:string,req:Consultation,ids:string[]){
+  answer=answer.replaceAll("**","");
   const rows=[req.current,...req.options.filter(o=>ids.includes(o.id))];
   if (/\d[\d,.]*[,.]\s*[?？…]|[?？]\s*[,.\d]\d|(?:\d,){2,}\d/.test(answer)) return false;
   for(const [raw] of answer.matchAll(/(?<![\d,])(?:\d{1,3}(?:,\d{3}){2,}|\d{8,})(?![\d,])/g)){
@@ -66,7 +67,7 @@ export function consultPayload(req:Consultation) {
       "options는 각각 현재 세팅에서 출발한 독립적인 변경안이다. 합산하거나 여러 개를 동시 적용하라고 하지 않는다. 원래 DPS 단위이다. 공속과 이속은 기본 100 포함 퍼센트다.",
       "picks에 사용자의 목적에 맞는 옵션 id를 우선순위대로 최대 세 개 선택한다. 숫자 id는 본문에 쓰지 말고 변경 이름을 쓴다. 정보 질문에는 빈 목록도 가능하다. 속도와 편의성을 원하면 DPS 손실도 설명한다.",
       "보유 설정과 조건을 지키고 전체 최적해라 단정하지 않는다. 아덴 수급이나 모션을 추천 점수에 쓰지 않는다. 변경은 사용자가 버튼을 눌러야 이루어진다.",
-      "프리셋 비교는 계산 규칙에 명시된 각 구성과 운용 차이를 먼저 설명하고 개인 경험으로 이를 대체하지 않는다. 게임 규칙, 계산기 가정, 유저 경험을 명시적으로 구분한다. 출처는 실제 참고한 notes의 id만 sources로 반환하고 본문에 링크나 마크다운을 넣지 않는다.",
+      "프리셋 비교는 계산 규칙에 명시된 각 구성과 운용 차이를 먼저 설명하고 개인 경험으로 이를 대체하지 않는다. 게임 규칙, 계산기 가정, 유저 경험을 명시적으로 구분한다. 출처는 실제 참고한 notes의 id만 sources로 반환하고 본문에 링크나 HTML을 넣지 않는다. 첫 줄은 **추천 결론**을 굵게 표시하고, 필요하면 빈 줄 뒤에 ### 근거, ### 주의점 제목과 짧은 - 목록을 쓴다. 표와 코드 블록은 쓰지 않는다.",
     ].join("\n"),
     input:JSON.stringify({...req,knowledgeVersion,notes}),
     text:{format:{type:"json_schema",name:"glavier_consult",strict:true,schema:{
