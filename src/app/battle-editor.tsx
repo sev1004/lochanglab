@@ -857,7 +857,8 @@ function SkillSourceTable({ common }: { common: Common }) {
   );
 }
 
-function StatHint({ label, value, lines, direction, skillStats }: {
+function StatHint({ label, value, lines, direction, skillStats, comparisonText }: {
+  comparisonText?: string;
   skillStats?: Common;
   label: string;
   value: number;
@@ -880,9 +881,9 @@ function StatHint({ label, value, lines, direction, skillStats }: {
   function reveal(element: HTMLElement) {
     const rect = element.getBoundingClientRect();
     const width = Math.min(268, window.innerWidth - 24);
-    const height = skillStats
+    const height = (comparisonText ? 32 : 0) + (skillStats
       ? 120 + 28 * skillStats.skillSources.length
-      : 74 + 27 * Math.max(1, rows.length);
+      : 74 + 27 * Math.max(1, rows.length));
     const left = rect.left > width + 24 ? rect.left - width - 10 :
       Math.max(12, Math.min(window.innerWidth - width - 12, rect.left));
     const top = rect.left > width + 24 ? rect.top :
@@ -904,6 +905,7 @@ function StatHint({ label, value, lines, direction, skillStats }: {
       <dd data-trend={direction}>{value.toFixed(2)}%</dd>
       {position && createPortal(
         <div id={id} role="tooltip" className="stat-hint" style={position}>
+          {comparisonText && <div className="stat-difference" data-trend={direction}>{comparisonText}</div>}
           {skillStats ? <SkillSourceTable common={skillStats} /> : (
             <>
               <header>{label}<b>{value.toFixed(2)}%</b></header>
@@ -1105,12 +1107,40 @@ export function ResultRail({
   const trend = (now?: number | null, old?: number | null, reverse = false) =>
     now == null || old == null || Math.abs(now - old) < 1e-6 ? undefined :
       (now > old) !== reverse ? "up" : "down";
-  const metric = (key: keyof Common["statLines"], label: string, v: number, prev?: number | null) => (
-    <StatHint
-      label={label}
-      lines={c.statLines[key]}
-      value={v}
-      direction={trend(v, prev)}
+  const comparedTo = referenceId ? referenceLabel : originalLabel;
+  const stats: [keyof Common["statLines"], string, number, number | null | undefined][] = [
+    ["attackSpeed", "공격속도", speed, comparison?.attackSpeedPercent],
+    ["moveSpeed", "이동속도", move, comparison?.moveSpeedPercent],
+    ["crit", "치명타 적중률", c.crit, ref?.crit],
+    ["critDamage", "치명타 피해", c.critDamage, comparison?.criticalDamagePercent],
+    ["baseSkill", "스킬 피해", c.baseSkill, ref?.baseSkill],
+    ["power", "스킬 위력", c.power, ref?.power],
+  ];
+  const changes: {label: string; text: string; direction: string}[] = [];
+  function change(label: string, now?: number | null, old?: number | null, unit = "") {
+    const direction = trend(now, old, unit === "초");
+    if (!direction || now == null || old == null) return;
+    const format = (n: number) => unit ? n.toFixed(2) + unit : Math.round(n).toLocaleString("ko-KR");
+    if (format(now) === format(old)) return;
+    const shown = (n: number) => unit ? Number(n.toFixed(2)) : Math.round(n);
+    const difference = (now > old ? "+" : "−") + format(Math.abs(shown(now) - shown(old))) + (unit === "%" ? "p" : "");
+    changes.push({label, text: format(old) + " → " + format(now) + " (" + difference + ")", direction});
+  }
+  change("공격력", c.attack, comparison?.finalAttackPower);
+  for (const [, label, value, prev] of stats) change(label, value, prev, "%");
+  change("적용 스킬 피해", c.skill, ref?.skill, "%");
+  change("기대 피해", row?.averageDamage, before?.damage);
+  change("쿨타임", skill?.cooldown?.cooldownSeconds, before?.cooldown, "초");
+  if (row?.criticalConversion && before) change("환산 전 치적", row.rawCriticalRate * 100, before.crit * 100, "%");
+  change("치명 기준", row?.rolls?.reference, before?.reference);
+  for (const key of ["normal", "maximized"] as const) {
+    row?.rolls?.[key]?.forEach((value, index) =>
+      change((key === "normal" ? "일반" : "극대화") + (index ? " 최대" : " 최소"), value, before?.[key]?.[index]));
+  }
+  const metric = ([key, label, v, prev]: typeof stats[number]) => (
+    <StatHint key={key} label={label} lines={c.statLines[key]} value={v}
+      direction={changes.find(item => item.label === label)?.direction}
+      comparisonText={changes.find(item => item.label === label)?.text}
       skillStats={key === "baseSkill" || key === "power" ? c : undefined}
     />
   );
@@ -1147,6 +1177,15 @@ export function ResultRail({
                 {signedDps(editDelta)}{editPercent && " (" + editPercent + ")"}
               </b>
             </div>
+          )}
+          {changes.length > 0 && (
+            <details className="rail-differences">
+              <summary>변경 수치 {changes.length}개</summary>
+              <div>{comparedTo} 대비 · {skill?.calculation.skill.name}</div>
+              {changes.map(item => (
+                <div key={item.label}>{item.label}<b data-trend={item.direction}>{item.text}</b></div>
+              ))}
+            </details>
           )}
           <button type="button" className="compare-toggle" aria-expanded={showComparison}
             onClick={() => setShowComparison(value => !value)}>
@@ -1239,16 +1278,11 @@ export function ResultRail({
             {c.attackSource} <b data-trend={trend(c.attack, comparison?.finalAttackPower)}>{c.attack?.toLocaleString("ko-KR")}</b>
           </p>
           <dl className="rail-stats">
-            {metric("attackSpeed", "공격속도", speed, comparison?.attackSpeedPercent)}
-            {metric("moveSpeed", "이동속도", move, comparison?.moveSpeedPercent)}
-            {metric("crit", "치명타 적중률", c.crit, ref?.crit)}
-            {metric("critDamage", "치명타 피해", c.critDamage, comparison?.criticalDamagePercent)}
-            {metric("baseSkill", "스킬 피해", c.baseSkill, ref?.baseSkill)}
-            {metric("power", "스킬 위력", c.power, ref?.power)}
+            {stats.map(metric)}
           </dl>
           {c.skill == null ? <p>적용 스킬 피해 <b>—</b></p> : (
             <dl className="rail-effective">
-              {metric("skill", "적용 스킬 피해", c.skill, ref?.skill)}
+              {metric(["skill", "적용 스킬 피해", c.skill, ref?.skill])}
             </dl>
           )}
           <details>
