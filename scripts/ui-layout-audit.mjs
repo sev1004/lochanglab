@@ -12,7 +12,7 @@ export function auditUiLayout() {
   if (!shell || !workspace) {
     return { status: 'incomplete', issues: [{ rule: 'fixture', detail: 'Load a character before auditing.' }] };
   }
-  for (const e of all('.simulator-shell, .floating-doping-panel, .floating-cycle-ratio-panel')) {
+  for (const e of all('.simulator-shell, .floating-doping-panel, .ratio-settings')) {
     const style = getComputedStyle(e);
     if (Number(style.zoom || 1) !== 1 || style.transform !== 'none') {
       issue('no-scale', e.className, 'Layout container uses zoom/transform.');
@@ -26,12 +26,18 @@ export function auditUiLayout() {
   const w = rect(workspace);
   for (const [selector, side, token] of [
     ['.floating-doping-panel', 'left', '--ui-panel-gap-left'],
-    ['.floating-cycle-ratio-panel', 'right', '--ui-panel-gap-right'],
+    ['.floating-doping-panel > .ratio-settings', 'nested', null],
   ]) {
     const e = document.querySelector(selector);
     if (!e || !visible(e)) { issue('panel-missing', selector, 'Panel not rendered'); continue; }
     const p = rect(e);
-    if (getComputedStyle(e).position === 'fixed') {
+    if (side === 'nested') {
+      const parent = rect(e.parentElement);
+      if (p.left < parent.left - tolerance || p.right > parent.right + tolerance ||
+          getComputedStyle(e).position === 'fixed' || !e.querySelector('summary')) {
+        issue('panel-integrated', selector, 'Expected an inline control in the left panel');
+      }
+    } else if (getComputedStyle(e).position === 'fixed') {
       const gap = side === 'left' ? w.left - p.right : p.left - w.right;
       const expected = Number(getComputedStyle(document.documentElement).getPropertyValue(token).replace('px', '').trim());
       if (Math.abs(gap - expected) > tolerance) issue('panel-gap', selector, { gap, expected });

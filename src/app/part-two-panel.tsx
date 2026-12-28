@@ -121,19 +121,20 @@ export function PartTwoPanel({ profile, common, onChange }: Props) {
           />
         </label>
         <label data-ui-width-row="">
-          <span>아제나 · 주스탯 +6,000</span>
+          <span>펫 특성 누락 보정</span>
           <select
-            value={settings.azenaMode}
+            value={manual.missingPet ?? ""}
             onChange={(event) =>
               onChange({
                 ...manual,
-                azenaMode: event.target.value as ManualStats["azenaMode"],
+                missingPet: (event.target.value || undefined) as ManualStats["missingPet"],
               })
             }
           >
-            <option value="auto">자동</option>
-            <option value="on">직접 켜기</option>
-            <option value="off">직접 끄기</option>
+            <option value="">조회값 유지</option>
+            {["치명", "특화", "신속", "기량"].map((name) => (
+              <option key={name} value={name}>{name} +160</option>
+            ))}
           </select>
         </label>
       </div>
@@ -146,6 +147,12 @@ export function PartTwoPanel({ profile, common, onChange }: Props) {
             ? "켜짐"
             : "꺼짐"}
       </p>
+      <p>
+        조회 기본 공격력 {format(detection.observed)} · {common.inferred
+          ? "일치 후보 · 주스탯 +" + (common.inferred.azena ? "6,000" : "0") + " · 만찬 " + common.inferred.banquetPercent + "%"
+          : "조합 미확인"}
+      </p>
+      <p>만찬 0·4·5% 기준입니다. 같은 수치의 요리는 구분할 수 없습니다. 펫 +160은 누락된 경우에만 선택하세요.</p>
       {common.attackSource === "장비 변경 추정" ? (
         <p>조회한 기본 공격력에 장비·보석 변경 전후의 비율을 적용합니다.</p>
       ) : common.attackSource !== "장비 추정" ? (
@@ -214,7 +221,7 @@ export function PartTwoPanel({ profile, common, onChange }: Props) {
             for (const key of Object.keys(
               manualFields,
             ) as (keyof typeof manualFields)[])
-              delete next[key];
+              if (key !== "banquetPercent") delete next[key];
             onChange(next, true);
           }}
         >
@@ -264,7 +271,6 @@ export function PartTwoPanel({ profile, common, onChange }: Props) {
                   "expedition",
                   "cards",
                   "avatarPercent",
-                  "banquetPercent",
                   "baseAttack",
                   "attack",
                 ],
@@ -279,6 +285,7 @@ export function PartTwoPanel({ profile, common, onChange }: Props) {
                   "adrenalineStacks",
                   "keenChance",
                   "secretBonus",
+                  "burnDps",
                 ],
               ],
             ] as const
@@ -289,51 +296,66 @@ export function PartTwoPanel({ profile, common, onChange }: Props) {
               data-ui-width-group={group}
             >
               <h3>{group}</h3>
-              {fields.map((key) => (
-                <label key={key} data-ui-width-row="">
-                  <span>{manualFields[key]}</span>
-                  <input
-                    type="number"
-                    min="0"
-                    step={key === "adrenalineStacks" ? 1 : "any"}
-                    max={
-                      key === "adrenalineStacks"
-                        ? 6
-                        : [
-                              "cooldown",
-                              "maxChance",
-                              "keenChance",
-                              "bossScale",
-                            ].includes(key)
-                          ? 100
-                          : key === "minRoll"
-                            ? 105
+              {fields.map((key) =>
+                key === "burnDps" &&
+                !common.burnActive &&
+                !manual.burnDps ? null : (
+                  <label key={key} data-ui-width-row="">
+                    <span>
+                      {manualFields[key]}
+                      {key === "burnDps" && !common.burnActive && " (미적용)"}
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      step={key === "adrenalineStacks" ? 1 : "any"}
+                      max={
+                        key === "adrenalineStacks"
+                          ? 6
+                          : [
+                                "cooldown",
+                                "maxChance",
+                                "keenChance",
+                                "bossScale",
+                              ].includes(key)
+                            ? 100
                             : undefined
-                    }
-                    value={manual[key] ?? ""}
-                    placeholder={
-                      key === "bossScale"
-                        ? "46"
-                        : key === "adrenalineStacks"
-                          ? "6"
-                          : key === "keenChance"
-                            ? "10"
-                            : key === "secretBonus"
-                              ? "200"
-                              : "자동"
-                    }
-                    onChange={(event) => {
-                      const input = event.currentTarget;
-                      if (!input.validity.valid) return;
-                      onChange({
-                        ...manual,
-                        [key]:
-                          input.value === "" ? undefined : input.valueAsNumber,
-                      });
-                    }}
-                  />
-                </label>
-              ))}
+                      }
+                      value={manual[key] ?? ""}
+                      placeholder={
+                        key === "burnDps"
+                          ? "미입력 시 제외"
+                          : key === "bossScale"
+                            ? "46"
+                            : key === "adrenalineStacks"
+                              ? "6"
+                              : key === "keenChance"
+                                ? "10"
+                                : key === "secretBonus"
+                                  ? "200"
+                                  : "자동"
+                      }
+                      onChange={(event) => {
+                        const input = event.currentTarget;
+                        if (!input.validity.valid) return;
+                        onChange({
+                          ...manual,
+                          [key]:
+                            input.value === ""
+                              ? undefined
+                              : input.valueAsNumber,
+                        });
+                      }}
+                    />
+                  </label>
+                ),
+              )}
+              {group === "대상 및 전투 효과" && common.burnActive && (
+                <small>
+                  보스 전투 전체 시간 기준의 최종 화상 DPS를 숫자로 입력하세요.
+                  세팅을 바꿔도 입력값은 고정되며 사이클에만 한 번 더합니다.
+                </small>
+              )}
             </div>
           ))}
         </div>

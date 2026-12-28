@@ -5,8 +5,9 @@ import {
   type ArkGridCoreProfile,
   type ArkEffectProfile,
 } from "../character/character-systems-parser.ts";
-import { arkGridOrderCoreNumber } from "../../data/ark-grid-order-core-catalog.ts";
+import { ARK_GRID_ORDER_CORE_CATALOG, ARK_GRID_ORDER_CORE_TYPES, arkGridOrderCoreNumber } from "../../data/ark-grid-order-core-catalog.ts";
 import type { CharacterProfile } from "../character/character-mapper.ts";
+import { observedGrid } from "../../data/part-two-observed.ts";
 export const gridOptions = [
   ...GLAVIER_ORDER_CORE_OPTIONS,
   [
@@ -36,7 +37,12 @@ const hundredths: Record<GridGem, number> = {
 };
 // 13623: attack and boss at 120. The additional rate and truncation match
 // the previous additional table and 21 profile totals (2026-12-28).
+export function gridObservation(kind: GridGem, level: number) {
+  return level === 0 ? 0 : observedGrid[kind + ":" + level];
+}
 export function gridGemPercent(kind: GridGem, level: number) {
+  const observed = gridObservation(kind, level);
+  if (observed != null) return observed;
   return (
     Math.floor(
       (hundredths[kind] * Math.min(120, Math.max(0, Math.trunc(level)))) / 120,
@@ -152,4 +158,22 @@ export function setGridCore(
         : p.partTwo,
     arkGrid: { ...p.arkGrid, cores, shorthand },
   };
+}
+
+export const pinnaclePresets = [
+  { code: "222", label: "연격", cycle: "연격" },
+  { code: "333", label: "창식이", cycle: "청맹적" },
+  { code: "113", label: "적기", cycle: "청맹적" },
+  { code: "122", label: "적기", cycle: "청맹적" },
+] as const;
+
+export function pinnaclePreset(p: CharacterProfile, code: typeof pinnaclePresets[number]["code"]) {
+  const slots = gridSlots(p.arkGrid);
+  if (slots.slice(0, 3).some(core => !core?.grade || core.point == null)) return null;
+  return ARK_GRID_ORDER_CORE_TYPES.reduce((current, type, index) => {
+    const definition = ARK_GRID_ORDER_CORE_CATALOG.find(core =>
+      core.classEngraving === "절정" && core.type === type && core.number === Number(code[index]));
+    if (!definition || slots[index]?.name === definition.name) return current;
+    return setGridCore(current, index, { name: definition.name });
+  }, p);
 }

@@ -1,3 +1,4 @@
+import { requiredTripod } from "./skill-budget.ts";
 import type { CharacterProfile } from "../character/character-mapper.ts";
 import {
   mapArkPassive,
@@ -59,8 +60,42 @@ export function supportsStyleSkill(
   name: string,
   style: GlavierClassEngraving | null,
 ) {
+  if (name === "적룡필살") return style === "절정";
+  if (name === "맹룡난무") return style === "절제";
   if (style === "절제") return !GLAVIER_SKILL_BY_NAME[name]?.tags.focus;
   return style !== "절정" || name !== "연가비기";
+}
+
+// A class switch can need a skill missing from the original API loadout.
+function manualSkill(s: (typeof GLAVIER_SKILLS)[number]) {
+  return {
+    id: "manual-" + s.code,
+    name: s.name,
+    level: 1,
+    icon: null,
+    type: s.operationType,
+    tripods: [],
+    rune: null,
+    gems: [],
+  };
+}
+
+// Only fill missing skills on an explicit preset choice. Leave the API
+// snapshot, existing levels, gems and tripod choices untouched.
+export function withPinnacleSkills(profile: CharacterProfile, names: readonly string[]) {
+  const needed = new Set(names);
+  for (const skill of profile.skills) needed.delete(skill.name);
+  const add = GLAVIER_SKILLS.filter(s => needed.has(s.name) && supportsStyleSkill(s.name,"절정"));
+  return {...profile, skills:[...profile.skills, ...add.map(manualSkill)].map(requiredTripod)};
+}
+
+export function ensureStyleFinisher(profile: CharacterProfile, style: GlavierClassEngraving | null) {
+  if (!profile.partTwo || !style) return profile;
+  const name = style === "절정" ? "적룡필살" : "맹룡난무";
+  const skill = profile.skills.find(s => s.name === name);
+  const next = requiredTripod(skill ?? manualSkill(GLAVIER_SKILL_BY_NAME[name]));
+  if (next === skill) return profile;
+  return {...profile, skills: skill ? profile.skills.map(s => s === skill ? next : s) : [...profile.skills,next]};
 }
 
 export function fixedPassives(profile: CharacterProfile) {
@@ -81,16 +116,7 @@ export function changeCombatStyle(
       !names.has(s.name) &&
       s.name !== "연가비기" &&
       supportsStyleSkill(s.name, style),
-  ).map((s) => ({
-    id: "manual-" + s.code,
-    name: s.name,
-    level: 1,
-    icon: null,
-    type: s.operationType,
-    tripods: [],
-    rune: null,
-    gems: [],
-  }));
+  ).map(manualSkill);
   let next: CharacterProfile = {
     ...profile,
     simulatedStyle: style,
@@ -113,5 +139,5 @@ export function changeCombatStyle(
     );
     if (core) next = setGridCore(next, index, { name: core.name });
   });
-  return next;
+  return ensureStyleFinisher(next,style);
 }

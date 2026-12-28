@@ -4,6 +4,7 @@ import { arkGridOrderCoreMatchesEngraving } from "@/data/ark-grid-order-core-cat
 import { mapArkGrid } from "@/domain/character/character-systems-parser";
 import {
   gridSlots,
+  gridObservation,
   gridGems,
   gridGem,
   gridOptions,
@@ -48,7 +49,7 @@ export function GridEditor({
   return (
     <div className="ark-core-editor" data-ui-width-group="아크 그리드">
       <header data-ui-width-row="">
-        <h2>아크 그리드</h2>
+        <h2>코어 · 젬 편집</h2>
         <button
           type="button"
           disabled={!edited}
@@ -149,8 +150,16 @@ export function GridEditor({
       <div className="grid-gems" data-ui-width-row="">
         {gridGems.map((kind) => {
           const level = gridGem(profile.arkGrid, kind)?.level ?? 0;
+          const source = (n: number) =>
+            n === 0
+              ? "없음"
+              : gridGem(original, kind)?.level === n
+                ? "조회"
+                : gridObservation(kind, n) != null
+                  ? "확인"
+                  : "추정";
           return (
-            <label key={kind}>
+            <label key={kind} title={kind + " 젬 " + source(level)}>
               {kind}
               <select
                 aria-label={kind + " 젬 합산 레벨"}
@@ -160,8 +169,9 @@ export function GridEditor({
                 }
               >
                 {levels.map((n) => (
-                  <option key={n} value={n}>
+                  <option key={n} value={n} title={source(n)}>
                     {n}
+                    {source(n) === "추정" ? "*" : ""}
                   </option>
                 ))}
               </select>
@@ -169,6 +179,14 @@ export function GridEditor({
           );
         })}
       </div>
+      {gridGems.some((kind) => {
+        const n = gridGem(profile.arkGrid, kind)?.level;
+        return (
+          n &&
+          n !== gridGem(original, kind)?.level &&
+          gridObservation(kind, n) == null
+        );
+      }) && <small>* 직접 확인되지 않은 젬 레벨은 비례 환산합니다.</small>}
     </div>
   );
 }

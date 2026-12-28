@@ -195,3 +195,24 @@
     grid-template-columns: 1fr;
   }
 }
+
+@container (min-width: 780px) {
+  .quick-panel .core-pair { gap: 8px; }
+  .quick-panel .core-pair article {
+    grid-template-columns: 36px minmax(0,1fr) 98px 65px;
+    grid-template-rows: 36px;
+    padding: 8px;
+    gap: 6px;
+  }
+  .quick-panel .core-emblem { width: 36px; height: 36px; }
+  .quick-panel .core-emblem img { width: 34px; height: 34px; }
+  [data-battle] .simulation-workspace .quick-panel .core-pair select {
+    height: 36px;
+    grid-row: 1;
+    padding: 0 5px;
+    font-size: 13px;
+  }
+  [data-battle] .simulation-workspace .quick-panel .core-pair select:last-child {grid-column:3}
+  [data-battle] .simulation-workspace .quick-panel .core-pair select.core-points {grid-column:4}
+  .quick-panel .grid-gems label {padding: 8px 12px}
+}

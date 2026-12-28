@@ -39,6 +39,18 @@ export const gemChoices = [
 }));
 export const gemLimit = 11;
 type Slot = NonNullable<GemProfile["slot"]>;
+export function levelEquippedGems(
+  current: GemProfile[],
+  level: 10 | 11 | 12,
+  original: GemProfile[] = [],
+): GemProfile[] {
+  return current.map((gem) => {
+    if (!gem.skill || !gem.slot || !canEquipGem(gem.skill) || gem.level === level)
+      return gem;
+    return selectGem([], gem.skill, gem.slot, level, original)[0] ?? gem;
+  });
+}
+
 export function selectGem(
   current: GemProfile[],
   skill: string,
@@ -92,6 +104,12 @@ const engravingRules: Record<
     describe: (pct: string, slotBonus: number) => string;
   }
 > = {
+  "안정된 상태": {
+    base: 1400,
+    step: 75,
+    slots: regular,
+    describe: (p) => "내 생명력이 65.00% 이상일 때 주는 피해가 " + p + "% 증가한다.",
+  },
   "질량 증가": {
     base: 1600,
     step: 75,
@@ -99,11 +117,11 @@ const engravingRules: Record<
     describe: (p) =>
       "공격속도가 10.00% 감소하지만, 적에게 주는 피해가 " + p + "% 증가한다.",
   },
-  // 조회되지 않은 슬롯 단계는 기존 단계표와 2부 조회값에 맞춘 추정치.
+  // 인게임 툴팁 기준. 슬롯은 중첩당 공격력, 유물 단계는 최대 중첩 치적에 적용.
   아드레날린: {
     base: 1400,
     step: 150,
-    slots: [0, 12, 24, 36, 48, 60, 71, 83],
+    slots: [0, 12, 24, 36, 48, 59, 71, 83],
     describe: (p, slot) =>
       "스킬 사용 시 공격력이 " +
       ((90 + slot) / 100).toFixed(2) +
@@ -167,6 +185,34 @@ const engravingRules: Record<
 export function supportsEngraving(name: string) {
   return Object.hasOwn(engravingRules, name);
 }
+export function engravingSource(
+  item: EngravingProfile,
+  originals: EngravingProfile[],
+) {
+  const level = item.apiLevel ?? item.level,
+    slot = item.enhanceLevel ?? 0;
+  if (
+    item.description &&
+    originals.some(
+      (x) =>
+        x.name === item.name &&
+        (x.apiLevel ?? x.level) === level &&
+        (x.enhanceLevel ?? 0) === slot &&
+        x.description === item.description,
+    )
+  )
+    return "조회";
+  if (
+    !supportsEngraving(item.name) ||
+    level > 4 ||
+    level < 0 ||
+    slot < 0 ||
+    slot > 7
+  )
+    return "미확인";
+  return "확인";
+}
+
 export function setEngravingStage(
   item: EngravingProfile,
   level: number,

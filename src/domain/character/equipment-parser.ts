@@ -6,6 +6,15 @@ export type EquipmentCategory = "gear" | "accessory";
 export type EquipmentProfile = {
   growth?: {
     simulated?: boolean;
+    // Closed rows remain local to this item and never contribute to combat.
+    polishPositions?: number[];
+    savedPolish?: string[];
+    savedMagic?: string[];
+    savedPhase?: number;
+    savedStar?: number;
+    manualMagic?: number[];
+    manualBase?: boolean;
+    manualHoning?: boolean;
     enhanceTier: number | null;
     enhanceLevel: number | null;
     enchantLevel: number | null;

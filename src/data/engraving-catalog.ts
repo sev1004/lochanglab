@@ -12,6 +12,7 @@ export const ENGRAVING_CATALOG: EngravingCatalogEntry[] = [
   { name: "기습의 대가", icon: "https://cdn-lostark.game.onstove.com/efui_iconatlas/buff/buff_148.png" },
   { name: "마나 효율 증가", icon: "https://cdn-lostark.game.onstove.com/efui_iconatlas/buff/buff_166.png" },
   { name: "아드레날린", icon: "https://cdn-lostark.game.onstove.com/EFUI_IconAtlas/Ability/Ability_235.png" },
+  { name: "안정된 상태", icon: "https://cdn-lostark.game.onstove.com/EFUI_IconAtlas/Buff/Buff_105.png" },
   { name: "질량 증가", icon: "https://cdn-lostark.game.onstove.com/EFUI_IconAtlas/Ability/Ability_231.png" },
   { name: "예리한 둔기", icon: "https://cdn-lostark.game.onstove.com/efui_iconatlas/achieve/achieve_03_40.png" },
 ];

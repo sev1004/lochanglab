@@ -102,6 +102,53 @@ for (const row of sheets["창술사 트라이포드 효과"].rows.filter((row) =
     description: text(row["인벤 설명"]) || null, sourceUrl: text(row["출처"]) || null,
   });
 }
+// The two Red Dragon rows are alternatives, not two hits. This simulator uses perfect zone.
+const dragon = skills.get("적룡포");
+const perfect = dragon?.damageCoefficientRows.filter(row => row.sequence === "피해값 2");
+if (perfect?.length !== 1) throw new Error("적룡포 퍼펙트 존 계수 행을 확인하세요.");
+dragon.damageCoefficientRows = perfect;
+
+// Keep the historical sheet intact. Normalize changed effects before building all three exports.
+const patchUrl = "https://loaup.com/records/patch/2026-11-18?class=common";
+const conversion = "확정 치명타 · 치적 1%당 피해 +0.6%";
+const tripodChanges = new Map([
+  ["사두룡격/급소 타격", "시전 중 받는 피해 40.8% 감소"],
+  ["사두룡격/그림자 찌르기", "잔상 공격 · " + conversion],
+  ["굉열파/공파섬", "차지 완료 시 피해 +83%"],
+  ["굉열파/약점 포착", "피격이상 면역 대상 피해 +96%"],
+  ["굉열파/파괴하는 창", conversion + " · 치피 +60%p"],
+  ["적룡포/파괴하는 창", "공격 폭 50% 감소 · " + conversion + " · 치피 +60%p"],
+  ["유성강천/강력한 마무리", conversion + " · 치피 +60%p"],
+  ["절룡세/급소 강타", "찌르기 " + conversion],
+  ["철량추/지면 강타", "내려찍기 " + conversion],
+]);
+for (const skill of skills.values()) {
+  skill.tripods = skill.tripods.filter(effect => {
+    const key = skill.name + "/" + effect.name;
+    // 추가 키까지 입력한 콤보 기준. 시드 이하 대지 베기 보너스와 분리한다.
+    if (key === "이연격/속성 강타" && effect.effectType === "대미지 배율") {
+      Object.assign(effect, { percentValue: 0.948, appliedMultiplier: 1.948 });
+    }
+    // API 연속 찌르기 5,480,324 + 마지막 2,349,063. 막타 30%만 +200%.
+    if (key === "사두룡격/최후의 창") {
+      Object.assign(effect, { percentValue: 2, appliedMultiplier: 1 + 0.30 * 2 });
+    }
+    if (!tripodChanges.has(key)) return true;
+    effect.sourceUrl = patchUrl;
+    effect.description = tripodChanges.get(key);
+    if (key === "사두룡격/급소 타격") {
+      Object.assign(effect, { name: "단단한 갑옷", status: "배율 1", effectType: "받는 피해 감소", percentValue: 0.408 });
+    } else if (key === "굉열파/약점 포착" && effect.effectType === "대미지 배율") {
+      Object.assign(effect, { percentValue: 0.96, appliedMultiplier: 1.96 });
+    } else if (key === "철량추/지면 강타") {
+      Object.assign(effect, { status: "적용", effectType: "내려찍기 치적 환산", percentValue: 0.6 });
+    } else if (effect.effectType === "치명타 확률 가산") {
+      if (key === "굉열파/공파섬") return false;
+      Object.assign(effect, { effectType: "확정 치명타 환산", percentValue: 0.6 });
+    }
+    return true;
+  });
+}
 const catalog = [...skills.values()].map((skill) => ({ ...skill, tripods: skill.tripods.sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name, "ko")) }));
 const tripodNames = Object.fromEntries(catalog.map((skill) => [skill.name, [1, 2, 3].map((tier) => [...new Set(skill.tripods.filter((tripod) => tripod.tier === tier).map((tripod) => tripod.name))])]));
 const tripodDetails = Object.fromEntries(catalog.map((skill) => {

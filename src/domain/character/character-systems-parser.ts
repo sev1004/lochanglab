@@ -1,3 +1,4 @@
+import { alignTripods } from "../skill/glavier-skill-catalog.ts";
 import { canEquipGem } from "../combat/part-two-loadout.ts";
 import type {
   LostArkGem,
@@ -79,6 +80,7 @@ export type ArkGridCoreProfile = {
 };
 
 export type SkillProfile = {
+  defaultTripod?: boolean;
   id: string;
   name: string;
   level: number;
@@ -295,21 +297,20 @@ export function mapSkills(
   gems: GemProfile[],
   v11 = false,
 ): SkillProfile[] {
-  return (skills ?? []).map((skill, index) => ({
-    id: `skill-${index}-${skill.Name ?? "unknown"}`,
-    name: skill.Name ?? "이름 없는 스킬",
-    level: skill.Level ?? 0,
-    type: skill.Type ?? skill.SkillType ?? "일반",
-    icon: skill.Icon ?? null,
-    tripods: (skill.Tripods ?? [])
-      .filter((tripod) => tripod.IsSelected !== false)
-      .map((tripod) => ({
-        name: tripod.Name ?? "트라이포드",
-        level: tripod.Level ?? null,
-      })),
-    rune: v11 ? null : skill.Rune?.Name ?? null,
-    gems: gems.filter((gem) => gem.skill === skill.Name),
-  }));
+  return (skills ?? []).map((skill, index) => {
+    const selected = (skill.Tripods ?? []).filter(t => t.IsSelected !== false)
+      .map(t => ({ name: t.Name ?? "트라이포드", level: t.Level ?? null }));
+    return {
+      id: `skill-${index}-${skill.Name ?? "unknown"}`,
+      name: skill.Name ?? "이름 없는 스킬",
+      level: skill.Level ?? 0,
+      type: skill.Type ?? skill.SkillType ?? "일반",
+      icon: skill.Icon ?? null,
+      tripods: v11 ? alignTripods(skill.Name ?? "", selected) : selected,
+      rune: v11 ? null : skill.Rune?.Name ?? null,
+      gems: gems.filter((gem) => gem.skill === skill.Name),
+    };
+  });
 }
 
 export function mapAvatars(value: unknown): AvatarProfile[] {

@@ -49,7 +49,7 @@ export type LostArkSkill = {
   Level?: number;
   Type?: string;
   SkillType?: string;
-  Tripods?: Array<{ Icon?: string; Tier?: number; Slot?: number; Name?: string; IsSelected?: boolean; Level?: number }>;
+  Tripods?: Array<{ Icon?: string; Tooltip?: string; Tier?: number; Slot?: number; Name?: string; IsSelected?: boolean; Level?: number }>;
   Rune?: { Name?: string; Grade?: string; Icon?: string } | null;
   IsAwakening?: boolean;
   Tooltip?: string;

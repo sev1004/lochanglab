@@ -1,5 +1,9 @@
+import { avatarBonus } from "../character/avatar-settings.ts";
+import { growthCombatLines, isAccessory } from "../character/part-two-growth.ts";
 import {
   detectAzena,
+  inferGrowthBuffs,
+  missingPrimaryRange,
   pet,
   equipmentAttack,
   normalizeAttackSettings,
@@ -9,7 +13,7 @@ import {
   mapCharacterResponse,
   type CharacterProfile,
 } from "../character/character-mapper.ts";
-import type { GemProfile } from "../character/character-systems-parser.ts";
+import { mapArkPassive, type GemProfile } from "../character/character-systems-parser.ts";
 import {
   canEquipGem,
   setEngravingStage,
@@ -27,12 +31,14 @@ import {
 import { parseTooltip } from "../character/equipment-parser.ts";
 import {
   FLURRY_SKILL_DAMAGE_MULTIPLIER,
-  FOCUS_SKILL_DAMAGE_PER_SPECIALIZATION_PERCENT,
 } from "./combat-stat-snapshot.ts";
+
+import { observedAttributes, attributeRange, convertedAttribute, type AttributeEffect, observedGaugeBonus } from "../../data/part-two-attributes.ts";
 
 export const manualFields = {
   switchSeconds: "스탠스 전환 후 (초)",
   bossScale: "보스 방어 적용 후 피해 (%)",
+  burnDps: "불타는 일격 실측 화상 DPS",
   bossDamage: "보스 피해 총합 (%)",
   secretBonus: "연가비기 기본 피해 이관 (%)",
   power: "스킬 위력 (%)",
@@ -66,17 +72,21 @@ export const manualFields = {
   moveSpeed: "이동 속도 총합 (%)",
 };
 export type ManualStats = AttackSettings & {
+  food?: "none" | "azena" | "blessing" | "wine";
+  missingPet?: "치명" | "특화" | "신속" | "기량";
   nonBoss?: boolean;
   noYeongaBuff?: boolean;
   noMark?: boolean;
   weakness?: boolean;
   useEstimate?: boolean;
   noGauge?: boolean;
+  below65?: boolean;
   attackCore20?: boolean;
 } & Partial<Record<keyof typeof manualFields, number>>;
 type Source = Pick<
   CharacterProfile,
   | "raw"
+  | "support"
   | "avatars"
   | "stats"
   | "equipment"
@@ -177,7 +187,8 @@ function collectStats(
   companionPercent: number,
   secondsSinceStanceSwitch?: number,
   originalSkill?: {
-    baseSkill: number;
+    sourceSkill: number;
+    sourcePower: number;
     power: number;
     gridAdditional: number;
   } | null,
@@ -258,7 +269,7 @@ function collectStats(
   if (!gems.length) warnings.add("장착 보석 정보 없음");
   for (const item of profile.equipment) {
     if (!item.growth) continue;
-    collect(item.id, item.growth.lines, "equipment");
+    collect(item.id, growthCombatLines(item), "equipment");
     if (!item.growth.lines.length) warnings.add(item.slot + " 툴팁 누락");
   }
   const seen = new Set<string>();
@@ -315,6 +326,7 @@ function collectStats(
         continue;
       }
     }
+    if (item.name === "안정된 상태" && manual.below65) continue;
     if (item.name === "질량 증가" && direct) {
       contributions.push({
         origin: "other",
@@ -338,7 +350,7 @@ function collectStats(
     }
     if (
       /주는 피해(?:량)?가/.test(description) &&
-      ["원한", "기습의 대가", "저주받은 인형", "질량 증가"].includes(item.name)
+      ["원한", "기습의 대가", "저주받은 인형", "질량 증가", "안정된 상태"].includes(item.name)
     ) {
       if (item.name === "기습의 대가")
         conditional.back = 1 + rate(/백어택 성공 시[^%]*?([\d.]+)%/) / 100;
@@ -456,6 +468,7 @@ function collectStats(
       : null;
   const otherOrder: Source["arkGrid"]["cores"] = [];
   const points = new Map<string, number>();
+  let manaCoreCooldown = 0, enemyDefenseReduction = 0, incomingCritical = 0;
   const relicCore = (name: string) =>
     profile.arkGrid.cores.find((c) => c.name === name)?.grade === "유물";
   const orderRows = new Map<string, Map<number, string>>();
@@ -485,11 +498,12 @@ function collectStats(
       },
     );
   }
-  for (const core of profile.arkGrid.cores) {
+  for (const sourceCore of profile.arkGrid.cores) {
+    const definition = findArkGridOrderCoreDefinition(sourceCore.name);
+    const core = definition ? { ...sourceCore, name: definition.name } : sourceCore;
     if (manual.attackCore20 && (core.name === "공격" || core.name === "구원"))
       continue;
     if (points.has(core.name)) continue;
-    const definition = findArkGridOrderCoreDefinition(core.name);
     if (definition && style && definition.classEngraving !== style) continue;
     const order = orderNames.includes(core.name);
     if (order && !yeonga) continue;
@@ -506,6 +520,34 @@ function collectStats(
     const lines = core.tooltip
       ? parseTooltip(core.tooltip, true).lines
       : (core.description ?? "").split(" · ");
+    // Public grade table fallback. Prefer the equipped tooltip for each threshold.
+    if (["흐르는 마나", "강철의 흔적", "치명적인 흔적"].includes(core.name)) {
+      const text = lines.join(" ").split(/(?=\[\d+P\])/i);
+      const row = (tier: number, pattern: RegExp, ancient: number, relic = ancient) => {
+        if (point < tier) return 0;
+        const match = text.find(s => s.toUpperCase().startsWith("[" + tier + "P]"))?.match(pattern);
+        if (match) return Number(match[1]);
+        if (ancient !== relic && !["유물","고대"].includes(core.grade ?? "")) {
+          warnings.add(core.name + " 등급 미확인");
+          return 0;
+        }
+        return core.grade === "유물" ? relic : ancient;
+      };
+      if (core.name === "흐르는 마나") {
+        const cd = /재사용 대기시간이\s*([\d.]+)%/;
+        manaCoreCooldown = row(14, cd, 0.4) + row(17, cd, 1.6, 0.8) +
+          [18, 19, 20].reduce((v, n) => v + row(n, cd, 0.13), 0);
+      } else if (core.name === "강철의 흔적") {
+        const defense = /대상의 모든 방어력을\s*-?([\d.]+)%/;
+        enemyDefenseReduction = row(10, defense, 0.2) + row(17, defense, 0.8, 0.4);
+      } else {
+        const crit = /치명타 피해량을\s*([\d.]+)%/;
+        incomingCritical = row(10, crit, 0.3) + row(17, crit, 1.2, 0.6);
+      }
+      if (enemyDefenseReduction || incomingCritical) warnings.add("혼돈의 달 6초 효과 상시 유지 가정");
+      continue;
+    }
+    if (["신념의 강화", "불굴의 강화", "낙인의 흔적", "생명", "방어"].includes(core.name)) continue;
     if (order) {
       const rows = new Map<number, string>();
       for (const row of lines.join(" ").split(/(?=\[\d+P\])/)) {
@@ -634,14 +676,27 @@ function collectStats(
   const flash = at("현란한 공격"),
     burn = at("불타는 일격");
   const otherCommon = createArkGridOrderCommonDamageSnapshot(otherOrder, style);
+  // Only 14P is timed. Ancient 17P passive bonuses and 18–20P stay unconditional.
+  const windows: Record<string, [number, number]> = {
+    "적룡의 기운": [10, 1], 질풍연격: [15, 2], 연가일섬: [12, 1], 맹룡오격: [12, 4],
+  };
+  const timed = otherCommon.rows.find(row => row.point === 14 && windows[row.coreName]);
+  const fateWindow = timed && {
+    name: timed.coreName,
+    seconds: windows[timed.coreName][0],
+    charges: at(timed.coreName) >= 17 ? windows[timed.coreName][1] : 0,
+    multiplier: 1 + timed.percent / 100,
+  };
   const arkGridOrderSkillEffects = resolveArkGridOrderSkillEffects(
     otherOrder,
     style,
   );
-  if (otherOrder.some((c) => (c.point ?? 0) >= 14))
-    warnings.add("질서 코어의 시간·횟수 조건은 기존 계산기 적용 기준");
+  if (fateWindow || red >= 14)
+    warnings.add("운명은 입력 순서 기준이며 횟수 모드는 스킬별 균등 간격으로 추정");
+  if (at("비기승화") >= 14 && !manual.noGauge)
+    warnings.add("최후의 판단 사용 시 듀얼 게이지 소모 가정");
   const orderCommon =
-    otherCommon.totalMultiplier *
+    otherCommon.rows.reduce((n, row) => row === timed ? n : n * (1 + row.percent / 100), 1) *
     orderNames.reduce(
       (multiplier, name) =>
         [18, 19, 20].reduce(
@@ -696,11 +751,16 @@ function collectStats(
     17: relicCore("불타는 일격") ? 1 : 2,
     ...tail,
   });
-  if (manual.skill == null && stat("스킬 피해") == null && sum("power") > 0)
-    warnings.add(
-      "스킬 위력은 일반 1배·보스 1.35배, 소수점 둘째 자리 절사 가정",
-    );
-  if (boss && burn >= 10) warnings.add("화상 별도 피해 제외");
+  const burnActive = boss && burn >= 10;
+  const burnDps =
+    burnActive &&
+    manual.burnDps != null &&
+    Number.isFinite(manual.burnDps) &&
+    manual.burnDps > 0
+      ? manual.burnDps
+      : 0;
+  if (burnActive && !burnDps)
+    warnings.add("화상 실측 DPS 미입력 · 화상 피해 제외");
   const slots = new Set<string>();
   for (const gem of gems) {
     if (!gem.slot || !gem.skill || !canEquipGem(gem.skill)) continue;
@@ -743,19 +803,10 @@ function collectStats(
     totals(key, percent)
       .filter((c) => c.origin === origin)
       .reduce((n, c) => n + c.value, 0);
-  const avatarPercent = ["무기", "머리", "상의", "하의"].reduce(
-    (total, slot) => {
-      const grade = profile.avatars.find(
-        (a) =>
-          a.slot.includes(slot) || (slot === "머리" && a.slot.includes("투구")),
-      )?.grade;
-      return total + (grade === "전설" ? 2 : grade === "영웅" ? 1 : 0);
-    },
-    0,
-  );
+  const avatarPercent = avatarBonus(profile.avatars);
   // Only isolated source amounts are eligible. Profile strength already includes equipment.
   const strengthTooltip = profile.raw.profile?.Stats?.find(
-    (s) => s.Type === "힘",
+    (s) => ["힘", "민첩", "지능"].includes(s.Type ?? ""),
   )?.Tooltip;
   const strengthLines = [strengthTooltip ?? []]
     .flat()
@@ -766,13 +817,15 @@ function collectStats(
     );
   const expedition =
     manual.expedition ??
-    stat("원정대 힘") ??
+    stat("원정대 힘") ?? stat("원정대 지능") ?? stat("원정대 민첩") ??
     stat("원정대 주스탯") ??
+    component(/물약 및 원정대 레벨 보상 효과로\s*([\d,]+)\s*만큼/) ??
     component(/^원정대(?:(?:\s*레벨)?\s*효과)?\s*[:：]?\s*\+?\s*([\d,]+)$/);
   const cards =
     manual.cards ??
-    stat("카드 힘") ??
+    stat("카드 힘") ?? stat("카드 지능") ?? stat("카드 민첩") ??
     stat("카드 주스탯") ??
+    component(/카드 누적 도감 효과로\s*([\d,]+)\s*만큼/) ??
     component(/^카드(?:\s*도감)?(?:\s*효과)?\s*[:：]?\s*\+?\s*([\d,]+)$/);
   const banquetPercent = banquet
     ? (manual.banquetPercent ??
@@ -819,18 +872,22 @@ function collectStats(
   if (inputs && !inputs.amplification)
     warnings.add("공격 증폭력 미확인 · 0 가정");
   const apiAttack = stat("공격력");
-  const prowess = manual.prowess ?? stat("기량");
+  const corrected = (name: string, value: number | null) =>
+    value == null ? null : value + (manual.missingPet === name ? 160 : 0);
+  const prowess = corrected("기량", manual.prowess ?? stat("기량"));
   const attributes: Record<string, number | null> = {
-    치명: manual.criticalStat ?? stat("치명"),
-    특화: manual.specialization ?? stat("특화"),
-    신속: manual.swiftness ?? stat("신속"),
+    치명: corrected("치명", manual.criticalStat ?? stat("치명")),
+    특화: corrected("특화", manual.specialization ?? stat("특화")),
+    신속: corrected("신속", manual.swiftness ?? stat("신속")),
     기량: prowess,
   };
   for (const [key, value] of Object.entries(attributes))
     if (value === null) warnings.add(key + " 누락");
   for (const key of ["card", "species"] as const)
     if (manual[key] == null) warnings.add(manualFields[key] + " 미입력");
-  const critical = manual.crit ?? stat("치명타 적중률");
+  const critChanged = attributes.치명 !== stat("치명");
+  const swiftChanged = attributes.신속 !== stat("신속");
+  const critical = manual.crit ?? (critChanged ? null : stat("치명타 적중률"));
   // A displayed total already includes active buffs. Do not assume a switch
   // just because a skill is tagged as focus or flurry (notice 13623).
   const conversionCrit =
@@ -840,23 +897,33 @@ function collectStats(
     secondsSinceStanceSwitch < 10
       ? 4
       : 0;
-  const speed = manual.attackSpeed ?? stat("공격 속도");
-  const move = manual.moveSpeed ?? stat("이동 속도");
+  const speed = manual.attackSpeed ?? (swiftChanged ? null : stat("공격 속도"));
+  const move = manual.moveSpeed ?? (swiftChanged ? null : stat("이동 속도"));
+  const swift = attributes.신속 ?? 0;
+  function converted(key: AttributeEffect, value: number) {
+    if (value > 0 && observedAttributes[key][value] == null && !(key === "ally" && value === 100)) {
+      const label = { crit:"치명 치적", focus:"특화 집중 피해", speed:"신속 공이속", cooldown:"신속 쿨감", damage:"기량 적주피", ally:"기량 아군 공증" };
+      const {min,max} = attributeRange(key,value);
+      warnings.add(label[key] + " 환산 · " + (min === max
+        ? min.toFixed(2) + "% (표본 기반)"
+        : min.toFixed(2) + "~" + max.toFixed(2) + "% (추정)"));
+    }
+    return convertedAttribute(key,value);
+  }
   const cooldown =
     manual.cooldown ??
-    stat("재사용 대기시간 감소") ??
-    (manual.swiftness == null
-      ? numeric(profile.combat.cooldownReduction)
-      : null);
-  if (critical === null || speed === null || move === null || cooldown === null)
-    warnings.add("특성 환산은 툴팁 또는 기존 계수 추정");
-  const swift = attributes.신속 ?? 0;
+    (swiftChanged
+      ? null
+      : (stat("재사용 대기시간 감소") ??
+        numeric(profile.combat.cooldownReduction))) ??
+    converted("cooldown", swift);
   const tooltipCrit =
-    manual.criticalStat == null ? numeric(profile.combat.criticalChance) : null;
-  const tooltipAttack =
-    manual.swiftness == null ? numeric(profile.combat.attackSpeed) : null;
-  const tooltipMove =
-    manual.swiftness == null ? numeric(profile.combat.moveSpeed) : null;
+    (critChanged ? null : numeric(profile.combat.criticalChance)) ??
+    (critical == null ? converted("crit", attributes.치명 ?? 0) : critical);
+  const tooltipAttack = speed ?? (swiftChanged ? null : numeric(profile.combat.attackSpeed)) ??
+    (100 + converted("speed", swift));
+  const tooltipMove = move ?? (swiftChanged ? null : numeric(profile.combat.moveSpeed)) ??
+    (100 + converted("speed", swift));
   // 13623, 전투 특성 개편. Profile totals already include allocated
   // points. Never add the old pet, evolution or removed attributes.
   function tooltipPercent(type: string, phrase: string) {
@@ -867,43 +934,67 @@ function collectStats(
       .flat()
       .map((t) => t.replace(/<[^>]*>/g, ""))
       .find((t) => t.includes(phrase));
-    return numeric(line?.match(/([\d.]+)%/)?.[1]);
+    return numeric(line?.split(phrase)[1]?.match(/([\d.]+)%/)?.[1]);
   }
+  const spec = attributes.특화 ?? 0;
+  const gaugeBonus = attributes.특화 == null ? null :
+    (spec === stat("특화") ? tooltipPercent("특화", "듀얼 게이지 회복량") : null) ??
+    observedGaugeBonus[spec] ?? null;
   const focusPercent =
-    (manual.specialization == null
-      ? tooltipPercent("특화", "집중 스킬")
-      : null) ??
-    (attributes.특화 ?? 0) * FOCUS_SKILL_DAMAGE_PER_SPECIALIZATION_PERCENT;
-  const prowessDamage =
-    prowess === null
-      ? null
-      : ((manual.prowess == null
-          ? tooltipPercent("기량", "적에게 주는 피해")
-          : null) ?? (prowess / 100) * 2.86);
-  const allyAttackBuff =
-    prowess === null
-      ? null
-      : ((manual.prowess == null
-          ? tooltipPercent("기량", "아군 공격력")
-          : null) ?? (prowess / 100) * 2.51);
+    (spec === stat("특화") ? tooltipPercent("특화", "집중 스킬") : null) ??
+    converted("focus", spec);
+  const prowessDamage = prowess == null ? null :
+    (prowess === stat("기량") ? tooltipPercent("기량", "적에게 주는 피해") : null) ??
+    converted("damage", prowess);
+  const allyAttackBuff = prowess == null ? null :
+    (prowess === stat("기량") ? tooltipPercent("기량", "아군 공격력") : null) ??
+    converted("ally", prowess);
   // Missing optional multipliers are neutral for the estimate only.
-  const power = manual.power ?? sum("power");
+  // 캐릭터 창 스킬 피해는 일반 위력을 이미 포함한다. 보스 추가분만 한 번 더한다.
+  const sourcePower = sum("power");
+  const sheetPower = stat("스킬 위력");
+  const power = manual.power ?? (sheetPower == null ? sourcePower :
+    sheetPower + (sourcePower - (originalSkill?.sourcePower ?? sourcePower)));
   const sheetSkill = stat("스킬 피해");
-  const effectiveSkill = (base: number, power: number) =>
-    base + Math.floor(power * (boss ? 135 : 100) + 1e-8) / 100;
-  const modeled = effectiveSkill(sum("skill"), power);
-  // Keep any other effects in an API total when changing a single equipment line.
-  const skill =
-    manual.skill ??
-    (sheetSkill != null
-      ? sheetSkill +
-        (originalSkill
-          ? modeled -
-            effectiveSkill(originalSkill.baseSkill, originalSkill.power)
-          : 0)
-      : totals("skill").length || power
-        ? modeled
-        : null);
+  const toUnits = (value: number) => Math.floor(value * 100 + 1e-8);
+  const bossUnits = (value: number) => boss ? Math.floor(value * 35 + 1e-8) : 0;
+  const effectiveSkill = (value: number) => (toUnits(value) + bossUnits(value)) / 100;
+  const sourceSkill = sum("skill");
+  const originalPower = originalSkill?.power ?? sheetPower ?? sourcePower;
+  // 위력이 함께 조회되면 일반 캐릭터 창 수치다. 단독 합계는 기존 최종 입력 규칙을 유지한다.
+  const includedPower = toUnits(originalPower) + (sheetPower == null ? bossUnits(originalPower) : 0);
+  const baseSkill = sheetSkill == null ? sourceSkill :
+    (Math.round(sheetSkill * 100) - includedPower +
+      Math.round((sourceSkill - (originalSkill?.sourceSkill ?? sourceSkill)) * 100)) / 100;
+  const soloSkill = manual.skill ?? (sheetSkill != null || totals("skill").length || power
+    ? (Math.round(baseSkill * 100) + toUnits(power) + bossUnits(power)) / 100 : null);
+  const support=profile.support;
+  const buffs=support?.buffs, on=support?.enabled;
+  const uptime = (key: keyof NonNullable<typeof on>) =>
+    on?.[key] ? Math.min(100, Math.max(0, support?.uptime?.[key] ?? 100)) / 100 : 0;
+  const assist = buffs ? uptime("assistance") *
+    (buffs.skill + effectiveSkill(power + buffs.power) - effectiveSkill(power)) : 0;
+  const skill = assist ? (soloSkill ?? 0) + assist : soloSkill;
+  const identityBoost = 1 + (uptime("bright") * (buffs?.bright ?? 0) +
+    uptime("fate") * (buffs?.fateIdentity ?? 0)) / 100;
+  const identityDamage = (uptime("moon") * (buffs?.moon ?? 0) +
+    uptime("secondary") * (buffs?.secondary ?? 0)) * identityBoost;
+  const specialDamage = uptime("mir") * ((buffs?.mir ?? 0) + uptime("fate") * (buffs?.fateSpecial ?? 0));
+  const supportMultiplier = buffs ?
+    (1 + uptime("ink") * buffs.ink / 100) * (1 + uptime("brand") * buffs.brand / 100) *
+    (support?.job === "바드" || support?.job === "발키리"
+      ? 1 + (identityDamage + specialDamage) / 100
+      : (1 + identityDamage / 100) * (1 + specialDamage / 100)) : 1;
+  if (support) warnings.add("서포터 유효율 가중 평균 · 공증 최종 합산, 버프 독립 적용 가정");
+  // Compare single casts separately for the normal and Fate windows.
+  const plainGain = Math.max(0,...(support?.skills ?? []).map(s => s.gain ?? 0));
+  const enhancedGain = support?.skills.some(s => s.fateGain != null)
+    ? Math.max(0,...support.skills.map(s => (s.gain ?? 0) + (s.fateGain ?? 0)))
+    : plainGain + (buffs?.fateAttack ?? 0);
+  const supportBoth = uptime("ink") * (buffs?.speed ?? 0);
+  const supportSpeed = supportBoth + uptime("haste") * (buffs?.haste ?? 0);
+  const supportMove = supportBoth + uptime("moon") * (buffs?.move ?? 0) +
+    uptime("secondary") * (buffs?.secondaryMove ?? 0);
   const sheetAdditional = stat("추가 피해");
   const gridAdditional =
     from("grid", "additional") + from("core", "additional");
@@ -926,7 +1017,7 @@ function collectStats(
   if (outgoing === null && (totals("boss").length || totals("outgoing").length))
     warnings.add("보스 및 적 피해 효과 간 곱연산 가정");
   const enemyMultiplier =
-    keenPenalty *
+    supportMultiplier * keenPenalty *
     (1 + (prowessDamage ?? 0) / 100) *
     (1 + (skill ?? 0) / 100) *
     (outgoing === null ? product("outgoing") : 1 + outgoing / 100) *
@@ -938,7 +1029,100 @@ function collectStats(
       : 1) *
     (1 + normalChaos / 100) *
     orderCommon;
+  // Compose the displayed totals and their explanations from the same rows.
+  type StatLine = [string, number];
+  function sources(key: Key): StatLine[] {
+    const grouped = new Map<string, number>();
+    for (const row of totals(key)) {
+      const name = row.origin === "equipment"
+        ? row.section === "마력" ? "장신구·보구 마력 주입" : "장비 " + (row.section || "효과")
+        : row.origin === "grid" ? "아크그리드 젬" : row.source;
+      grouped.set(name, (grouped.get(name) ?? 0) + row.value);
+    }
+    return [...grouped];
+  }
+  const total = (rows: StatLine[]) => rows.reduce((n, [, v]) => n + v, 0);
+  function breakdown(direct: number | undefined, sheet: number | null, rows: StatLine[]): StatLine[] {
+    if (direct != null) return [["직접 입력", direct]];
+    if (sheet != null) return [["API 조회 합계", sheet]];
+    return rows.filter(([, v]) => v !== 0);
+  }
+  const speedLines = (key: "attackSpeed" | "moveSpeed", sheet: number | null, tooltip: number) =>
+    breakdown(manual[key], sheet, [
+      ["기본", 100],
+      ["신속 " + swift, tooltip - 100],
+      ...sources(key),
+      ["절정 I", stanceSpeed],
+    ]);
+  // Group the same contributions used for damage. Duplicate lines within a
+  // slot stack, but two equipped rings must never share the same row.
+  const slotOrder = ["목걸이", "귀걸이", "반지", "팔찌", "인장", "성물"];
+  const slotNames = new Map<string, string>();
+  const skillRows = new Map<string, { name: string; skill: number; power: number }>();
+  function sourceRow(name: string) {
+    let row = skillRows.get(name);
+    if (!row) {
+      row = { name, skill: 0, power: 0 };
+      skillRows.set(name, row);
+    }
+    return row;
+  }
+  for (const slot of slotOrder) {
+    const items = profile.equipment.filter(item => item.slot === slot);
+    items.forEach((item, i) => {
+      const name = items.length > 1 ? slot + " " + (i + 1) : slot;
+      slotNames.set(item.id, name);
+      sourceRow(name);
+    });
+  }
+  for (const item of profile.equipment)
+    if (!isAccessory(item.slot)) slotNames.set(item.id, item.slot);
+  for (const key of ["skill", "power"] as const) {
+    if (key === "power" && manual.power != null) {
+      sourceRow("직접 입력").power = manual.power;
+      continue;
+    }
+    for (const row of totals(key)) {
+      const label = row.origin === "equipment" ? slotNames.get(row.source) ?? row.source
+        : row.origin === "grid" ? "아크그리드 젬" : row.source;
+      sourceRow(label)[key] += row.value;
+    }
+  }
+  const skillGap = baseSkill - sourceSkill;
+  const powerGap = power - sourcePower;
+  if (Math.abs(skillGap) > 1e-8) sourceRow("API 합계 차이").skill = skillGap;
+  if (manual.power == null && Math.abs(powerGap) > 1e-8) sourceRow("API 합계 차이").power = powerGap;
+  const statLines = {
+    attackSpeed: speedLines("attackSpeed", speed, tooltipAttack),
+    moveSpeed: speedLines("moveSpeed", move, tooltipMove),
+    crit: breakdown(manual.crit, critical, [
+      ["치명 " + attributes.치명, tooltipCrit],
+      ...sources("crit"),
+      ["전환난무", conversionCrit],
+      ["연가비기", learned.has("연가비기") && !manual.noYeongaBuff ? 20 : 0],
+    ]),
+    critDamage: breakdown(manual.critDamage, stat("치명타 피해"), [
+      ["기본", 200],
+      ...sources("critDamage"),
+      ["절정 II", learned.has("절정II") ? 70 : 0],
+      ["치명적인 베기", learned.has("치명적인베기") ? 20 : 0],
+    ]),
+    baseSkill: breakdown(undefined, null, [...sources("skill"), ["API 합계 차이", skillGap]]),
+    power: breakdown(manual.power, null, [...sources("power"), ["API 합계 차이", power - sourcePower]]),
+    skill: breakdown(manual.skill, null, [
+      ["스킬 피해", baseSkill],
+      ["스킬 위력", toUnits(power) / 100],
+      ["보스 추가 피해 · 스킬 위력의 35%", bossUnits(power) / 100],
+    ]),
+  };
+  if (assist) statLines.skill.push(["서포터 지원", assist]);
+  // 최소 피해가 기존 상한을 넘으면 초과분의 25%를 상한으로 이전한다.
+  const rawMinimum = manual.minRoll ?? 95 + sum("mastery", false) * 0.055;
   return {
+    statLines,
+    skillSources: [...skillRows.values()],
+    supportSpeed,supportMove,supportMultiplier,
+    supportGain: uptime("attack") * (plainGain + uptime("fate") * (enhancedGain - plainGain)),
     apiAttack,
     adrenaline,
     gemPercent: from("gem", "baseAttack"),
@@ -947,18 +1131,23 @@ function collectStats(
       flat: from("core", "attack", false),
       percent: from("core", "attack") + from("grid", "attack"),
     },
+    burnActive,
+    burnDps,
     chaos: { normalChaos, critChaos, bossChaos },
     focusPercent,
+    gaugeBonus,
+    sourceSkill,
+    sourcePower,
     power,
     gridAdditional,
-    baseSkill: sum("skill"),
+    baseSkill,
     combatRules: {
       conversion: conversion && critical === null,
       switchSeconds: secondsSinceStanceSwitch,
       conversionCrit,
       moveSpeed:
         move ??
-        (tooltipMove ?? 100 + swift * 0.01716) + sum("moveSpeed") + stanceSpeed,
+        tooltipMove + sum("moveSpeed") + stanceSpeed,
       boss,
       bossScale: manual.bossScale == null ? undefined : manual.bossScale / 100,
       yeonga,
@@ -967,12 +1156,18 @@ function collectStats(
         : 1,
       red,
       focus,
+      singleFocus: at("일점 집중"),
+      blueFate: at("청룡기") >= 14,
+      secretFate: at("맹룡의 기운") >= 14,
+      judgmentFate: at("비기승화") >= 14,
+      chainFate: at("연환 타격") >= 14,
+      fateWindow,
       strike,
       strikeDamage: orderMultiplier(
         "한 점 돌파",
         17,
         /적룡포의 피해량이\s*([\d.]+)%/,
-        7,
+        relicCore("한 점 돌파") ? 5 : 7,
       ),
       meteorDamage: orderMultiplier(
         "한 점 돌파",
@@ -983,18 +1178,19 @@ function collectStats(
       fateDamage: orderMultiplier("적룡연격", 17, /회 동안\s*([\d.]+)%/, 5),
       gauge: !manual.noGauge,
       weakness: !!manual.weakness,
-      minimum:
-        Math.min(105, manual.minRoll ?? 95 + sum("mastery", false) * 0.055) /
-        100,
+      minimum: Math.min(105, rawMinimum) / 100,
+      maximum: (105 + Math.max(0, rawMinimum - 105) * 0.25) / 100,
       probability:
         Math.max(
           0,
           Math.min(100, manual.maxChance ?? sum("maximum", false) / 18),
         ) / 100,
-      critical: 1 + critChaos / 100,
+      enemyDefenseReduction,
+      critical: (1 + critChaos / 100) * (1 + incomingCritical / 100),
       ...conditional,
     },
     inputs,
+    roster: { expedition, cards },
     attributes,
     prowessDamage,
     allyAttackBuff,
@@ -1013,7 +1209,7 @@ function collectStats(
           /집중 스킬의 피해량이\s*([\d.]+)%/,
           relicCore("적룡연격") ? 0 : 1,
         ) *
-        orderMultiplier("집중 강화", 17, /증가하고 피해량이\s*([\d.]+)%/, 7),
+        orderMultiplier("집중 강화", 17, /증가하고 피해량이\s*([\d.]+)%/, relicCore("집중 강화") ? 6 : 7),
       flurrySkillDamageMultiplier:
         FLURRY_SKILL_DAMAGE_MULTIPLIER *
         (conversion ? 1.035 : 1) *
@@ -1023,28 +1219,12 @@ function collectStats(
     },
     card: manual.card ?? null,
     species: manual.species ?? null,
-    crit:
-      critical ??
-      (tooltipCrit ?? (attributes.치명 ?? 0) * 0.0357) +
-        sum("crit") +
-        conversionCrit +
-        (learned.has("연가비기") && !manual.noYeongaBuff ? 20 : 0),
-    critDamage:
-      manual.critDamage ??
-      stat("치명타 피해") ??
-      200 +
-        sum("critDamage") +
-        (learned.has("절정II") ? 70 : 0) +
-        (learned.has("치명적인베기") ? 20 : 0),
-    attackSpeed:
-      speed ??
-      (tooltipAttack ?? 100 + swift * 0.01716) +
-        sum("attackSpeed") +
-        stanceSpeed,
-    moveSpeed:
-      move ??
-      (tooltipMove ?? 100 + swift * 0.01716) + sum("moveSpeed") + stanceSpeed,
-    cooldown: cooldown ?? swift * 0.0215,
+    crit: total(statLines.crit),
+    critDamage: total(statLines.critDamage),
+    attackSpeed: total(statLines.attackSpeed),
+    moveSpeed: total(statLines.moveSpeed),
+    manaCoreCooldown,
+    cooldown,
     rawStats: {
       힘: sum("strength", false),
       민첩: sum("dexterity", false),
@@ -1063,14 +1243,22 @@ function collectStats(
   };
 }
 
-function tooltipBaseAttack(profile: Source) {
+export function tooltipBaseAttack(profile: Source) {
   const tooltip =
     profile.raw.profile?.Stats?.filter(
       (stat) => stat.Type === "공격력",
     ).flatMap((stat) => stat.Tooltip ?? []) ?? [];
   const readings = new Set<number>();
+  const reverse = new Set<number>();
+  const final = numeric(profile.raw.profile?.Stats?.find(s => s.Type === "공격력")?.Value);
   for (const text of tooltip) {
     for (const line of parseTooltip(text, true).lines) {
+      const change = line.match(/공격력\s*증감\s*효과로\s*공격력이\s*([\d,]+)\s*(증가|감소)/);
+      const delta = numeric(change?.[1]);
+      if (final != null && delta != null) {
+        const base = final + (change?.[2] === "감소" ? delta : -delta);
+        if (base > 0) reverse.add(base);
+      }
       const match = line.match(
         /(?:^|기반으로 증가한 )기본\s*공격력(?:은|이)?\s*[:：]?\s*([\d,]+(?:\.\d+)?)\s*(?:입니다|이다)?\.?$/,
       );
@@ -1078,17 +1266,52 @@ function tooltipBaseAttack(profile: Source) {
       if (value !== null && value > 0) readings.add(value);
     }
   }
+  if (!readings.size && reverse.size === 1) return [...reverse][0];
   return readings.size === 1 ? [...readings][0] : null;
+}
+
+// Only use an explicit companion line, never the total with gem and pet effects.
+export function tooltipCompanion(profile: Source) {
+  const readings = new Set<number>();
+  for (const stat of profile.raw.profile?.Stats ?? []) {
+    if (stat.Type !== "기본 공격력" && stat.Type !== "공격력") continue;
+    for (const text of [stat.Tooltip ?? []].flat()) {
+      for (const line of parseTooltip(text, true).lines) {
+        const value = numeric(line.match(/동료\s*성장\s*효과로\s*([\d.]+)\s*%/)?.[1]);
+        if (value !== null) readings.add(value);
+      }
+    }
+  }
+  return readings.size === 1 ? [...readings][0] : null;
+}
+
+// Compare the unedited lookup with the two observed 32P scenarios.
+// This only controls the prompt. Never infer which stat to change.
+export function petCorrection(profile: Pick<CharacterProfile, "stats" | "raw">) {
+  const points = mapArkPassive(profile.raw.arkPassive, true).stats ?? [];
+  let sum = 0;
+  let allocated = 0;
+  for (const name of ["치명", "특화", "신속", "기량"]) {
+    const value = numeric(profile.stats.find(([key]) => key === name)?.[1]);
+    const level = points.find(x => x.name === name)?.level;
+    if (value == null || level == null) return null;
+    sum += value;
+    allocated += level;
+  }
+  // Halfway between 3,667 and 3,507, adjusted for the original allocation.
+  const threshold = 3667 - 160 / 2 + (allocated - 32) * 100;
+  return { sum, needsCheck: sum < threshold };
 }
 
 export function calculatePartTwo(
   profile: Source,
   gems: readonly GemProfile[],
-  banquet = false,
+  banquet?: boolean,
   secondsSinceStanceSwitch?: number,
 ) {
   const settings = normalizeAttackSettings(profile.partTwo ?? null);
-  const companion = settings.companionPercent ?? 0;
+  const observedCompanion = tooltipCompanion(profile);
+  const companion = settings.companionPercent ?? observedCompanion ?? 0;
   const observed = tooltipBaseAttack(profile);
   const equipmentEdited = profile.equipment.some((g) => g.growth?.simulated);
   // Compare only with the original lookup, never a previously edited item.
@@ -1096,26 +1319,67 @@ export function calculatePartTwo(
     observed === null &&
     !equipmentEdited &&
     !profile.arkGrid.effects.length &&
-    !profile.raw.arkGrid
+    !profile.raw.arkGrid &&
+    !profile.raw.profile?.Stats?.some(row => row.Type === "공격력")
       ? null
       : mapCharacterResponse(profile.raw);
+  if (original) {
+    original.partTwo = {
+      ...original.partTwo,
+      expedition: profile.partTwo?.expedition,
+      cards: profile.partTwo?.cards,
+    };
+  }
   const originalStats =
     original && collectStats(original, original.gems, true, companion);
+  const rawInputs = originalStats?.inputs ?? null;
+  const missing = rawInputs && originalStats && observed != null && originalStats.apiAttack != null &&
+    (originalStats.roster.cards == null || originalStats.roster.expedition == null) &&
+    (settings.companionPercent != null || observedCompanion != null)
+    ? missingPrimaryRange(rawInputs, observed, originalStats.apiAttack)
+    : null;
+  const inferred = missing
+    ? { azena: false, banquetPercent: rawInputs!.banquetPercent }
+    : inferGrowthBuffs(observed, rawInputs, originalStats?.apiAttack ?? null);
+  const baseline = rawInputs && inferred
+    ? { ...rawInputs, banquetPercent: inferred.banquetPercent }
+    : rawInputs;
+  const selectedBanquet = banquet === false ? 0 :
+    profile.partTwo?.banquetPercent ?? inferred?.banquetPercent ??
+    (banquet || [4, 5].includes(rawInputs?.banquetPercent ?? 0) ? rawInputs?.banquetPercent ?? 0 : 0);
   const stats = collectStats(
-    profile,
+    { ...profile, partTwo: { ...profile.partTwo, banquetPercent: selectedBanquet } },
     gems,
-    banquet,
+    selectedBanquet > 0,
     companion,
     secondsSinceStanceSwitch,
     originalStats,
   );
-  const baseline = originalStats?.inputs ?? null;
-  const detection = detectAzena(observed, baseline);
-  const azena =
-    settings.azenaMode === "auto"
-      ? detection.detected === true
-      : settings.azenaMode === "on";
+  const detection = { ...detectAzena(observed, missing ? null : baseline), detected: inferred?.azena ?? null };
+  const food = profile.partTwo?.food ??
+    (settings.azenaMode === "on" || (settings.azenaMode === "auto" && inferred?.azena) ? "azena" : "none");
+  const azena = food === "azena";
+  // An explicit speed total already includes the original meal. Swiftness conversion does not.
+  const mealSpeed = (pct: number) => pct === 5 ? 6 : pct === 4 ? 5 : 0;
+  for (const key of ["attackSpeed", "moveSpeed"] as const) {
+    if (profile.partTwo?.[key] != null) continue;
+    const rows = stats.statLines[key];
+    const originalSpeed = mealSpeed(baseline?.banquetPercent ?? 0);
+    if (originalSpeed && rows.some(([name]) => name === "API 조회 합계"))
+      rows.push(["조회 만찬 제외", -originalSpeed]);
+    if (mealSpeed(selectedBanquet))
+      rows.push([selectedBanquet === 5 ? "VIP 만찬" : "기본 만찬", mealSpeed(selectedBanquet)]);
+    if (key === "attackSpeed" && food === "blessing") rows.push(["축복", 3]);
+    if (key === "moveSpeed" && food === "wine") rows.push(["와인", 3]);
+    stats[key] = rows.reduce((sum, [,value]) => sum + value, 0);
+  }
+  stats.combatRules.moveSpeed = stats.moveSpeed;
   const estimate = stats.inputs && equipmentAttack(stats.inputs, azena);
+  // Carry the same unreported range through edits. The two endpoints bound
+  // the resulting final attack, since attack is monotone in primary stat.
+  const attackRange = missing && stats.inputs ? [missing.min, missing.max].map(extra =>
+    equipmentAttack({...stats.inputs!, equipmentPrimary: stats.inputs!.equipmentPrimary + extra}, azena).final
+  ) : null;
   const manualBase = profile.partTwo?.baseAttack;
   const { flat, percent } = stats.attackModifiers;
   const fromBase =
@@ -1123,10 +1387,12 @@ export function calculatePartTwo(
       ? Math.floor((manualBase + flat) * (1 + percent / 100))
       : null;
   const previous = originalStats?.attackModifiers;
-  const weaponEdited = !!(
+  const baseStatsEdited = !!(
     baseline &&
     stats.inputs &&
-    (stats.inputs.weaponFlat !== baseline.weaponFlat ||
+    ((inferred && (azena !== inferred.azena || stats.inputs.banquetPercent !== baseline.banquetPercent)) ||
+      stats.inputs.avatarPercent !== baseline.avatarPercent ||
+      stats.inputs.weaponFlat !== baseline.weaponFlat ||
       stats.inputs.weaponPercent !== baseline.weaponPercent)
   );
   const gridEdited =
@@ -1139,20 +1405,18 @@ export function calculatePartTwo(
         "weaponFlat",
         "amplification",
         "baseFlat",
-        "expedition",
-        "cards",
         "avatarPercent",
       ] as const
     ).some((key) => profile.partTwo?.[key] != null) ||
-    (banquet && profile.partTwo?.banquetPercent != null);
+    (!missing && (profile.partTwo?.expedition != null || profile.partTwo?.cards != null)) ||
+    (!inferred && (selectedBanquet > 0 || azena));
   const useApi =
     !manualEquipment &&
     !profile.partTwo?.attackCore20 &&
     observed !== null &&
     stats.apiAttack !== null &&
     !profile.partTwo?.useEstimate &&
-    !companion &&
-    settings.azenaMode === "auto";
+    (!!inferred || ((!companion || companion === observedCompanion) && settings.azenaMode === "auto"));
   // Apply only the relative change to the observed character. This avoids a jump
   // to an incomplete roster estimate on the first edit, even for a non-damage line.
   const gemDelta =
@@ -1160,14 +1424,14 @@ export function calculatePartTwo(
   let scaledBase: number | null = null;
   if (useApi && observed != null && originalStats) {
     if (
-      (equipmentEdited || weaponEdited) &&
+      (equipmentEdited || baseStatsEdited) &&
       estimate &&
       baseline &&
       stats.inputs
     ) {
       const originalBase = equipmentAttack(
-        { ...baseline, banquetPercent: stats.inputs.banquetPercent },
-        azena,
+        inferred ? baseline : { ...baseline, banquetPercent: stats.inputs.banquetPercent },
+        inferred?.azena ?? azena,
       ).base;
       if (originalBase > 0)
         scaledBase = (observed * estimate.base) / originalBase;
@@ -1195,22 +1459,35 @@ export function calculatePartTwo(
             (observed + previous.flat) * (1 + previous.percent / 100),
         )
       : null;
+  const originalAttack = baseline && inferred && !missing ? equipmentAttack(baseline, inferred.azena) : null;
+  const verified = originalAttack && originalAttack.final === stats.apiAttack &&
+    (observed == null || Math.floor(originalAttack.base) === observed);
+  const calibrated = useApi && attackRange
+    ? Math.round((attackRange[0] + attackRange[1]) / 2)
+    : verified && estimate && !manualEquipment ? estimate.final : null;
   const unbuffedAttack =
     fromBase ??
+    calibrated ??
     adjusted ??
     (useApi ? stats.apiAttack : (estimate?.final ?? stats.apiAttack));
-  const attack =
+  const soloAttack =
     profile.partTwo?.attack ??
     (unbuffedAttack == null
       ? null
       : Math.round(unbuffedAttack * (1 + stats.adrenaline / (100 + percent))));
+  const supportGain = stats.supportGain;
+  const attack=soloAttack==null?null:soloAttack+supportGain;
   const attackSource =
     profile.partTwo?.attack != null
       ? "수동 총합"
       : fromBase != null
         ? "기본공 환산"
         : adjusted != null
-          ? gridEdited || (!equipmentEdited && weaponEdited)
+          ? stats.inputs && baseline && stats.inputs.avatarPercent !== baseline.avatarPercent
+            ? "아바타 변경 추정"
+            : inferred && (azena !== inferred.azena || selectedBanquet !== inferred.banquetPercent)
+              ? "도핑 변경 추정"
+            : gridEdited || (!equipmentEdited && baseStatsEdited)
             ? "그리드 변경 추정"
             : equipmentEdited
               ? "장비 변경 추정"
@@ -1224,17 +1501,27 @@ export function calculatePartTwo(
     stats.warnings.push(
       "장비 주스탯과 무기 공격력을 모두 지정해야 장비 계산이 가능합니다.",
     );
+  if (missing && useApi) {
+    stats.warnings = stats.warnings.filter(text => !/^(원정대|카드) 힘 미확인/.test(text));
+    stats.warnings.push("미확인 주스탯 역산 범위 +" + missing.min + "~" + missing.max);
+  }
   if (attack === null) stats.warnings.push("공격력 누락");
   return {
     ...stats,
+    soloAttack,supportGain,
     attack,
     attackSource:
       stats.adrenaline && profile.partTwo?.attack == null
         ? attackSource + " · 아드"
         : attackSource,
     estimate,
+    missingPrimary: missing,
+    attackRange: useApi && fromBase == null && profile.partTwo?.attack == null ? attackRange : null,
     settings,
     detection,
+    inferred,
+    selectedBanquet,
+    food,
     azena,
   };
 }

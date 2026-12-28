@@ -1,5 +1,20 @@
 import type { EquipmentProfile } from "./equipment-parser.ts";
-import { gearValues } from "../../data/part-two-growth.ts";
+import {
+  gradeStarts,
+  slotFactors,
+  starBonuses,
+  weaponAmp,
+  armorAmp,
+  accessoryMagic,
+  relicMagic,
+  type Scale,
+} from "../../data/part-two-growth.ts";
+export { gradeStarts, starBonuses };
+
+import {
+  observedMagic,
+  observedRelicGear,
+} from "../../data/part-two-observed.ts";
 
 export const grades = ["최하", "하", "중", "상", "최상"];
 export const primary = "힘 / 민첩 / 지능";
@@ -7,102 +22,105 @@ export const weaponSlots = ["무기", "완갑", "성물", "인장"];
 export const isRelic = (slot: string) => slot === "인장" || slot === "성물";
 export const isAccessory = (slot: string) =>
   isRelic(slot) || ["목걸이", "귀걸이", "반지", "팔찌"].includes(slot);
-export const gearLevels = Array.from({ length: 6 }, (_, i) => 1800 + i * 5);
 const slotName = (slot: string) => (slot === "어깨" ? "견갑" : slot);
+const estherLevels = {
+  2: [1625, 1650, 1670, 1690, 1710, 1730],
+  3: [1735, 1745, 1755, 1765, 1775, 1785],
+  4: [1840, 1845, 1850, 1855, 1860, 1865],
+};
+export function ella(level: number) {
+  return ([2, 3, 4] as const).find(n => estherLevels[n].includes(level));
+}
+export function equipmentLevels(
+  item: Pick<EquipmentProfile, "grade" | "slot"> & { itemLevel?: string | null },
+) {
+  if (item.grade === "에스더") {
+    const stage = item.itemLevel ? ella(Number(item.itemLevel.replaceAll(",", ""))) : 4;
+    return item.slot === "무기" && stage ? [...estherLevels[stage]] : [];
+  }
+  const start = gradeStarts[item.grade];
+  if (
+    !Number.isInteger(start) ||
+    !Object.hasOwn(slotFactors, slotName(item.slot))
+  )
+    return [];
+  return Array.from({ length: 6 }, (_, i) => start + 5 * i);
+}
 
-// The same item-level ratio occurs across all observed tiers of 견갑.
-export function gearBase(slot: string, level: number) {
-  const row = gearValues[slotName(slot)],
-    index = gearLevels.indexOf(level);
-  if (!row || index < 0) return null;
-  const value = row[index];
-  if (value != null) return { value, estimated: false };
-  const from = row[index - 1] != null ? index - 1 : index + 1;
-  const scale = gearValues.견갑;
+export function gearBase(slot: string, level: number, grade = "고대") {
+  if (!equipmentLevels({ slot, grade, itemLevel: String(level) }).includes(level)) return null;
+  if (grade === "에스더" && level < 1675)
+    return { value: level === 1625 ? 49646 : level === 1650 ? 62057 : 63101 };
+  const name = slotName(slot);
+  const observed =
+    grade === "유물" ? observedRelicGear[name + ":" + level] : undefined;
+  const base = weaponSlots.includes(name) ? 63000 : 105000;
   return {
-    value: Math.round((row[from]! * scale[index]!) / scale[from]!),
-    estimated: true,
+    value:
+      observed ??
+      Math.floor(
+        ((base * slotFactors[name]) / 100) * 1.15 ** ((level - 1675) / 25) +
+          1e-6,
+      ),
   };
 }
 
-const weaponAmp: Record<number, number> = {
-  16: 1328,
-  20: 1830,
-  21: 1990,
-  22: 2155,
-  23: 2324,
-  25: 2679,
-};
-const armorAmp: Record<number, number> = {
-  8: 200,
-  15: 405,
-  18: 524,
-  19: 566,
-  20: 609,
-  21: 662,
-  22: 717,
-  23: 774,
-  24: 832,
-  25: 892,
-};
 export function amplification(slot: string, level: number) {
-  if (isAccessory(slot) || !Number.isInteger(level)) return null;
-  const row = weaponSlots.includes(slot) ? weaponAmp : armorAmp;
-  if (row[level] != null) return { value: row[level], estimated: false };
-  const keys = Object.keys(row).map(Number);
-  const lo = keys.filter((x) => x < level).at(-1),
-    hi = keys.find((x) => x > level);
-  if (lo == null || hi == null) return null;
-  return {
-    value: Math.round(
-      row[lo] + ((row[hi] - row[lo]) * (level - lo)) / (hi - lo),
-    ),
-    estimated: true,
-  };
+  if (
+    isAccessory(slot) ||
+    !Number.isInteger(level) ||
+    !Object.hasOwn(slotFactors, slotName(slot))
+  )
+    return null;
+  const value = (weaponSlots.includes(slot) ? weaponAmp : armorAmp)[level];
+  return value == null ? null : { value };
 }
 
-// Slot passive and the three rolled magic lines are independent.
 export function phasePercent(slot: string, phase: number) {
-  const values = isRelic(slot)
-    ? [0, 23, 47, 70, 93, 116, 140, 163, 186, 209, 233]
-    : [0, 8, 16, 23, 31, 39, 47, 54, 62, 70, 78];
-  return isAccessory(slot) && values[phase - 1] != null
-    ? values[phase - 1] / 100
-    : null;
+  if (!isAccessory(slot) || !Number.isInteger(phase) || phase < 0 || phase > 11)
+    return null;
+  return (
+    Math.round((Math.max(phase - 1, 0) * (isRelic(slot) ? 93 : 31)) / 4) / 100
+  );
 }
-type Scale = Record<string, (number | null)[]>;
-const accessoryMagic: Scale = {
-  "스킬 피해 지원": [3, 4, 5, 12, null],
-  "스킬 위력 지원": [null, 5, null, 12, 17],
-  "스킬 위력": [11, 15, 18, 37, 50],
-  "스킬 피해": [8, 11, 14, 37, 50],
-  "기본 공격력": [170, 230, 280, null, 1080],
-  [primary]: [850, 1130, 1410, 2830, null],
-  "최대 마나": [4, null, 6, null, null],
-  "물리 방어력": [90, 120, 160, 320, null],
-  "마법 방어력": [90, 120, 160, 320, null],
-};
-const relicMagic: Scale = {
-  "스킬 피해 지원": [8, null, 14, null, null],
-  "스킬 위력": [33, 45, 56, 111, 150],
-  "스킬 피해": [24, 32, 40, 111, 150],
-  "기본 공격력": [520, 690, 860, null, 3250],
-  [primary]: [2550, 3400, null, 8500, 17000],
-  "최대 마나": [12, null, null, 40, null],
-  "물리 방어력": [290, 380, 480, 960, null],
-  "마법 방어력": [290, 380, 480, 960, null],
-};
 export const magicTable = (slot: string) =>
   isRelic(slot) ? relicMagic : accessoryMagic;
+export function magicObservation(
+  slot: string,
+  name: string,
+  grade: number,
+  phase: number,
+) {
+  if (!isAccessory(slot)) return undefined;
+  return observedMagic[
+    [isRelic(slot) ? "보구" : "장신구", name, grade, phase].join(":")
+  ];
+}
 export function magicValue(
   slot: string,
   name: string,
   grade: number,
   phase: number,
 ) {
+  if (
+    !isAccessory(slot) ||
+    !Number.isInteger(grade) ||
+    !Number.isInteger(phase)
+  )
+    return null;
+  if (
+    phase < 1 ||
+    phase > 11 ||
+    grade < 0 ||
+    grade >= grades.length ||
+    !Object.hasOwn(magicTable(slot), name)
+  )
+    return null;
+  const observed = magicObservation(slot, name, grade, phase);
+  if (observed != null) return observed;
   const base = magicTable(slot)[name]?.[grade];
   if (base == null || phasePercent(slot, phase) == null) return null;
-  // Inferred from profile values. Integer arithmetic preserves truncation at boundaries.
+  // LO4 and Loaup agree for all 990 combinations. Truncate in integer units.
   return (
     Math.floor((base * (100 + 15 * (phase - 1))) / 100) /
     (name.startsWith("스킬") ? 100 : 1)
@@ -128,11 +146,12 @@ export function polishTable(slot: string, index: number): Scale {
         : range(10, 20, 30, true),
     "기본 공격력": major ? range(600, 1200, 1800) : range(200, 400, 600),
   };
-  if (special)
-    options[isAccessory(slot) ? "숙련도" : "극대화"] = major
-      ? range(15, 30, 45)
-      : range(5, 10, 15);
-  else
+  if (special) {
+    const accessory = isAccessory(slot);
+    const values = major ? range(15, 30, 45) : range(5, 10, 15);
+    options[accessory ? "숙련도" : "극대화"] = values;
+    options[accessory ? "성흔" : "가호"] = values;
+  } else
     options[primary] = major
       ? range(3900, 7800, 11700)
       : range(1300, 2600, 3900);
@@ -161,6 +180,8 @@ export function polishTable(slot: string, index: number): Scale {
 }
 export type GrowthRow = {
   index: number;
+  // Position in the five polish slots, independent of the tooltip line number.
+  position?: number;
   name: string;
   value: number;
   percent: boolean;
@@ -169,6 +190,8 @@ export function readGrowth(item: EquipmentProfile) {
   const growth = item.growth;
   const lines = growth?.lines ?? [];
   let section = "base";
+  let starIndex = -1,
+    star = 0;
   let phaseHeader = -1,
     polishHeader = -1,
     honingHeader = -1,
@@ -196,6 +219,11 @@ export function readGrowth(item: EquipmentProfile) {
     }
     const m = line.match(/^(.+?)\s*\+\s*([\d,.]+)(%)?(?:\s*\([가-힣]+\))?$/);
     if (!m) continue;
+    if (/^장비\s*기본\s*효과$/.test(m[1].trim()) && m[3]) {
+      starIndex = index;
+      star = Number(m[2]);
+      continue;
+    }
     const name = m[1]
       .trim()
       .replace(/^힘\s*\/\s*민첩\s*\/\s*지능$/, primary)
@@ -213,13 +241,35 @@ export function readGrowth(item: EquipmentProfile) {
     )
       base.push(row);
     else if (section === "magic" && magic.length < 3) magic.push(row);
-    else if (section === "polish" && polish.length < 5) polish.push(row);
-    else if (section === "phase" && name === "기본 공격력" && row.percent)
+    else if (section === "polish" && polish.length < 5) {
+      polish.push({
+        ...row,
+        position: growth?.polishPositions?.[polish.length] ?? polish.length,
+      });
+    } else if (section === "phase" && name === "기본 공격력" && row.percent)
       phaseBonus = row;
     else if (name === "공격 증폭력") amp = row;
   }
+  const level = Number(item.itemLevel?.replaceAll(",", "") ?? 0);
+  const fromLevel = equipmentLevels(item).indexOf(level);
+  const polishing =
+    fromLevel >= 0 ? fromLevel : (growth?.polishing ?? polish.length);
+  // Tooltips may already include the bonus. Keep unmodified raw values in the editor.
+  if (star && base.length && !growth?.manualBase) {
+    const raw = gearBase(item.slot, level, item.grade)?.value;
+    if (raw)
+      for (const row of base) {
+        const adjusted = (raw * (100 + star)) / 100;
+        if (row.value === Math.floor(adjusted) || row.value === adjusted)
+          row.value = raw;
+      }
+  }
   return {
     base,
+    star,
+    starIndex,
+    polishing,
+    level,
     magic,
     polish,
     amp,
@@ -230,12 +280,49 @@ export function readGrowth(item: EquipmentProfile) {
     honingHeader,
     phase: growth?.phase ?? 0,
     honing: growth?.honing ?? growth?.enhanceLevel ?? 0,
-    level: Number(item.itemLevel?.replaceAll(",", "") ?? 0),
   };
 }
+
+export function adjustedBase(value: number, star: number) {
+  return (value * (100 + star)) / 100;
+}
+
+// Only replace the item's intrinsic stat lines. Repeated polish rolls, slot
+// amplification, phase and magic are separate from the star modifier.
+export function growthCombatLines(item: EquipmentProfile) {
+  const lines = item.growth?.lines ?? [];
+  if (!lines.some((line) => /^장비\s*기본\s*효과/.test(line))) return lines;
+  const { base, star } = readGrowth(item);
+  if (!star) return lines;
+  const adjusted = [...lines];
+  for (const row of base)
+    adjusted[row.index] = text(row.name, adjustedBase(row.value, star));
+  return adjusted;
+}
+
+export function observedStage(
+  item: EquipmentProfile,
+  type: "level" | "honing",
+  level: number,
+) {
+  return (
+    type === "level"
+      ? gearBase(item.slot, level, item.grade)
+      : amplification(item.slot, level)
+  )?.value;
+}
 export type GrowthChange =
-  | { type: "level" | "phase" | "honing"; level: number }
-  | { type: "polish" | "magic"; index: number; name: string; rank: number };
+  | { type: "grade"; grade: string; ella?: 2 | 3 | 4 }
+  | { type: "star" | "polishing"; level: number }
+  | { type: "honing"; level: number; amount?: number }
+  | { type: "phase"; level: number }
+  | {
+      type: "polish" | "magic";
+      index: number;
+      name: string;
+      rank: number;
+      amount?: number;
+    };
 
 export function magicRank(slot: string, row: GrowthRow, phase: number) {
   return grades.findIndex(
@@ -244,6 +331,11 @@ export function magicRank(slot: string, row: GrowthRow, phase: number) {
 }
 const text = (name: string, value: number, percent = false) =>
   name + " +" + (percent ? value.toFixed(2) + "%" : value);
+export function canPolish(item: EquipmentProfile) {
+  return item.grade === "고대" ||
+    (item.slot === "무기" && item.grade === "에스더" && readGrowth(item).level >= 1840);
+}
+
 export function editGrowth(
   item: EquipmentProfile,
   action: GrowthChange,
@@ -254,83 +346,258 @@ export function editGrowth(
     lines = [...item.growth.lines];
   const growth = { ...item.growth, lines, simulated: true };
   const next = { ...item, growth };
-  switch (action.type) {
-    case "level": {
-      const data = gearBase(slot, action.level);
-      if (!data || !shape.base.length || shape.level === action.level)
-        return item;
-      next.itemLevel = String(action.level);
-      for (const row of shape.base)
-        lines[row.index] = text(row.name, data.value);
-      next.baseStats = item.baseStats.map((x) =>
-        x.replace(/^(힘|민첩|지능)\s*\+?[\d,]+$/, (_, n) =>
-          text(n, data.value),
-        ),
-      );
-      const i = lines.findIndex((x) => /아이템\s*레벨\s*[\d,.]+/.test(x));
-      if (i >= 0)
-        lines[i] = lines[i].replace(
-          /(아이템\s*레벨\s*)[\d,.]+/,
-          (_, prefix) => prefix + action.level,
+  function setStar(percent: number) {
+    const current = readGrowth(next);
+    for (const row of current.base)
+      lines[row.index] = text(row.name, row.value);
+    const effect = text("장비 기본 효과", percent, true);
+    if (current.starIndex >= 0) {
+      if (percent) lines[current.starIndex] = effect;
+      else {
+        const hasHeader = /^\[?추가 효과/.test(
+          lines[current.starIndex - 1] ?? "",
         );
+        lines.splice(
+          current.starIndex - Number(hasHeader),
+          1 + Number(hasHeader),
+        );
+      }
+    } else if (percent) {
+      const start = lines.findIndex((line) =>
+        /^\[?(?:재련|마력 주입|연마|위상)/.test(line),
+      );
+      lines.splice(start < 0 ? lines.length : start, 0, "추가 효과", effect);
+    }
+  }
+
+  function setLevel(level: number) {
+    const stage = equipmentLevels(next).indexOf(level);
+    const amount = observedStage(next, "level", level);
+    if (
+      stage < 0 ||
+      !amount ||
+      !Number.isSafeInteger(amount) ||
+      amount < 1 ||
+      !shape.base.length
+    )
+      return false;
+    delete growth.manualBase;
+    next.itemLevel = String(level);
+    for (const row of shape.base) lines[row.index] = text(row.name, amount);
+    next.baseStats = item.baseStats.map((x) =>
+      x.replace(/^(힘|민첩|지능)\s*\+?[\d,]+$/, (_, n) => text(n, amount)),
+    );
+    const idx = lines.findIndex((x) => /아이템\s*레벨\s*[\d,.]+/.test(x));
+    if (idx >= 0)
+      lines[idx] = lines[idx].replace(
+        /(아이템\s*레벨\s*)[\d,.]+/,
+        (_, p) => p + level,
+      );
+    growth.polishing = stage;
+    return true;
+  }
+
+  // Preserve the rolled lines when previewing a lower level. A new slot
+  // contributes no option until the user picks one.
+  const rolls = Array.from(
+    { length: 5 },
+    (_, i) => growth.savedPolish?.[i] ?? "",
+  );
+  shape.polish.forEach((row, i) => {
+    rolls[row.position ?? i] = lines[row.index];
+  });
+  function writePolish() {
+    const indexes = [
+      shape.polishHeader,
+      ...shape.polish.map((row) => row.index),
+    ].filter((i) => i >= 0);
+    const pos = indexes[0] ?? lines.length;
+    for (const i of indexes.reverse()) lines.splice(i, 1);
+    const stage = growth.polishing ?? 0;
+    const count = canPolish(next) ? stage : 0;
+    const active = rolls.flatMap((line, i) => (line && i < count ? [i] : []));
+    growth.polishPositions = active;
+    if (stage)
+      lines.splice(
+        pos,
+        0,
+        "[연마] " + stage + "단계",
+        ...active.map((i) => rolls[i]),
+      );
+    growth.savedPolish = rolls.some((line, i) => line && i >= count)
+      ? rolls.map((line, i) => (i >= count ? line : ""))
+      : undefined;
+  }
+  switch (action.type) {
+    case "star":
+      if (
+        item.grade !== "고대" ||
+        !shape.base.length ||
+        !starBonuses.some((x) => x === action.level) ||
+        shape.star === action.level
+      )
+        return item;
+      setStar(action.level);
+      growth.savedStar = undefined;
+      break;
+    case "grade":
+    case "polishing": {
+      if (action.type === "grade") {
+        if (
+          (item.grade === action.grade && (action.grade !== "에스더" || ella(shape.level) === (action.ella ?? 4))) ||
+          !Object.hasOwn(gradeStarts, action.grade)
+        )
+          return item;
+        next.grade = action.grade;
+        if (next.grade === "에스더") {
+          if (item.slot !== "무기") return item;
+          next.itemLevel = String(estherLevels[action.ella ?? 4][0]);
+        }
+      }
+      const stage = action.type === "grade" ? shape.polishing : action.level;
+      if (!Number.isInteger(stage) || !setLevel(equipmentLevels(next)[stage]))
+        return item;
+      writePolish();
+      if (action.type === "grade") {
+        if (item.grade === "고대") growth.savedStar = shape.star;
+        setStar(next.grade === "에스더" ? (canPolish(next) ? 10 : 0) : next.grade === "고대" ? (growth.savedStar ?? 0) : 0);
+      }
       break;
     }
     case "honing": {
-      const result = amplification(slot, action.level);
-      if (!result || !shape.amp || shape.honing === action.level) return item;
+      const fixed = observedStage(item, "honing", action.level);
+      const amount = action.amount ?? fixed;
+      if (
+        fixed == null ||
+        amount == null ||
+        !Number.isSafeInteger(amount) ||
+        (action.level === 0 ? amount !== 0 : amount < 1) ||
+        (shape.honing === action.level && shape.amp?.value === amount)
+      )
+        return item;
+      growth.manualHoning = action.amount != null;
       growth.honing = action.level;
-      if (shape.honingHeader >= 0)
-        lines[shape.honingHeader] = "[재련] " + action.level + "단계";
-      lines[shape.amp.index] = text("공격 증폭력", result.value);
+      const header = "[재련] " + action.level + "단계";
+      if (shape.honingHeader >= 0) lines[shape.honingHeader] = header;
+      const line = text("공격 증폭력", amount);
+      if (shape.amp) lines[shape.amp.index] = line;
+      else if (shape.honingHeader >= 0)
+        lines.splice(shape.honingHeader + 1, 0, line);
+      else
+        lines.splice(
+          shape.polishHeader < 0 ? lines.length : shape.polishHeader,
+          0,
+          header,
+          line,
+        );
       break;
     }
     case "phase": {
       const value = phasePercent(slot, action.level);
-      if (
-        value == null ||
-        !shape.phase ||
-        shape.phase === action.level ||
-        shape.phaseHeader < 0
-      )
-        return item;
+      if (value == null || shape.phase === action.level) return item;
+      const header = "[마력 주입] 위상 " + action.level + "단계";
+      if (!action.level) {
+        growth.savedMagic = shape.magic.map((row) => lines[row.index]);
+        growth.savedPhase = shape.phase;
+        for (const row of [...shape.magic].reverse())
+          lines.splice(row.index, 1);
+        if (shape.phaseBonus)
+          lines[shape.phaseBonus.index] = text("기본 공격력", 0, true);
+        if (shape.phaseHeader >= 0) lines[shape.phaseHeader] = header;
+        growth.phase = 0;
+        break;
+      }
+      if (!shape.phase && growth.savedPhase && growth.savedMagic) {
+        const prior = growth.savedPhase;
+        const saved = [...growth.savedMagic];
+        growth.savedPhase = undefined;
+        growth.savedMagic = undefined;
+        growth.phase = prior;
+        const pos =
+          shape.magicHeader >= 0
+            ? shape.magicHeader + 1
+            : shape.phaseHeader + 1;
+        if (shape.phaseHeader >= 0)
+          lines[shape.phaseHeader] = "[마력 주입] 위상 " + prior + "단계";
+        if (shape.phaseBonus)
+          lines[shape.phaseBonus.index] = text(
+            "기본 공격력",
+            phasePercent(slot, prior) ?? 0,
+            true,
+          );
+        if (saved.length)
+          lines.splice(
+            pos,
+            0,
+            ...(shape.magicHeader < 0 ? ["마력 주입 효과"] : []),
+            ...saved,
+          );
+        if (prior === action.level) return next;
+        const restored = editGrowth(next, action);
+        return restored === next ? item : restored;
+      }
       for (const row of shape.magic) {
         const rank = magicRank(slot, row, shape.phase);
-        const known = magicValue(slot, row.name, rank, action.level);
-        // A source line without a verified grade can still be scaled when the
-        // original (integer or hundredth) seed reproduces its exact display value.
-        const units = row.percent ? 100 : 1;
-        const seed = Math.ceil(
-          (Math.round(row.value * units) * 100) /
-            (100 + 15 * (shape.phase - 1)),
-        );
-        if (
-          known == null &&
-          Math.floor((seed * (100 + 15 * (shape.phase - 1))) / 100) !==
-            Math.round(row.value * units)
-        )
-          return item;
-        const converted =
-          known ??
-          Math.floor((seed * (100 + 15 * (action.level - 1))) / 100) / units;
+        const converted = magicValue(slot, row.name, rank, action.level);
+        if (converted == null) return item;
         lines[row.index] = text(row.name, converted, row.percent);
       }
+      growth.manualMagic = [];
       growth.phase = action.level;
-      lines[shape.phaseHeader] = "[마력 주입] 위상 " + action.level + "단계";
-      if (shape.phaseBonus)
-        lines[shape.phaseBonus.index] = text("기본 공격력", value, true);
-      else
+      if (shape.phaseHeader < 0) {
         lines.splice(
-          shape.phaseHeader + 1,
+          shape.polishHeader < 0 ? lines.length : shape.polishHeader,
           0,
+          header,
           "위상 기본 효과",
           text("기본 공격력", value, true),
+          "마력 주입 효과",
         );
+      } else {
+        lines[shape.phaseHeader] = header;
+        if (shape.phaseBonus)
+          lines[shape.phaseBonus.index] = text("기본 공격력", value, true);
+        else
+          lines.splice(
+            shape.phaseHeader + 1,
+            0,
+            "위상 기본 효과",
+            text("기본 공격력", value, true),
+          );
+      }
       break;
     }
     case "magic": {
       const { name, rank, index } = action;
+      if (!isAccessory(slot) || !shape.phase || shape.phaseHeader < 0)
+        return item;
+      growth.manualMagic = (growth.manualMagic ?? []).filter(
+        (i) => i !== index,
+      );
+      if (
+        !name &&
+        Number.isInteger(index) &&
+        index >= 0 &&
+        index === shape.magic.length - 1
+      ) {
+        lines.splice(shape.magic[index].index, 1);
+        break;
+      }
       const row = shape.magic[index],
-        value = magicValue(slot, name, rank, shape.phase);
+        value = action.amount ?? magicValue(slot, name, rank, shape.phase);
+      if (action.amount != null) {
+        const unit = name.startsWith("스킬") ? 100 : 1;
+        if (
+          !Object.hasOwn(magicTable(slot), name) ||
+          !Number.isFinite(action.amount) ||
+          action.amount <= 0 ||
+          action.amount > 99999999 ||
+          Math.abs(action.amount * unit - Math.round(action.amount * unit)) >
+            1e-7
+        )
+          return item;
+        growth.manualMagic.push(index);
+      }
       if (
         value == null ||
         index < 0 ||
@@ -347,45 +614,84 @@ export function editGrowth(
           0,
           formatted,
         );
-      else return item;
+      else {
+        // A phase may have no option header yet. Keep the phase bonus separate.
+        const start = shape.phaseBonus?.index ?? shape.phaseHeader;
+        lines.splice(start + 1, 0, "마력 주입 효과", formatted);
+      }
       break;
     }
     case "polish": {
       const { name, rank, index } = action;
       if (
+        !canPolish(item) ||
         !Number.isInteger(index) ||
         index < 0 ||
-        index > 4 ||
-        index > shape.polish.length
+        index > 4
       )
         return item;
-      const row = shape.polish[index];
-      let count = shape.polish.length;
-      if (!name && row && index === count - 1) {
-        lines.splice(row.index, 1);
-        count--;
+      let stage = shape.polishing;
+      if (!name) {
+        if (!rolls[index] || index >= stage) return item;
+        if (index === stage - 1) stage--;
+        rolls[index] = "";
       } else {
-        const value = polishTable(slot, index)[name]?.[rank];
-        if (value == null) return item;
-        const formatted = text(
+        const choices = polishTable(slot, index);
+        const value = Object.hasOwn(choices, name)
+          ? choices[name][rank]
+          : undefined;
+        if (value == null || !Number.isInteger(rank)) return item;
+        rolls[index] = text(
           name,
           value,
           name === "무기 공격력" || name === "무력화 피해",
         );
-        if (row) lines[row.index] = formatted;
-        else {
-          if (shape.polishHeader < 0) lines.push("[연마] 1단계");
-          const last =
-            shape.polish.at(-1)?.index ??
-            lines.findIndex((x) => /^\[?연마\]?\s*\d/.test(x));
-          lines.splice(last + 1, 0, formatted);
-          count++;
-        }
+        stage = Math.max(stage, index + 1);
       }
-      growth.polishing = count;
-      if (shape.polishHeader >= 0)
-        lines[shape.polishHeader] = "[연마] " + count + "단계";
+      if (stage !== shape.polishing && !setLevel(equipmentLevels(next)[stage]))
+        return item;
+      growth.polishing = stage;
+      writePolish();
       break;
+    }
+    default:
+      return item;
+  }
+  return next;
+}
+
+export function canMaximizeGear(items: EquipmentProfile[], accessory: boolean) {
+  const slots = accessory
+    ? ["목걸이", "귀걸이", "귀걸이", "반지", "반지", "팔찌", "성물", "인장"]
+    : ["무기", "완갑", "투구", "견갑", "상의", "하의", "장갑", "허리띠"];
+  return items.length === slots.length && items.every(item => {
+    const index = slots.indexOf(slotName(item.slot));
+    if (index < 0 || !item.growth || !canPolish(item) ||
+        (item.tier && item.tier !== 4) || !readGrowth(item).base.length) return false;
+    slots.splice(index, 1);
+    return true;
+  });
+}
+
+export function maximizeOptions(item: EquipmentProfile) {
+  if (!item.growth || !canPolish(item)) return item;
+  const slot = item.slot;
+  const accessory = isAccessory(slot);
+  let next = readGrowth(item).polishing === 5 ? item :
+    editGrowth(item, { type: "polishing", level: 5 });
+  const shape = readGrowth(next);
+  for (let index = 0; index < 5; index++) {
+    const table = polishTable(slot, index);
+    const name = index === 2 || index === 4
+      ? (accessory ? "숙련도" : "극대화")
+      : "무기 공격력";
+    next = editGrowth(next, { type: "polish", index, name, rank: table[name].length - 1 });
+  }
+  if (accessory && shape.phase) {
+    for (let index = 0; index < 3; index++) {
+      const name = "스킬 위력";
+      if (magicValue(slot, name, grades.length - 1, shape.phase) != null)
+        next = editGrowth(next, { type: "magic", index, name, rank: grades.length - 1 });
     }
   }
   return next;

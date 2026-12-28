@@ -1,0 +1,48 @@
+
+.free-opt .consult {
+  min-width: 0;
+  padding: clamp(12px, 2vw, 20px);
+  margin-bottom: 20px;
+  border: 1px solid #394961;
+  border-radius: 14px;
+  background: linear-gradient(125deg, #19263a, #121825 65%);
+  color: #e3edff;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.consult header, .consult-send, .consult-samples {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+}
+.consult header h2 { font-size: 18px; margin: 0; color: #ffdb98; }
+.consult p { margin: 8px 0 14px; font-size: 14px; white-space: pre-wrap; }
+.consult-log { max-height: min(50dvh, 540px); overflow: auto; padding: 0 8px 10px 0; }
+.consult .consult-user {
+  margin-left: auto;
+  width: fit-content;
+  max-width: 90%;
+  background: #254568;
+  border-radius: 14px 14px 2px;
+  padding: 8px 14px;
+}
+.consult-log summary, .consult-log a { color: #94ceff; cursor: pointer; }
+.consult-log details { padding: 4px 0; font-size: 13px; }
+.consult-card {
+  display: grid; gap: 5px; margin: 10px 0; padding: 12px;
+  border: 1px solid #3d526e; border-radius: 10px; background: #101723;
+  font-size: 14px; font-variant-numeric: tabular-nums;
+}
+.consult-card span:first-of-type { color: #ffe1a4; }
+.consult-card button { justify-self: start; }
+.consult-samples { margin: 12px 0 8px; justify-content: flex-start; }
+.free-opt .consult textarea {
+  display: block; width: 100%; box-sizing: border-box; padding: 10px 12px;
+  border: 1px solid #52667f; border-radius: 9px; background: #0d1320;
+  font: inherit; font-size: 16px; color: #fff; resize: vertical; margin-bottom: 10px;
+}
+.consult-send small { color: #b6c3d9; flex: 1 1 280px; }
+.free-opt .consult-send button:enabled { background: #f3cc8a; color: #201910; }
+.consult [role=alert] { color: #ffae99; }

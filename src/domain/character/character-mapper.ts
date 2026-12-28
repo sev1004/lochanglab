@@ -18,6 +18,7 @@ import {
 } from "./character-systems-parser.ts";
 
 export type CharacterProfile = {
+  support?: ReturnType<typeof import("../combat/support-preview.ts").supportPreview>;
   simulatedStyle?: "절정" | "절제";
   partTwo?: import("../combat/part-two.ts").ManualStats;
   name: string;

@@ -1,5 +1,6 @@
 import {
   GLAVIER_SKILL_BY_NAME,
+  GLAVIER_SKILL_TRIPODS,
   type GlavierSkillData,
   type GlavierTripodEffect,
 } from "../../data/generated/glavier-skill-data.ts";
@@ -7,6 +8,7 @@ import {
 export type GlavierCooldownResolution = {
   baseCooldownSeconds: number;
   cooldownSeconds: number;
+  onHitReductionSeconds: number;
   appliedEffects: readonly GlavierTripodEffect[];
   pendingConditionalEffects: readonly GlavierTripodEffect[];
 };
@@ -37,6 +39,29 @@ export function getGlavierSkillLevelCoefficient(skillName: string, level: number
 export function getGlavierSkillMotionMultiplier(skillName: string, level: number): number | null {
   const skill = getGlavierSkill(skillName);
   return !skill || level < 1 || level > 14 ? null : skill.motionMultiplier[level - 1] ?? null;
+}
+
+export function currentTripodName(skill:string,name:string){
+  return skill==="사두룡격" && name==="급소 타격"?"단단한 갑옷":name;
+}
+
+// A partial API selection can omit entire tiers. Never shift the remaining
+// choices to the left or stack two mutually exclusive effects on replacement.
+export function alignTripods(skill: string, selected: {name: string; level: number | null}[]) {
+  const groups = GLAVIER_SKILL_TRIPODS[skill];
+  if (!groups || hyperTripods[skill]) return selected;
+  const result: typeof selected = [];
+  for (const [index, entry] of selected.entries()) {
+    if (!entry?.name || entry.name === "없음") continue;
+    const key = entry.name.replace(/\s/g, "");
+    const tier = groups.findIndex(names => names.some(n => n.replace(/\s/g, "") === key));
+    const slot = tier < 0 ? index : tier;
+    while (result.length <= slot) result.push({name: "없음", level: null});
+    result[slot] = tier < 0 ? entry : {
+      ...entry, name: groups[tier].find(n => n.replace(/\s/g, "") === key)!,
+    };
+  }
+  return result;
 }
 
 export const hyperTripods: Record<string, string[]> = {
@@ -84,5 +109,9 @@ export function resolveGlavierSkillCooldown({
     cooldownSeconds += effect.effectType === "스킬 쿨타임 정량 감소" ? -effect.flatValue : effect.flatValue;
     appliedEffects.push(effect);
   }
-  return { baseCooldownSeconds, cooldownSeconds: Math.max(0, cooldownSeconds), appliedEffects, pendingConditionalEffects };
+  // 단일 대상 전타 적중. 재사용 대기시간이 이미 돌고 있을 때 차감한다.
+  const onHitReductionSeconds = partTwo && skillName === "사두룡격" && selected.has("일기당천")
+    ? selected.has("그림자 찌르기") ? 9 * 0.2 : 1
+    : 0;
+  return { baseCooldownSeconds, onHitReductionSeconds, cooldownSeconds: Math.max(0, cooldownSeconds), appliedEffects, pendingConditionalEffects };
 }

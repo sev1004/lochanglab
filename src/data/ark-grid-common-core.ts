@@ -57,7 +57,7 @@ export function resolveArkGridOrderCoreEffects(core: {
   return ARK_GRID_ORDER_CORE_DATA.filter((record) =>
     record.coreName === core.name &&
     (!grade || record.grade === grade) &&
-    (!supply || record.supplyWill === supply) &&
+    (!supply || record.supplyWill == null || record.supplyWill === supply) &&
     record.point <= (core.point ?? 0),
   );
 }
