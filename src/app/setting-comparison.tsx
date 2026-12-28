@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ORIGINAL_REFERENCE } from "./setting-types";
 import type { SavedSetting, SavedSettingSnapshot } from "./setting-types";
 import { settingDiff, skillDpsDiff } from "./setting-diff";
 import "./setting-comparison.css";
@@ -43,7 +44,7 @@ export function SettingComparison({
 }) {
   const [detailId, setDetailId] = useState("editor");
   const plans = [
-    { id: "", name: "조회 원본", snapshot: original, savedAt: "" },
+    { id: ORIGINAL_REFERENCE, name: "조회 원본", snapshot: original, savedAt: "" },
     ...choices,
   ];
   const target = plans.find(row => row.id === detailId && row.id !== selectedId);
@@ -73,7 +74,9 @@ export function SettingComparison({
             ＋ 현재 안 저장
           </button>
         </div>
-        <p>기준을 선택하면 모든 안의 증감률과 우측 DPS가 바뀝니다. 편집 중인 세팅은 유지돼요.</p>
+        <p>{reference
+          ? <>{referenceLabel} 대비 증감률을 표시하고 있어요. <button type="button" onClick={() => { setDetailId("editor"); select(""); }}>비교 해제</button></>
+          : "조회 원본이나 저장한 안을 선택하면 편집 중인 세팅을 유지하면서 DPS 차이를 볼 수 있어요."}</p>
         <div className="plan-list" data-ui-width-group="세팅별 비교">
           <div className="plan-line plan-heading" data-ui-width-row="">
             <span>기준 선택</span><span>예상 DPS</span><span>기준 대비</span>
@@ -90,7 +93,7 @@ export function SettingComparison({
                     <input type="radio" name="compare-reference" checked={active}
                       aria-label={row.name + " 기준으로 선택"}
                       onChange={() => {
-                        if (row.id === detailId) setDetailId(selectedId);
+                        if (!selectedId || row.id === detailId) setDetailId(selectedId || "editor");
                         select(row.id);
                       }} />
                   ) : <span className="edit-mark" aria-hidden="true">✎</span>}
@@ -105,6 +108,7 @@ export function SettingComparison({
             );
           })}
         </div>
+        {reference && <>
         <div className="compare-top plan-detail">
           <h2>상세 비교</h2>
           <label>
@@ -135,8 +139,7 @@ export function SettingComparison({
           </div>
         </div>
         <p>
-          {!reference ? "조회 원본을 준비하고 있어요."
-            : delta == null ? "양쪽에 공격력과 사이클이 있어야 DPS를 비교할 수 있어요."
+          {delta == null ? "양쪽에 공격력과 사이클이 있어야 DPS를 비교할 수 있어요."
             : conditionsChanged ? "전투 조건, 직접 입력 또는 사이클 변경도 DPS 차이에 포함됩니다."
             : !count && !changedSkills.length && delta === 0 ? "두 세팅이 같아요."
             : changedSkills.length ? "DPS 변동이 가장 큰 스킬은 " + changedSkills[0].name + " (" + signed.format(changedSkills[0].delta) + ")입니다."
@@ -170,6 +173,7 @@ export function SettingComparison({
             </div>
           </details>
         )}
+        </>}
       </section>
       {reference && count > 0 && (
         <section aria-label="변경 내역">
@@ -195,7 +199,7 @@ export function SettingComparison({
           ))}
         </section>
       )}
-      {changedSkills.length > 0 && (
+      {reference && changedSkills.length > 0 && (
         <section aria-label="스킬별 DPS">
           <h2>
             스킬별 DPS

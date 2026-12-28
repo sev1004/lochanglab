@@ -1861,7 +1861,28 @@ body:has(.simulator-shell[data-battle]) {
 [data-battle] .preset-actions button[aria-pressed=true] span {color:#ffd086}
 .preset-feedback {margin-top:5px;color:#70e4bd;font-size:12px}
 .opt-tradeoff,.dragon-status {display:block;margin-top:4px}
-[data-battle] .rail .score small.rail-reference {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%}
+[data-battle] .rail .score {margin-bottom:0}
+.rail-compare {margin:0 -20px 16px;padding:14px 20px;border-bottom:1px solid var(--line);background:#181c27;font-size:13px;color:#b9c8de}
+[data-battle] .rail .rail-compare .compare-toggle {display:none}
+.compare-body,.compare-body label,.compare-actions {display:grid;align-items:center;gap:9px;min-width:0}
+.compare-body label {grid-template-columns:auto minmax(0,1fr);font-weight:600;color:#f5dfbb}
+[data-battle] .rail .rail-compare :is(select,button) {box-sizing:border-box;min-width:0;width:100%;height:33px;padding:0 6px;font-size:13px;border-radius:7px;white-space:nowrap}
+.rail-compare select {text-overflow:ellipsis}
+.rail-compare dl {display:grid;grid-template-columns:1fr 1fr;gap:8px;text-align:left;margin:0;font-variant-numeric:tabular-nums}
+.rail-compare dl div+div {border-left:1px solid var(--line);padding-left:12px}
+.rail-compare dd {margin:3px 0 0;color:#fff;font-size:16px;font-weight:650}
+.compare-actions {grid-template-columns:1fr 1.2fr;gap:6px}
+.compare-actions button:only-child {grid-column:1/-1}
+[data-battle] .rail .compare-actions button:first-child {border-color:#977044;color:#ffda98;background:#392f26}
+[data-battle] .rail .compare-actions button:hover {border-color:#ffd58c}
+@media(max-width:900px) {
+  .rail-compare {grid-column:1/-1;grid-row:2;margin:0;padding:0;border:0;border-radius:7px}
+  [data-battle] .rail .rail-compare .compare-toggle {display:flex;gap:8px;align-items:center;justify-content:space-between}
+  .compare-toggle strong {flex:1;text-align:right;overflow:hidden;text-overflow:ellipsis;color:#ffda98}
+  .rail-compare[data-expanded=false] .compare-body {display:none}
+  .compare-body {padding:8px}
+  .simulator-shell[data-battle]:has(.rail-compare):has(.pinnacle-start) {padding-bottom:300px}
+}
 [data-battle] dialog.build-hints {
   margin:auto; padding:0; width:min(550px,94vw); max-height:88dvh; overflow:auto;
   background:#191e2a; border:1px solid #47536b; border-radius:18px;

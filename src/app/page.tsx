@@ -1,5 +1,6 @@
 "use client";
 
+import { ORIGINAL_REFERENCE } from "./setting-types";
 import { loadAttackSettings, saveAttackSettings } from "@/lib/attack-settings";
 import { attackFoods, isAttackFood } from "@/domain/combat/part-two-attack";
 import { calculatePartTwo, petCorrection } from "@/domain/combat/part-two";
@@ -1614,7 +1615,7 @@ export default function Home() {
       const valid = legacy.filter(item => item?.snapshot?.character?.partTwo &&
         item.snapshot.character.name === planOwner);
       setSavedSettings(valid);
-      setComparisonSettingId(id => valid.some(item => item.id === id) ? id : "");
+      setComparisonSettingId(id => id === ORIGINAL_REFERENCE || valid.some(item => item.id === id) ? id : "");
       setPlansFor(planOwner);
     }).catch(() => {
       if (active) setMessage("저장된 안을 불러올 수 없어 덮어쓰기를 중단했습니다.");
@@ -3299,12 +3300,16 @@ export default function Home() {
     snapshot?.character?.partTwo && snapshot.character.name === character?.name,
   );
   const selectedReference = comparisonChoices.find(({ id }) => id === comparisonSettingId);
-  const reference = selectedReference?.snapshot ?? base;
+  const originalSelected = comparisonSettingId === ORIGINAL_REFERENCE;
+  const reference = originalSelected ? base : selectedReference?.snapshot ?? null;
+  const referenceId = originalSelected ? ORIGINAL_REFERENCE : selectedReference?.id ?? "";
+  const referenceLabel = originalSelected ? "조회 원본" : selectedReference?.name ?? "비교 안 함";
   useEffect(()=>{
     if(shared || !character?.partTwo) return;
     const current=currentSettingSnapshot();
     if(!current) return;
-    if (!base && automaticCyclePreset && cyclePresetId !== automaticCyclePreset.id) return;
+    // Wait only for a preset the automatic cycle effect can actually apply.
+    if (!base && automaticCyclePreset && cyclePresetId !== automaticCyclePreset.id && fitsCycle(automaticCyclePreset)) return;
     const initial = base ?? current;
     if (!base) setBaseline(initial);
     void writeDraft(character.name,current,initial,comparisonSettingId).catch(()=>setMessage("편집본을 저장할 수 없습니다."));
@@ -3436,21 +3441,6 @@ export default function Home() {
               ref={simulationWorkspaceRef}
             >
               <div className="profile-strip">
-                <div className="battle-actions">
-                  <button type="button" onClick={() => setScreen("세팅 비교")}>
-                    비교 기준 변경
-                  </button>
-                  <button type="button" disabled={!reference} onClick={() => {
-                    if (reference && window.confirm("현재 편집을 비교 기준으로 되돌릴까요?"))
-                      restoreSnapshot(structuredClone(reference), selectedReference?.name ?? "조회 원본");
-                  }}>기준 복원</button>
-                  <button type="button" disabled={!base} onClick={() => {
-                    if (base && window.confirm("현재 편집을 조회 당시 값으로 되돌릴까요?")) {
-                      setComparisonSettingId("");
-                      restoreSnapshot(structuredClone(base), "조회 원본");
-                    }
-                  }}>원본 복원</button>
-                </div>
                 <Artwork icon={character.characterImage} label="⚔" />
                 <div className="profile-identity">
                   <span>
@@ -3757,7 +3747,17 @@ export default function Home() {
                       dps={expectedDps}
                       baseline={reference?.comparisonSummary?.expectedDps}
                       comparison={reference?.comparisonSummary}
-                      referenceLabel={selectedReference?.name ?? "조회 원본"}
+                      referenceLabel={referenceLabel}
+                      referenceId={referenceId}
+                      choices={comparisonChoices}
+                      ready={plansFor === character.name && !!base}
+                      chooseReference={setComparisonSettingId}
+                      saveCurrent={openSaveSettingDialog}
+                      loadReference={() => {
+                        const name = referenceLabel;
+                        if (reference && window.confirm(`‘${name}’을 불러오면 편집 중인 세팅이 교체됩니다. 불러올까요?`))
+                          restoreSnapshot(structuredClone(reference), name);
+                      }}
                       skills={unifiedSimulation?.skills ?? {}}
                       selected={selectedName}
                       select={selectName}
@@ -3823,7 +3823,7 @@ export default function Home() {
                         ready={plansFor === character.name && !!base}
                         reference={reference}
                         choices={comparisonChoices}
-                        selectedId={selectedReference?.id ?? ""}
+                        selectedId={referenceId}
                         select={setComparisonSettingId}
                         openCycle={() => setScreen("사이클 분석")}
                       >
