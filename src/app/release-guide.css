@@ -12,3 +12,10 @@
 .release-steps {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(375px,100%),1fr));gap:14px;margin:22px 0}
 .release-steps strong {font-size:14px;color:#93caff}
 .release-steps p:last-child {font-size:14px;color:#b5c4dd;border-top:1px solid #2c384d;padding-top:10px;margin-bottom:0}
+
+.guide-chapters { margin-top: 20px; }
+.guide-chapters > details { border-top: 1px solid #354259; }
+.guide-chapters > details > summary { cursor: pointer; padding: 16px 4px; color: #ffda96; font-weight: 650; line-height: 1.45; }
+.guide-chapters .release-steps { grid-template-columns: minmax(0, 1fr); margin-top: 0; }
+.guide-chapters .release-steps img { display: block; max-width: 100%; height: auto; margin: 16px auto; border-radius: 6px; cursor: zoom-in; }
+.guide-chapters .release-steps p:last-child { font-size: 15px; }
