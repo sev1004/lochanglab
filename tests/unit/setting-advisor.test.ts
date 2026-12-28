@@ -441,3 +441,22 @@ test("상담 Worker는 허용된 도구 호출만 전달하고 두 번째 요청
   assert.equal((await send()).status,502);
   assert.equal((await send([])).status,502);
 });
+
+test("연격 상담은 아드 배분, 각인서 비용과 난무 운용을 절정 222에 한정한다",()=>{
+  const notes=(question:string,grid="222")=>material({...consult,question,grid})
+    .filter(x=>x.entry.chain).map(x=>x.entry.note).join(" ");
+  assert.match(notes("특성 어떻게 줘?"),/특화 펫과 특화 16P.*140%.*기량/);
+  for(const q of ["신속 0도 돼?", "에아달린 효과", "일숙 가토", "가디언 프론티어"]){
+    assert.match(notes(q),/가디언 프론티어.*일일 가디언 토벌.*에아달린.*공격속도 [＋+]20%.*이동속도 [＋+]10%.*신속 0P.*일반 레이드/);
+  }
+  for(const q of ["질증", "질량 증가 연격도 신속 0 가능해?"]){
+    assert.match(notes(q),/아드레날린 채용 여부와 관계없이.*에아달린.*질량 증가.*공격속도 감소 10%/);
+  }
+  assert.equal(notes("에아달린 신속 0","333"),"");
+  assert.match(notes("아드 유각 2단계인데 마효가 나아?"),/마나 효율 증가 유물 4단계.*5장당/);
+  assert.match(notes("철량추 맹룡이 좋아?"),/경직 면역.*아덴이 부족/);
+  assert.match(notes("보석 순위"),/적룡포 보석/);
+  assert.match(notes("연격과 적기 저점 차이","122"),/122·113/);
+  assert.equal(notes("특성 추천","333"),"");
+  assert.equal(notes("절제 222 보석"),"");
+});
