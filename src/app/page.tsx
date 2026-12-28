@@ -8,6 +8,7 @@ import type {
   CycleSection, CycleEntry, CycleDurationMode, CycleBuilderMode, CycleSkillRatioSettings,
   SavedSetting, SavedSettingComparisonSummary, SavedSettingSnapshot, StoneEffect,
 } from "./setting-types";
+import { raidSpeedBonus, type RaidSpeedPolicy } from "../domain/combat/consult-speed";
 import { meets222SpeedFloor } from "../domain/combat/free-optimizer";
 import { createJeoljeong222SectionedEntries, type FlurryMode, flurryLabels } from "@/domain/combat/flurry-cycle";
 import { presetTradeoffs } from "@/data/pinnacle-suggestions";
@@ -2505,9 +2506,13 @@ export default function Home() {
       criticalRateSynergyEnabled, criticalRateSynergyValue, 0,
       !!roster && attackMoveSpeedSynergyEnabled, roster ? attackMoveSpeedSynergyValue : "",
     );
-    // For ranking only, substitute 14% for external speed, including linked support.
-    if (!roster) snapshot.moveSpeedPercent += 14 - (snapshot.partTwo?.supportMove ?? 0);
-    if (!roster) snapshot.attackSpeedPercent += 14 - (snapshot.partTwo?.supportSpeed ?? 0);
+    // Preset ranking standardizes external speed to 14%, including an existing banquet.
+    if (!roster) {
+      const meal = snapshot.partTwo?.selectedBanquet;
+      const external = 14 - (meal === 5 ? 6 : meal === 4 ? 5 : 0);
+      if (candidate.partTwo?.moveSpeed == null) snapshot.moveSpeedPercent += external - (snapshot.partTwo?.supportMove ?? 0);
+      if (candidate.partTwo?.attackSpeed == null) snapshot.attackSpeedPercent += external - (snapshot.partTwo?.supportSpeed ?? 0);
+    }
     const simulation = buildSimulationForSnapshot(snapshot, true, active);
     const entries = preset.entries.map((entry,i) => ({
       ...entry, id: String(i), section: normalizeCycleSection(entry), useCount: 1,
@@ -2518,7 +2523,7 @@ export default function Home() {
     return { move: snapshot.moveSpeedPercent,
       dps: rows.reduce((sum, row) => sum + row.totalDamage, 0) / sequence.seconds };
   }
-  function inspectFreeSetting(candidate: CharacterProfile, inventory = gems, unrestricted = false, critSynergy?:number) {
+  function inspectFreeSetting(candidate: CharacterProfile, inventory = gems, unrestricted = false, critSynergy?:number, raid?:RaidSpeedPolicy) {
     const grid = deriveGridShorthand(candidate.arkGrid.cores, classEngraving);
     if (cycleBuilderMode === "sequence" && (grid === "222") !== (arkGridShorthand === "222")) return null;
     const snapshot = buildUnifiedCombatSnapshot(
@@ -2526,6 +2531,18 @@ export default function Home() {
       critSynergy==null ? criticalRateSynergyEnabled : critSynergy>0, critSynergy==null ? criticalRateSynergyValue : String(critSynergy), 0,
       attackMoveSpeedSynergyEnabled, attackMoveSpeedSynergyValue,
     );
+    let raidNote = "";
+    if (raid && snapshot.partTwo) {
+      const {bonus,note} = raidSpeedBonus(raid, snapshot.partTwo.supportBoth,
+        attackMoveSpeedSynergyEnabled ? Math.max(0,Number(attackMoveSpeedSynergyValue)) : 0,
+        snapshot.partTwo.selectedBanquet);
+      const attack = candidate.partTwo?.attackSpeed == null;
+      const move = candidate.partTwo?.moveSpeed == null;
+      if (attack) snapshot.attackSpeedPercent += bonus;
+      if (move) snapshot.moveSpeedPercent += bonus;
+      if (bonus && (attack || move)) raidNote = "레이드 가정 · "+note+" ("+
+        (attack && move ? "공이속" : attack ? "공속" : "이속")+"만 +"+bonus+"%p 반영)";
+    }
     if (!unrestricted && (limitSwiftness || grid === "222") && character &&
         !meets222SpeedFloor(character, candidate, snapshot)) return null;
     const active = candidate.skills.filter(s => visibleSkills.some(v => v.id === s.id));
@@ -2539,6 +2556,7 @@ export default function Home() {
     if (!seconds || seconds <= 0) return null;
     const rows = calculateCycleDamageRows(simulation, sequence?.entries ?? countCycle, seconds);
     return {
+      raidNote,
       context: [
         "전투 특성 " + Object.entries(snapshot.partTwo?.attributes ?? {}).map(([k,v])=>k+" "+(v??"미확인")).join(" · "),
         ...(snapshot.partTwo ? [
@@ -2549,6 +2567,9 @@ export default function Home() {
           " × 딜러 공증 배율 "+snapshot.partTwo.supportAttackMultiplier.toFixed(5)+" → 공격력 +"+Math.round(snapshot.partTwo.supportGain),
         ] : []),
         "공격력 " + snapshot.finalAttackPowerSnapshot.total + " · " + (cycleBuilderMode==="sequence"?"순서":"횟수") + " 방식",
+        ...Object.values(simulation.skills).flatMap(({calculation,cooldown}) =>
+          ["적룡포","유성강천","굉열파","맹룡열파"].includes(calculation.skill.name) && cooldown?.cooldownSeconds
+            ? [calculation.skill.name+" 현재 쿨타임 "+cooldown.cooldownSeconds.toFixed(2)+"초"] : []),
         "보석 " + inventory.map(g=>g.skill+" "+g.slot+g.level).join(", "),
         ...rows.slice(0,16).map(row=>row.skillName+" DPS "+Math.round(row.totalDamage/seconds)+" · 사용 "+row.count.toFixed(2)+"회 · 백어택 설정 "+cycleRatioFor(row.skillName,"backAttackRate")+"% · 청룡진 "+(row.azureCount??0)+"회 · 연가심공 "+(row.yeongaCount??0)+"회"),
       ],
@@ -3840,7 +3861,7 @@ export default function Home() {
                           base={expectedDps}
                           limitSwiftness={limitSwiftness}
                           score={scoreFreeSetting}
-                          inspect={(p,crit)=>inspectFreeSetting(p,gems,false,crit)}
+                          inspect={(p,crit,raid)=>inspectFreeSetting(p,gems,false,crit,raid)}
                           activeNames={new Set(cycleSkillCards.map(s => s.name))}
                           apply={p => {
                             restoreSavedCycleRef.current = true;

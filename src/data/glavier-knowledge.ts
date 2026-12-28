@@ -3,14 +3,14 @@ import { pinnacleSuggestions, presetTradeoffs } from "./pinnacle-suggestions.ts"
 const board = "https://www.inven.co.kr/board/lostark/5434/";
 type Entry = {
   title:string; tags:string; note:string; kind:"계산 규칙"|"게임 툴팁"|"유저 경험"|"공식 공지";
-  url?:string; chain?:boolean; guardian?:boolean; style?:"절정"|"절제";
+  url?:string; chain?:boolean; chang?:boolean; guardian?:boolean; style?:"절정"|"절제";
 };
 function post(id:number,title:string,tags:string,note:string):Entry {
   return {kind:"유저 경험",url:board+id,title,tags,note,style:title.includes("절제")?"절제":"절정"};
 }
 
 // Review notes only. Community opinions never supply multipliers to the damage engine.
-export const knowledgeVersion = "2026-12-28.6";
+export const knowledgeVersion = "2026-12-28.7";
 export const knowledge:Entry[] = [
   {kind:"공식 공지",title:"2부 전투 개편",url:"https://lostark.game.onstove.com/News/Notice/Views/13623",
     tags:"2부 백어택 백치적 초각성 도약",note:"백어택 기본 피해 보너스 5%는 적용하고 예전 백 치적 10%p는 더하지 않는다. 초각성 스킬 개편 피해와 구 도약을 중복 적용하지 않는다."},
@@ -37,8 +37,8 @@ export const knowledge:Entry[] = [
   ...Object.entries(presetTradeoffs).map(([code,lines])=>({
     kind:"계산 규칙" as const,title:"절정 "+code+" 프리셋",tags:code+" "+(code==="222"?"연격":code==="333"?"창식":"적기"),note:[...lines,...(code==="333" ? [
       "계산기 기본안은 질서 해 연가 창식, 달 청룡기, 별 맹룡 회도. 14P는 맹룡 회도 포인트이며 우회 베기 선택 시 맹룡열파 피해 +30%.",
-      pinnacleSuggestions[code].stats,pinnacleSuggestions[code].engravings,
-      "공이속 +14%는 특성 비교용이다. 이 구성은 계산기의 시작 예시이며 2부 실전 최적값으로 확정되지 않았다."
+      pinnacleSuggestions[code].engravings,
+      "청맹적은 청룡진의 치명타 적중률 증가를 집중 스킬에 활용하는 순서다. 이 구성은 계산기의 시작 예시이며 2부 실전 최적값으로 확정되지 않았다."
     ] : []),pinnacleSuggestions[code].skills,pinnacleSuggestions[code].tripods,pinnacleSuggestions[code].gems].join(" "),
   })),
   {kind:"계산 규칙",style:"절정",title:"절정 연격의 철량추와 4난무 비교",tags:"철량추 4난무 사난무 연격 난무 회선창",
@@ -54,6 +54,10 @@ export const knowledge:Entry[] = [
   post(131420,"연격 치명과 아드레날린 토론","아드 각인 치명 치확 연격","치적 시너지 등 외부 조건이 바뀌면 결론도 달라진다는 의견이다. 게시글의 계산 수치 대신 현재 조건으로 재계산한다."),
   post(124573,"절제 가이드 · 12/25","절제 232 222 맹룡난무","고정 순서와 쿨이 돌아오는 스킬부터 쓰는 방식, 맹룡난무 최후의 판단 변형을 구분한다. 절정과 코어 번호만으로 혼동하지 않는다."),
   post(131412,"절제 5분 허수 비교","절제 112 232 허수","룬 삭제 후 232와 112를 각각 다른 운용으로 측정한 사례다. 개인 허수 배율은 보편적인 예상 DPS로 사용하지 않는다."),
+  {kind:"유저 경험",chang:true,title:"창식이 333 특성·각인",tags:"창식 333 질량 질증 아드 마효 특성 신속 기량 치명 특화 공속 이속 쿨감 쿨타임 적룡포",
+    note:"창식이 333은 특화 16P 고정. 질량 증가가 기본이라 이속만 140%를 목표로 한다. 이속을 채운 뒤에도 신속의 쿨감이 유효하므로 기량·치명과 사이클 DPS를 비교한다. 적룡포 쿨 11초대도 소화 가능하다는 경험담이며 고정 목표는 아니다. 마나 효율 증가를 질증 대체로 추천하지 않는다. 아드는 같은 유물 단계·슬롯과 중첩 조건에서 실제 계산으로 비교한다."},
+  {kind:"유저 경험",chang:true,title:"창식이 333 청맹적과 실전",tags:"창식 333 사이클 청맹적 청룡진 보석 가속 실전 적기 연격 비교",
+    note:"창식이는 청맹적을 주로 써서 집중 스킬에 청룡진 치적을 활용한다. 사이클이 밀리지 않도록 적룡포·유성강천·굉열파·맹룡열파의 가속 보석과 실제 쿨 정렬을 먼저 본다. 연격보다 실전 부담은 덜하지만 현재 적기 113·122를 더 선호한다는 사용자 평가다. 절대적인 DPS 순위로 단정하지 않는다."},
   {kind:"유저 경험",title:"구버전 공증 실험 · 2025-07-27",tags:"서폿 공증 아드 슬롯 서포터 합연산 곱연산",
     url:"https://www.inven.co.kr/board/lostark/4821/107056",
     note:"구버전 드렉탈라스 실험은 서폿의 고정 공증을 더한 뒤 딜러의 공격력 증가율(아드 포함)을 적용한 계산과 근접했다. 2부에서 동일한지는 미검증이다."},
@@ -83,14 +87,15 @@ export function lookupKnowledge(question:string,style:string,grid:string) {
   const text=question.replace(/\s/g,"").replaceAll("창식이","창식").replaceAll("사난무","4난무");
   const target=text.includes("절제")!==text.includes("절정") ? (text.includes("절제")?"절제":"절정") : style;
   const forChain = target==="절정" && (/연격|222/.test(text) || (grid==="222" && !/113|122|333|창식|적기/.test(text)));
+  const forChang = target==="절정" && (/333|창식/.test(text) || (grid==="333" && !/222|연격|113|122|적기/.test(text)));
   const ranked = knowledge.map((entry,index)=>{
-    if ((entry.chain && !forChain) || (entry.guardian && !asksGuardianContext(question))) return {entry,index,score:0,hits:0};
+    if ((entry.chang && !forChang) || (entry.chain && !forChain) || (entry.guardian && !asksGuardianContext(question))) return {entry,index,score:0,hits:0};
     const hits=entry.tags.split(" ").filter(tag=>text.includes(tag)).length +
       Number(/장단점|프리셋|내세팅/.test(text) && entry.tags.split(" ").includes(grid) && !(entry.chain && /333|창식|113|122|적기/.test(text)));
     const opposite=target==="절제"?"절정":"절제";
     const mismatch=(entry.style===opposite || entry.title.includes(opposite)) && !text.includes(opposite);
     const relevant=entry.title.includes(target) || entry.tags.split(" ").includes(grid);
-    return {entry,index,score:mismatch ? 0 : hits*5 + (entry.chain && hits ? 6:0) + (relevant ? 1:0) + (hits && entry.kind==="계산 규칙" ? 2:0),hits};
+    return {entry,index,score:mismatch ? 0 : hits*5 + ((entry.chain || entry.chang) && hits ? 6:0) + (relevant ? 1:0) + (hits && entry.kind==="계산 규칙" ? 2:0),hits};
   }).filter(x=>x.score>0 && (x.hits || x.entry.kind!=="유저 경험"));
   return ranked.sort((a,b)=>b.score-a.score).slice(0,8);
 }

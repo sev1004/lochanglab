@@ -144,7 +144,7 @@ export function applyPinnacleBuild(
     }
     profile = { ...profile, engravingDetails: details, engraving: details[0]?.name ?? current.engraving,
       engravings: details.map(e => e.name) };
-    const best = score && bestChangStyle(profile, q => score(q,gems));
+    const best = score && bestChangStyle(profile, q => score(q,gems), code === "333");
     if (best) {
       profile = best.profile;
       notes.add("공이속 +14% 기준 " + best.distribution + " · 이속 " + Math.min(140,best.move).toFixed(2) + "%");
@@ -180,6 +180,7 @@ type StatName = keyof typeof attributes;
 export function bestChangStyle(
   p: CharacterProfile,
   score: (candidate: CharacterProfile) => {move: number; dps: number} | null,
+  compareCooldown = false,
 ) {
   const stats = p.arkPassive.stats ?? [];
   const names = Object.keys(attributes) as StatName[];
@@ -196,7 +197,7 @@ export function bestChangStyle(
   const spec = Math.min(16,budget);
   const rest = budget - spec;
   let best: {profile: CharacterProfile; distribution: string; move: number; dps: number} | null = null;
-  // Include the first whole point reaching the cap. Additional points are never spent for cooldown.
+  // 333 keeps comparing cooldown after reaching the movement cap.
   for (let swift = Math.max(0,rest-32); swift <= Math.min(16,rest); swift++) {
     let capped = false;
     for (let crit = Math.max(0,rest-swift-16); crit <= Math.min(16,rest-swift); crit++) {
@@ -208,10 +209,11 @@ export function bestChangStyle(
       const result = score(profile);
       if (!result || !Number.isFinite(result.dps) || result.dps <= 0) continue;
       if (result.move >= 140) capped = true;
-      if (!best || result.dps > best.dps) best = {profile, ...result,
+      if (!best || (compareCooldown && (result.move >= 140) !== (best.move >= 140)
+          ? result.move >= 140 : result.dps > best.dps)) best = {profile, ...result,
         distribution: names.map(n => n + " " + points[n]).join(" · ")};
     }
-    if (capped) break;
+    if (capped && !compareCooldown) break;
   }
   return best;
 }

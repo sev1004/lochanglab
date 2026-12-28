@@ -3238,6 +3238,11 @@ test("청맹적 보석 순위는 피해와 가속을 분리하고 극특 이속 
   });
   assert.equal(Math.max(...visited),6);
   assert.deepEqual(best?.profile.arkPassive.stats?.map(x=>x.level),[4,16,6,6]);
+  const cooldown=bestChangStyle(p,q=>{
+    const swift=q.arkPassive.stats![2].level!;
+    return {move:129+2*swift,dps:swift<6 ? 999 : 100-Math.abs(8-swift)};
+  },true);
+  assert.equal(cooldown?.profile.arkPassive.stats?.[2].level,8);
   const inv=(["피해","가속"] as const).flatMap(slot=>Array.from({length:slot==="피해"?6:5},(_,i)=>({
     ...p.gems[0],id:slot+i,slot,skill:"test"+i,level:7+i,
   })));
