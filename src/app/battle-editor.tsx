@@ -1026,6 +1026,15 @@ export function PinnaclePicker({profile, starter, applied, chooseStarter, compar
   );
 }
 
+function signedDps(value: number) {
+  const magnitude = Math.abs(value);
+  if (magnitude < 0.5) return "0";
+  const amount = magnitude >= 1e6 ? eok(magnitude)
+    : magnitude >= 1e4 ? (magnitude / 1e4).toFixed(1) + "만"
+    : Math.round(magnitude).toLocaleString("ko-KR");
+  return (value > 0 ? "+" : "−") + amount;
+}
+
 export function ResultRail({
   children,
   comparison,
@@ -1033,6 +1042,7 @@ export function ResultRail({
   dps,
   baseline,
   referenceLabel,
+  originalDps, originalLabel,
   referenceId, choices, ready, chooseReference, saveCurrent, loadReference,
   skills,
   selected,
@@ -1045,6 +1055,8 @@ export function ResultRail({
   dps: number | null;
   baseline?: number | null;
   comparison?: import("./setting-types").SavedSettingComparisonSummary | null;
+  originalDps?: number | null;
+  originalLabel: string;
   referenceLabel: string;
   referenceId: string;
   choices: {id: string; name: string}[];
@@ -1079,6 +1091,13 @@ export function ResultRail({
       s.conditions.azureDragonBuff === azure,
   );
   const [showComparison, setShowComparison] = useState(false);
+  const editDelta = !referenceId && ready && dps != null && originalDps != null &&
+    Math.abs(dps - originalDps) >= 0.5 ? dps - originalDps : null;
+  const editPercent = editDelta != null && originalDps && originalDps > 0
+    ? (editDelta / originalDps).toLocaleString("ko-KR", {
+        style: "percent", signDisplay: "always", minimumFractionDigits: 2, maximumFractionDigits: 2,
+        maximumSignificantDigits: 2, roundingPriority: "morePrecision",
+      }) : null;
   const difference = dps != null && baseline != null ? dps - baseline : null;
   const delta = dps != null && baseline ? (dps / baseline - 1) * 100 : null;
   const ref = comparison?.rail;
@@ -1120,6 +1139,15 @@ export function ResultRail({
           </span>}
         </div>
         <section className="rail-compare" aria-label="DPS 비교" data-expanded={showComparison}>
+          {editDelta != null && (
+            <div className="edit-dps-delta" role="status" aria-atomic="true"
+              title={originalLabel + " DPS " + Math.round(originalDps!).toLocaleString("ko-KR")}>
+              {originalLabel} 대비
+              <b data-trend={editDelta > 0 ? "up" : "down"}>
+                {signedDps(editDelta)}{editPercent && " (" + editPercent + ")"}
+              </b>
+            </div>
+          )}
           <button type="button" className="compare-toggle" aria-expanded={showComparison}
             onClick={() => setShowComparison(value => !value)}>
             {showComparison ? "비교 설정 접기 ▴" : <>비교 대상 <strong title={referenceLabel}>{referenceLabel}</strong>▾</>}
@@ -1137,10 +1165,7 @@ export function ResultRail({
             {referenceId && <dl data-ui-width-row="" aria-live="polite">
               <div><dt>기준 DPS</dt><dd>{eok(baseline)}</dd></div>
               <div><dt>DPS 차이</dt><dd data-trend={trend(dps, baseline)}>
-                {difference == null ? "—" : difference === 0 ? "0" :
-                  (difference > 0 ? "+" : "−") + (Math.abs(difference) < 1e6
-                    ? Math.abs(difference).toLocaleString("ko-KR", {maximumFractionDigits: 2})
-                    : eok(Math.abs(difference)))}
+                {difference == null ? "—" : signedDps(difference)}
               </dd></div>
             </dl>}
             <div className="compare-actions" data-ui-width-row="">
