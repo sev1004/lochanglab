@@ -1,3 +1,4 @@
+import { attackFoods, isAttackFood } from "../domain/combat/part-two-attack.ts";
 import { cycleRate, usesFlurryPair } from "../domain/combat/part-two-cycle.ts";
 import { getGlavierSkill } from "../domain/skill/glavier-skill-catalog.ts";
 import { avatarSlots, avatarGrade } from "../domain/character/avatar-settings.ts";
@@ -95,7 +96,8 @@ function inputs(s: SavedSettingSnapshot, other: SavedSettingSnapshot): Inputs {
   condition("동료", manual.companionPercent == null ? "미입력" : manual.companionPercent + "%");
   const meal = s.mealPercent ?? (s.banquetBuff ? manual.banquetPercent ?? 4 : 0);
   condition("만찬", meal === 5 ? "VIP 만찬" : meal ? "기본 만찬" : "없음");
-  condition("요리", s.azenaBuff ? "아제나" : s.blessingFood ? "축복" : s.wineFood ? "와인" : "없음");
+  const food=s.selectedFood??manual.food;
+  condition("요리", isAttackFood(food) ? attackFoods[food].name : s.azenaBuff ? "아제나" : s.blessingFood ? "축복" : s.wineFood ? "와인" : "없음");
   condition("치적 시너지", s.criticalRateSynergyEnabled && s.criticalRateSynergyValue + "%");
   condition("공이속 시너지", s.attackMoveSpeedSynergyEnabled && s.attackMoveSpeedSynergyValue + "%");
   for (const key of Object.keys(manualFields) as (keyof typeof manualFields)[]) {

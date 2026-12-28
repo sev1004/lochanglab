@@ -196,7 +196,7 @@ test("상담은 세팅별 자료와 직전 질문을 참조하고 임의 후보�
   assert.ok(docs.some(x=>x.entry.url?.endsWith("/131415")));
   assert.ok(!material({...consult,style:"절제",question:"222"}).some(x=>x.entry.style==="절정"));
   assert.ok(validConsultation(consult));
-  for(const bad of [{profile:{}},{history:Array(7).fill("질문")},{question:"sk-"+"x".repeat(30)}])
+  for(const bad of [{profile:{}},{history:Array(31).fill("질문")},{question:"sk-"+"x".repeat(30)}])
     assert.ok(!validConsultation({...consult,...bad}));
   const reply={answer:"예시",picks:["c0"],sources:[]};
   assert.ok(validReply(reply,consult));
@@ -239,6 +239,8 @@ test("상담의 명시적 DPS와 속도 수치는 선택된 카드와 대조한�
   assert.ok(check("DPS는 14.25억, 공속 125%"));
   assert.ok(!check("DPS는 17.5억"));
   assert.ok(!check("이속 140%"));
+  assert.ok(!check("**이속** **140%**"));
+  assert.ok(check("### 근거\n- **이속 125%**"));
 });
 test("창술사 질문 32건의 근거를 스타일과 주제별로 확인한다",()=>{
   const cases=[
@@ -255,4 +257,206 @@ test("창술사 질문 32건의 근거를 스타일과 주제별로 확인한다
     const notes=material({...consult,question});
     assert.ok(notes.some(({entry})=>(entry.title+entry.note).includes(needle)),question);
   }
+});
+
+import { allocationScope, compareAllocations, supportSlotCases } from "../../src/domain/combat/consult-allocation.ts";
+import { meets222SpeedFloor } from "../../src/domain/combat/free-optimizer.ts";
+import { calculatePartTwo } from "../../src/domain/combat/part-two.ts";
+import { setEngravingStage } from "../../src/domain/combat/part-two-loadout.ts";
+
+function allocationProfile() {
+  const p=mapCharacterResponse({
+    apiVersion:11,
+    profile:{Stats:[{Type:"공격력",Value:"1116539"},{Type:"신속",Value:"577"},{Type:"기량",Value:"1179"}]},
+    arkPassive:{Stats:[{Name:"신속",Point:5},{Name:"기량",Point:11}]},
+    engravings:{Effects:["원한","기습의 대가","돌격대장","저주받은 인형","아드레날린"].map((Name,i)=>({
+      Name,Grade:"유물",Level:4,EnhanceLevel:i<2?7:1,
+    }))},
+  });
+  p.engravingDetails=p.engravingDetails.map((e,i)=>setEngravingStage(e,4,i<2?7:1));
+  return p;
+}
+
+test("신속·기량과 77111 슬롯을 교차 계산하고 단독 순위 밖의 두 교환도 찾는다",async()=>{
+  const p=allocationProfile();
+  p.engravingDetails[3]=setEngravingStage(p.engravingDetails[3],2,1);
+  const original=JSON.stringify(p);
+  const scope=allocationScope("지금 기량/신속 스탯 배치와 슬롯 각인 배치 어떻게 하면대?");
+  assert.deepEqual(scope,["신속","기량"]);
+  assert.deepEqual(allocationScope("슬롯 랜마몽 기준 7 7 1 1 1 어떻게 배치해야대?"),[]);
+  assert.equal(allocationScope("보석 슬롯 추천"),null);
+  const changes=freeChanges(p,new Set(),"절정",new Set(),{});
+  const score=(q:typeof p)=>{
+    const swift=q.arkPassive.stats!.find(x=>x.name==="신속")!.level!;
+    const speed=138.91+(swift-5)*1.72;
+    if(!meets222SpeedFloor(p,q,{attackSpeedPercent:speed,moveSpeedPercent:speed}))return 0;
+    const slots=q.engravingDetails.map(e=>e.enhanceLevel);
+    assert.deepEqual(slots,[7,7,1,1,1]);
+    assert.equal(q.engravingDetails.find(e=>e.name==="저주받은 인형")!.apiLevel,2);
+    const top=q.engravingDetails.slice(0,2).map(e=>e.name);
+    return 100-swift+(swift===6 && top.includes("돌격대장") && top.includes("아드레날린") ? 50 : 0);
+  };
+  const signal=new AbortController().signal;
+  const result=await compareAllocations(p,changes,scope!,score,signal);
+  assert.equal(result.checked,129);
+  assert.equal(result.ranking.length,10);
+  assert.deepEqual(result.best.map(x=>x?.dps),[96,95,144]);
+  assert.equal(JSON.stringify(p),original);
+  const exact=requestedPlans(p,changes,"신속 1P를 기량으로, 원한과 저받 슬롯 교체",score);
+  assert.equal(exact.length,1);
+  const limited=await compareAllocations(p,changes,scope!,score,signal,exact[0].changes);
+  assert.equal(limited.checked,3);
+  await assert.rejects(compareAllocations(p,changes,scope!,score,AbortSignal.abort()),{name:"AbortError"});
+});
+
+test("아드 6중첩은 +1에서 +7로 옮길 때 공증 4.26%p만 추가된다",async()=>{
+  const p=allocationProfile();
+  const stats=calculatePartTwo(p,[]);
+  const result=await compareAllocations(p,[],[],q=>calculatePartTwo(q,[]).attack!,new AbortController().signal);
+  const after=calculatePartTwo(result.best[1]!.profile,[]);
+  assert.equal(result.checked,9);
+  assert.equal(stats.crit,after.crit);
+  assert.equal(stats.adrenaline.toFixed(2),"6.12");
+  assert.equal(after.adrenaline.toFixed(2),"10.38");
+  assert.ok(Math.abs(after.attack!/stats.attack!-110.38/106.12)<0.00001);
+});
+
+test("상담에서 깨진 숫자와 계산기에 없는 DPS를 거른다",()=>{
+  const check=(answer:string)=>validReply({answer,picks:[],sources:[]},{...consult,current:{...metrics,dps:5973084251}});
+  assert.ok(check("현재 DPS 5,973,084,251"));
+  assert.ok(!check("5,973,?가 아니라 5,973,?"));
+  assert.ok(!check("현재 DPS 5,973,084,252"));
+});
+
+import { supportPreview } from "../../src/domain/combat/support-preview.ts";
+
+test("랜마몽 138.91% 이속에서 서폿 공증 합산 여부에 따른 10개 슬롯 배치 비교",async()=>{
+  const p=allocationProfile();
+  const score=(q:typeof p)=>{
+    const x=calculatePartTwo(q,[]);
+    return x.attack!*x.enemyMultiplier*(1+0.3891*x.combatRules.speedRate);
+  };
+  const rank=()=>compareAllocations(p,[],[],score,new AbortController().signal);
+  const solo=await rank();
+  assert.match(solo.ranking[0].label,/저주받은 인형 · 아드레날린/);
+  const support=supportPreview(mapCharacterResponse({apiVersion:11,profile:{CharacterClassName:"도화가",Stats:[
+    {Type:"공격력",Value:"804512",Tooltip:["공격력 증감 효과로 공격력이 8989 증가되었습니다."]},
+  ]}}));
+  support.skills=[{name:"해그리기",rate:22,gem:11,gain:300000,fateGain:0}];
+  support.uptime.attack=100;
+  p.support=support;
+  const linked=await rank();
+  support.uptime.attack=35;
+  const original=JSON.stringify(p);
+  const rows=await supportSlotCases(p,score,new AbortController().signal);
+  assert.deepEqual(rows.map(x=>x.ranking.length),[10,10,10]);
+  assert.equal(rows[0].ranking[0].label,linked.ranking[0].label);
+  assert.equal(rows[1].ranking[0].label,solo.ranking[0].label);
+  assert.equal(rows[2].baseline,solo.ranking.find(x=>x.label.includes("(현재)"))!.dps);
+  assert.equal(JSON.stringify(p),original);
+  assert.deepEqual(await supportSlotCases({...p,support:undefined},score,new AbortController().signal),[]);
+  assert.equal(linked.ranking[0].label,solo.ranking[0].label);
+  const actual=calculatePartTwo(p,[]);
+  assert.equal(actual.rawSupportGain,105000);
+  assert.ok(Math.abs(actual.supportGain-105000*1.0612)<1e-6);
+  const enhanced=calculatePartTwo(linked.best[1]!.profile,[]);
+  assert.ok(Math.abs(enhanced.supportGain-105000*1.1038)<1e-6);
+  const before=solo.ranking[0].dps/rows[2].baseline;
+  assert.ok(Math.abs(linked.ranking[0].dps/rows[0].baseline-before)<0.000001);
+});
+
+import { relevantOptions, consultPayload } from "../../src/lib/glavier-consult.ts";
+test("질문에 지정한 저순위 각인과 후속 질문의 근거를 상담 입력에 보존한다",()=>{
+  const plans=Array.from({length:180},(_,i)=>({changes:[{text:i===179?"예리한 둔기":i===178?"아드레날린":"신속 "+i}]}));
+  const first=relevantOptions(plans,"아드 vs 예둔").slice(0,2);
+  assert.deepEqual(first,[plans[178],plans[179]]);
+  const req={...consult,question:"그럼 근거가 뭐야?",history:["서폿 공증과 아드 슬롯 비교"],options:[{...metrics,id:"c0",change:"슬롯",dps:101}]};
+  assert.ok(material(req).some(x=>x.entry.url?.endsWith("/107056")));
+  const payload=JSON.parse(consultPayload(req).input);
+  assert.equal(payload.options[0].dpsChangePct,1);
+});
+
+test("GPT 상담은 출력 한도 중단과 미완성 응답을 구별하고 부분 답변을 표시하지 않는다",async()=>{
+  for(const reason of ["max_output_tokens","unknown"]){
+    const res=await handle(new Request("http://localhost/v1/glavier-consult",{
+      headers,method:"POST",body:JSON.stringify(consult)}),env,async(_,init)=>{
+        assert.equal(JSON.parse(String(init?.body)).max_output_tokens,32768);
+        return Response.json({status:"incomplete",incomplete_details:{reason},output:[]});
+      });
+    assert.equal(res.status,502);
+    assert.deepEqual(await res.json(),{error:reason==="max_output_tokens"?"output_limit":"incomplete"});
+  }
+});
+
+
+import { validScenarios, CONSULT_BYTES } from "../../src/lib/glavier-consult.ts";
+import { simulationCandidate } from "../../src/domain/combat/consult-simulation.ts";
+import { parseSession, sessionKey, summarize } from "../../src/lib/consult-session.ts";
+
+test("상담 한도와 캐릭터별 기록은 서버와 캐릭터를 구분하고 원본·키를 복원하지 않는다",()=>{
+  assert.notEqual(sessionKey("A","가"),sessionKey("B","가"));
+  assert.notEqual(sessionKey("A","가"),sessionKey("A","나"));
+  const records=Array.from({length:32},(_,i)=>({question:String(i),answer:"요약",current:metrics,source:"원본",offline:false}));
+  const saved=parseSession(JSON.stringify({records,memo:"공이속 138% 유지"}));
+  assert.equal(saved.records.length,30);
+  assert.equal(saved.records[0].question,"2");
+  assert.equal(saved.memo,"공이속 138% 유지");
+  assert.ok(!JSON.stringify(saved).includes("원본"));
+  assert.equal(parseSession(JSON.stringify({memo:"sk-"+"a".repeat(32)})).memo,"");
+  assert.match(summarize("",records[0]),/0 → 요약/);
+  const max={...consult,question:"가".repeat(3000),history:Array(30).fill("나".repeat(3600))};
+  assert.ok(validConsultation(max));
+  assert.ok(new TextEncoder().encode(JSON.stringify(max)).length<CONSULT_BYTES);
+  assert.ok(!validConsultation({...max,question:max.question+"x"}));
+  assert.ok(validReply({answer:"가".repeat(15000),picks:[],sources:[]},max));
+  assert.ok(!validReply({answer:"가".repeat(15001),picks:[],sources:[]},max));
+});
+
+test("직접 계산은 보유 후보만 묶고 충돌과 잘못된 조건을 거절한다",()=>{
+  const p=allocationProfile(), original=JSON.stringify(p);
+  const catalog=freeChanges(p,new Set(),"절정",new Set(),{});
+  const slot=catalog.findIndex(c=>c.group==="각인"), stat=catalog.findIndex(c=>c.group==="특성");
+  const scenario={indices:[stat,slot],stacks:-1,critSynergy:-1,support:"current" as const};
+  const next=simulationCandidate(p,catalog,scenario)!;
+  assert.equal(next.previewOnly,false);
+  assert.notDeepEqual(next.profile.engravingDetails,p.engravingDetails);
+  assert.notDeepEqual(next.profile.arkPassive.stats,p.arkPassive.stats);
+  assert.equal(simulationCandidate(p,catalog,{...scenario,indices:[stat,stat]}),null);
+  assert.equal(simulationCandidate(p,catalog,{...scenario,support:"full"}),null);
+  assert.equal(simulationCandidate(p,catalog,{...scenario,critSynergy:10,stacks:3})!.previewOnly,true);
+  assert.equal(JSON.stringify(p),original);
+  for(const bad of [{indices:[-1]},{indices:[catalog.length]},{indices:[0,0]},{stacks:7},{critSynergy:-0.5},{critSynergy:31},{patch:{}},{support:"any"}])
+    assert.ok(!validScenarios({scenarios:[{...scenario,...bad}]},catalog.length));
+});
+
+test("상담 Worker는 허용된 도구 호출만 전달하고 두 번째 요청에서는 도구를 비활성화한다",async()=>{
+  const args={scenarios:[{indices:[0],support:"current",critSynergy:-1,stacks:-1}]};
+  const send=(catalog?:string[])=>handle(new Request("http://localhost/v1/glavier-consult",{
+    headers,method:"POST",body:JSON.stringify({...consult,catalog})}),env,async(_,init)=>{
+    const payload=JSON.parse(String(init?.body));
+    assert.equal(payload.tools?.[0]?.name,catalog?"simulate_dps":undefined);
+    return Response.json({status:"completed",output:[{type:"function_call",name:"simulate_dps",arguments:JSON.stringify(args)}]});
+  });
+  assert.deepEqual(await (await send(["신속 1P"])).json(),args);
+  assert.equal((await send()).status,502);
+  assert.equal((await send([])).status,502);
+});
+
+test("연격 상담은 아드 배분, 각인서 비용과 난무 운용을 절정 222에 한정한다",()=>{
+  const notes=(question:string,grid="222")=>material({...consult,question,grid})
+    .filter(x=>x.entry.chain).map(x=>x.entry.note).join(" ");
+  assert.match(notes("특성 어떻게 줘?"),/특화 펫과 특화 16P.*140%.*기량/);
+  for(const q of ["신속 0도 돼?", "에아달린 효과", "일숙 가토", "가디언 프론티어"]){
+    assert.match(notes(q),/가디언 프론티어.*일일 가디언 토벌.*에아달린.*공격속도 [＋+]20%.*이동속도 [＋+]10%.*신속 0P.*일반 레이드/);
+  }
+  for(const q of ["질증", "질량 증가 연격도 신속 0 가능해?"]){
+    assert.match(notes(q),/아드레날린 채용 여부와 관계없이.*에아달린.*질량 증가.*공격속도 감소 10%/);
+  }
+  assert.equal(notes("에아달린 신속 0","333"),"");
+  assert.match(notes("아드 유각 2단계인데 마효가 나아?"),/마나 효율 증가 유물 4단계.*5장당/);
+  assert.match(notes("철량추 맹룡이 좋아?"),/경직 면역.*아덴이 부족/);
+  assert.match(notes("보석 순위"),/적룡포 보석/);
+  assert.match(notes("연격과 적기 저점 차이","122"),/122·113/);
+  assert.equal(notes("특성 추천","333"),"");
+  assert.equal(notes("절제 222 보석"),"");
 });

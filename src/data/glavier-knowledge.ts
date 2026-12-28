@@ -3,21 +3,21 @@ import { pinnacleSuggestions, presetTradeoffs } from "./pinnacle-suggestions.ts"
 const board = "https://www.inven.co.kr/board/lostark/5434/";
 type Entry = {
   title:string; tags:string; note:string; kind:"계산 규칙"|"게임 툴팁"|"유저 경험"|"공식 공지";
-  url?:string; style?:"절정"|"절제";
+  url?:string; chain?:boolean; style?:"절정"|"절제";
 };
 function post(id:number,title:string,tags:string,note:string):Entry {
   return {kind:"유저 경험",url:board+id,title,tags,note,style:title.includes("절제")?"절제":"절정"};
 }
 
 // Review notes only. Community opinions never supply multipliers to the damage engine.
-export const knowledgeVersion = "2026-12-28";
+export const knowledgeVersion = "2026-12-28.5";
 export const knowledge:Entry[] = [
   {kind:"공식 공지",title:"2부 전투 개편",url:"https://lostark.game.onstove.com/News/Notice/Views/13623",
     tags:"2부 백어택 백치적 초각성 도약",note:"백어택 기본 피해 보너스 5%는 적용하고 예전 백 치적 10%p는 더하지 않는다. 초각성 스킬 개편 피해와 구 도약을 중복 적용하지 않는다."},
   {kind:"계산 규칙",title:"보스 기준과 측정 범위",tags:"실측 보스 트리시온 오차 계수",
     note:"보스 방어 배율 0.46은 트리시온 단타 표본에 부합하는 계산기 설정이다. 실전 적중률과 버프 유효율은 입력값이다. 극대화는 타격별로 발생할 수 있어 다단 합계를 단타처럼 판별하지 않는다."},
   {kind:"계산 규칙",title:"전투 특성 배분",tags:"특성 신속 공이속 속도 답답 기량 특화 치명 특치 특신",
-    note:"1P는 해당 특성 100, 한 항목 상한 16P. 특화는 집중 스킬 피해, 신속은 공이속과 재사용 대기시간, 치명은 치적, 기량은 적에게 주는 피해에 관여한다. 환산은 툴팁과 관측 범위 기반이다. 222 신속 감소 후보는 변경 후 공속과 이속 모두 136% 이상만 허용한다."},
+    note:"1P는 해당 특성 100, 한 항목 상한 16P. 특화는 집중 스킬 피해, 신속은 공이속과 재사용 대기시간, 치명은 치적, 기량은 적에게 주는 피해에 관여한다. 환산은 툴팁과 관측 범위 기반이다."},
   {kind:"게임 툴팁",title:"적룡포와 적룡필살 트포",tags:"적룡포 적룡필살 적필 약점 파창 치적 확치 관통 내지르기",
     note:"적룡포 파괴하는 창은 확정 치명타, 원래 치적 1%당 피해 0.6%, 치피 +60%p. 약점 포착은 네임드 이상 피해 +96%. 적룡필살 관통 필살은 확정 치명과 같은 치적 환산, 피해 +20%. 내지르기는 피해 +75%로 관통과 양립하지 않는다."},
   {kind:"게임 툴팁",title:"절정 버프와 연가심공",tags:"절정 집중 난무 연가심공 전환난무 스탠스",
@@ -50,18 +50,39 @@ export const knowledge:Entry[] = [
   post(131420,"연격 치명과 아드레날린 토론","아드 각인 치명 치확 연격","치적 시너지 등 외부 조건이 바뀌면 결론도 달라진다는 의견이다. 게시글의 계산 수치 대신 현재 조건으로 재계산한다."),
   post(124573,"절제 가이드 · 12/25","절제 232 222 맹룡난무","고정 순서와 쿨이 돌아오는 스킬부터 쓰는 방식, 맹룡난무 최후의 판단 변형을 구분한다. 절정과 코어 번호만으로 혼동하지 않는다."),
   post(131412,"절제 5분 허수 비교","절제 112 232 허수","룬 삭제 후 232와 112를 각각 다른 운용으로 측정한 사례다. 개인 허수 배율은 보편적인 예상 DPS로 사용하지 않는다."),
+  {kind:"유저 경험",title:"구버전 공증 실험 · 2025-07-27",tags:"서폿 공증 아드 슬롯 서포터 합연산 곱연산",
+    url:"https://www.inven.co.kr/board/lostark/4821/107056",
+    note:"구버전 드렉탈라스 실험은 서폿의 고정 공증을 더한 뒤 딜러의 공격력 증가율(아드 포함)을 적용한 계산과 근접했다. 2부에서 동일한지는 미검증이다."},
+  {kind:"계산 규칙",title:"슬롯 강화와 공증 순서",tags:"아드 슬롯 77111 공증 저받 기습 서폿",
+    note:"고정 서폿 공증을 먼저 더한 뒤 아드·코어·젬의 공격력 증가율 합계를 곱한다. 아드의 상대 공격력 효율은 고정 공증만으로 희석되지 않는다. 공이속 등 다른 버프가 달라지면 돌대 등은 다시 비교한다. +0→7 표와 +1→7의 한계 효율을 구분한다. 유물 단계는 각인에, 강화 단계는 슬롯에 유지된다."},
+  {kind:"게임 툴팁",title:"아드레날린 슬롯별 중첩 효과",tags:"아드 아드레날린 슬롯 중첩 77111",
+    note:"기본 중첩당 공증 0.90%에 슬롯 +1은 0.12%p, +7은 0.83%p를 더한다. 6중첩 공증은 각각 6.12%, 10.38%다. 차이 4.26%p는 최종 DPS 증가율이 아니다. 슬롯만 바꾸면 치적은 유지된다."},
+  {kind:"계산 규칙",title:"만찬과 요리의 적용 범위",tags:"요리 만찬 스테이크 꼬치 아제나 축복 와인 도핑",
+    note:"기본 만찬은 주스탯 4%와 공이속 5%, VIP는 주스탯 5%와 공이속 6%다. 요리는 한 종류만 만찬과 병행한다. 특선 꼬치 무공 2%, 진미 꼬치 무공 1%, 채끝 정식 주스탯 12000. 무공 상승률과 최종 피해 상승률은 다르다."},
+  {chain:true,kind:"유저 경험",style:"절정",title:"연격 222 아드 특성 배분",tags:"222 연격 특성 특화 신속 기량 펫 치명 배분 공속 이속 속도 아드 스탯",
+    note:"아드레날린 채용 기준으로 특화 펫과 특화 16P를 고정한다. 실제 버프와 만찬을 포함해 공속과 이속이 모두 140%에 도달하는 최소 신속을 주고 나머지는 전부 기량에 배분한다. 이미 적용된 펫 효과는 다시 더하지 않는다. 136%는 자동 탐색 하한일 뿐 목표는 140%다. 마효증 세팅은 별도로 비교한다."},
+  {chain:true,kind:"유저 경험",style:"절정",title:"연격 222 에아달린 동료와 신속 0P",tags:"에아달린 동료 가디언 프론티어 일숙 가토 토벌 노신속 신속 질증 질량증가",
+    note:"연격 222는 아드레날린 채용 여부와 관계없이 가디언 프론티어 또는 일일 가디언 토벌(일숙 가토)에서 동료 파티의 에아달린 버프(공격속도 +20%, 이동속도 +10%)를 받을 때는 신속 0P를 쓰는 사례가 있다. 질량 증가를 채용하는 경우도 있다. 이때 공격속도 감소 10%를 반영해 공속과 이속을 따로 확인한다. 이 예외를 설명할 때는 콘텐츠와 동료 조건을 함께 밝힌다. 일반 레이드에 신속 0P를 기본 추천하거나 두 속도가 모두 140%라고 단정하지 않는다."},
+  {chain:true,kind:"유저 경험",style:"절정",title:"연격 222 각인서 투자 판단",tags:"222 연격 각인 유각 아드 마효 가격 골드 가성비 비용 투자",
+    note:"아드레날린 유물 4단계 미만이면 현재 아드 단계와 마나 효율 증가 유물 4단계를 동일한 슬롯 강화와 전투 조건에서 비교한다. 보유 여부와 추가 비용을 구분한다. 각인서 5장당 1단계. 2026-12-28 사용자 예시 시세는 장당 아드 약 15만 골드, 마효증 약 1,200골드다. 실시간 가격은 별도 확인한다."},
+  {chain:true,kind:"유저 경험",style:"절정",title:"연격 222 난무 조합별 운용",tags:"222 연격 난무 기본형 선풍 질풍참 반월 철량추 맹룡 4난무 경면 피면 아덴 안정성",
+    note:"기본형은 모션이 간결하고 아덴 수급이 좋지만 선풍참혼과 질풍참 모두 경직 면역이 없어 끊기기 쉽다. 철량추+선풍은 철량추를 매번 써서 남는 트포를 보조 아덴기·절룡세·유틸에 투자할 수 있지만 선풍 끊김은 남는다. 철량추+맹룡은 맹룡열파가 선풍보다 약간 강하고 경직 면역으로 안정적인 대신 아덴이 부족할 수 있다. 4난무는 반월섬과 맹룡열파 모두 딜에 기여하고 청룡진 외에는 피격이상 면역이 있어 긴 모션을 보완한다. 아덴 수급도 무난하다."},
+  {chain:true,kind:"유저 경험",style:"절정",title:"연격 222 보석과 보스별 실전 편차",tags:"222 연격 보석 적룡포 가속 피해 투자 실전 보스 패턴 레이드 장단점 저점 고점 적기",
+    note:"적룡포 보석을 우선한다. 나머지 보석은 효율 차이가 크지 않아 일률적인 순위를 매기지 않는다. 보스가 얌전해 계속 공격할 수 있으면 연격이 유리하다. 패턴으로 사이클이 자주 끊기면 실전 저점이 크게 낮아지고, 이런 환경에서는 적기 122·113이 저점을 방어하기 쉽다."},
 ];
 
 export function lookupKnowledge(question:string,style:string,grid:string) {
   const text=question.replace(/\s/g,"").replaceAll("창식이","창식").replaceAll("사난무","4난무");
   const target=text.includes("절제")!==text.includes("절정") ? (text.includes("절제")?"절제":"절정") : style;
+  const forChain = target==="절정" && (/연격|222/.test(text) || (grid==="222" && !/113|122|333|창식|적기/.test(text)));
   const ranked = knowledge.map((entry,index)=>{
+    if (entry.chain && !forChain) return {entry,index,score:0,hits:0};
     const hits=entry.tags.split(" ").filter(tag=>text.includes(tag)).length +
       Number(/장단점|프리셋|내세팅/.test(text) && entry.tags.split(" ").includes(grid));
     const opposite=target==="절제"?"절정":"절제";
     const mismatch=(entry.style===opposite || entry.title.includes(opposite)) && !text.includes(opposite);
     const relevant=entry.title.includes(target) || entry.tags.split(" ").includes(grid);
-    return {entry,index,score:mismatch ? 0 : hits*5 + (relevant ? 1:0) + (hits && entry.kind==="계산 규칙" ? 2:0),hits};
+    return {entry,index,score:mismatch ? 0 : hits*5 + (entry.chain && hits ? 6:0) + (relevant ? 1:0) + (hits && entry.kind==="계산 규칙" ? 2:0),hits};
   }).filter(x=>x.score>0 && (x.hits || x.entry.kind!=="유저 경험"));
   return ranked.sort((a,b)=>b.score-a.score).slice(0,8);
 }

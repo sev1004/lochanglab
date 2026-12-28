@@ -1,4 +1,4 @@
-import { pet } from "@/domain/combat/part-two-attack";
+import { pet, attackFoods, isAttackFood } from "@/domain/combat/part-two-attack";
 import type { CharacterProfile } from "@/domain/character/character-mapper";
 import {
   manualFields,
@@ -149,7 +149,7 @@ export function PartTwoPanel({ profile, common, onChange }: Props) {
       </p>
       <p>
         조회 기본 공격력 {format(detection.observed)} · {common.inferred
-          ? "일치 후보 · 주스탯 +" + (common.inferred.azena ? "6,000" : "0") + " · 만찬 " + common.inferred.banquetPercent + "%"
+          ? "일치 후보 · " + (common.inferred.food ? attackFoods[common.inferred.food].name : common.inferred.azena ? "아제나" : "주스탯 요리 없음") + " · 만찬 " + common.inferred.banquetPercent + "%"
           : "조합 미확인"}
       </p>
       <p>만찬 0·4·5% 기준입니다. 같은 수치의 요리는 구분할 수 없습니다. 펫 +160은 누락된 경우에만 선택하세요.</p>
@@ -174,9 +174,10 @@ export function PartTwoPanel({ profile, common, onChange }: Props) {
           <>
             <p>
               주스탯 {format(estimate.primary)} · 장비{" "}
-              {format(inputs.equipmentPrimary)} · 원정대 {inputs.expedition} ·
+              {format(inputs.equipmentPrimary - (common.food==="steak"?12000:0))} · 원정대 {inputs.expedition} ·
               카드 {inputs.cards} · 아바타 {inputs.avatarPercent}% · 만찬{" "}
               {inputs.banquetPercent}%
+              {isAttackFood(common.food) && " · 요리 "+attackFoods[common.food].effect}
             </p>
             <p>
               무기 공격력 {format(estimate.weapon)} · 기본 공격력{" "}

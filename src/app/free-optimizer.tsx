@@ -86,12 +86,13 @@ export function FreeOptimizer({ profile, base, style, activeNames, score, inspec
   return (
     <section className="free-opt" data-ui-width-group="무료 최적화">
       <GlavierConsult
+        key={JSON.stringify([profile.server,profile.name])}
         profile={profile}
         style={style}
         activeNames={activeNames}
         inspect={inspect}
         ranking={ranking}
-        constraints={JSON.stringify([books,[...owned]])}
+        constraints={JSON.stringify([books,[...owned],limitSwiftness,base])}
         candidates={() => freeChanges(profile,activeNames,style,owned,books)}
         apply={preview}
         undo={last?.after === profile ? () => {apply(last.before);setLast(undefined);} : undefined}

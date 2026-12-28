@@ -41,6 +41,21 @@ export type AttackInputs = {
   gridGemPercent: number;
 };
 
+export const attackFoods = {
+  specialSkewer: { name:"[특선] 명장의 직화 꼬치구이 정식", effect:"무공 +2%", weapon:2, primary:0 },
+  steak: { name:"[일품] 거장의 채끝 스테이크 정식", effect:"힘민지 +12,000", weapon:0, primary:12000 },
+  skewer: { name:"[진미] 명장의 직화 꼬치구이", effect:"무공 +1%", weapon:1, primary:0 },
+} as const;
+export type AttackFood = keyof typeof attackFoods;
+export function isAttackFood(value:unknown): value is AttackFood {
+  return typeof value==="string" && Object.hasOwn(attackFoods,value);
+}
+export function withFood(input:AttackInputs, food:unknown) {
+  if (!isAttackFood(food)) return input;
+  const bonus=attackFoods[food];
+  return {...input,equipmentPrimary:input.equipmentPrimary+bonus.primary,weaponPercent:input.weaponPercent+bonus.weapon};
+}
+
 export function equipmentAttack(input: AttackInputs, azena: boolean) {
   // Preserve fractions per item. Use the displayed integer stats for attack.
   const primary = Math.floor(
@@ -78,15 +93,17 @@ export function inferGrowthBuffs(
 ) {
   if (!input || (observed == null && !(finalAttack != null && finalAttack > 0))) return null;
   const candidates = input.banquetPercent ? [input.banquetPercent] : [0, 4, 5];
-  const matches = candidates.flatMap((banquetPercent) =>
-    [false, true].flatMap((azena) => {
-      const { base, final } = equipmentAttack({ ...input, banquetPercent }, azena);
+  const matches: {azena:boolean;banquetPercent:number;food?:AttackFood}[]=[];
+  for (const banquetPercent of candidates) {
+    for (const choice of ["none","azena",...Object.keys(attackFoods)]) {
+      const azena=choice==="azena";
+      const {base,final}=equipmentAttack(withFood({...input,banquetPercent},choice),azena);
       // If the base tooltip is absent require an exact integer match after
       // applying the original attack core and grid gems, never the edited set.
       const match = observed == null ? final === finalAttack : Math.abs(base - observed) < 1;
-      return match ? [{ azena, banquetPercent }] : [];
-    }),
-  );
+      if (match) matches.push({azena,banquetPercent,...(isAttackFood(choice)?{food:choice}:{})});
+    }
+  }
   return matches.length === 1 ? matches[0] : null;
 }
 

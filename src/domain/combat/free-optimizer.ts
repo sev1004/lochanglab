@@ -163,7 +163,7 @@ const compact = (text: string) => text.replace(/\s/g, "");
 // Match the complete clause against available edits. Never apply the recognized
 // portion of a request when any other instruction is ambiguous or unsupported.
 // All candidates are relative to the same inventory. Never overwrite another edit.
-function compatible(prior: Change[], next: Change) {
+export function compatible(prior: Change[], next: Change) {
   return prior.every(c => {
     if (c.group !== next.group) return true;
     if (c.group === "트포") return c.skill !== next.skill || c.tier !== next.tier;

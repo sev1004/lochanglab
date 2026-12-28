@@ -87,6 +87,7 @@ export type SavedSettingSnapshot = {
   allCycleBackAttackRate: string;
   allCycleCooldownRate: string;
   supportRageBuff?: boolean;
+  selectedFood?: import("../domain/combat/part-two-attack.ts").AttackFood | "azena" | "none" | "blessing" | "wine";
   mealPercent?: number;
   banquetBuff: boolean;
   blessingFood: boolean;
