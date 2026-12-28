@@ -38,6 +38,7 @@ type Env = {
   ENABLED: string;
   OPENAI_API_KEY?: string;
   PER_CLIENT: Limiter;
+  SHARE_CLIENT?: Limiter;
   TOTAL: Limiter;
 };
 const instructions = [
@@ -105,12 +106,12 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
   const shared = path.match(/^\/v1\/settings(?:\/([a-f0-9]{32}))?$/);
   if (shared) {
     if (request.method === "OPTIONS") return new Response(null,{status:204,headers});
-    if (!env.SETTINGS || !env.PER_CLIENT || !env.TOTAL) return fail(503,"disabled");
+    if (!env.SETTINGS || !env.SHARE_CLIENT || !env.TOTAL) return fail(503,"disabled");
     const id = shared[1];
     if (request.method !== (id ? "GET" : "POST")) return fail(405,"method");
     try {
       const ip = request.headers.get("cf-connecting-ip") ?? "local";
-      if (!(await env.PER_CLIENT.limit({key:"share:"+ip})).success ||
+      if (!(await env.SHARE_CLIENT.limit({key:"share:"+ip})).success ||
           !(await env.TOTAL.limit({key:"shares"})).success) return fail(429,"limit");
       if (id) {
         const token = await env.SETTINGS.get(id);

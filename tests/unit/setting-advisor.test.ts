@@ -168,7 +168,7 @@ test("두 각인을 동시에 교체하고 중복 슬롯과 미보유 각인을 
 test("공유 Worker는 GPT 키 없이 30일 동안 단축 ID로 원본을 돌려준다",async()=>{
   const storage=new Map<string,string>();
   const limit=async()=>({success:true});
-  const env={ALLOWED_ORIGINS:"http://local",ENABLED:"false",PER_CLIENT:{limit},TOTAL:{limit},
+  const env={ALLOWED_ORIGINS:"http://local",ENABLED:"false",SHARE_CLIENT:{limit},PER_CLIENT:{limit:async()=>assert.fail("상담 한도 차감")},TOTAL:{limit},
     SETTINGS:{get:async(id:string)=>storage.get(id)??null,
       put:async(id:string,token:string,opts:{expirationTtl:number})=>{
         assert.equal(opts.expirationTtl,2592000);storage.set(id,token);

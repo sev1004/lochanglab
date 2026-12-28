@@ -34,7 +34,7 @@
       "name": "PER_CLIENT",
       "namespace_id": "28301",
       "simple": {
-        "limit": 6,
+        "limit": 15,
         "period": 60
       }
     },
@@ -43,6 +43,14 @@
       "namespace_id": "28302",
       "simple": {
         "limit": 30,
+        "period": 60
+      }
+    },
+    {
+      "name": "SHARE_CLIENT",
+      "namespace_id": "28303",
+      "simple": {
+        "limit": 6,
         "period": 60
       }
     }
@@ -55,7 +63,7 @@
           "name": "PER_CLIENT",
           "namespace_id": "28301",
           "simple": {
-            "limit": 6,
+            "limit": 15,
             "period": 60
           }
         },
@@ -64,6 +72,14 @@
           "namespace_id": "28302",
           "simple": {
             "limit": 30,
+            "period": 60
+          }
+        },
+        {
+          "name": "SHARE_CLIENT",
+          "namespace_id": "28303",
+          "simple": {
+            "limit": 6,
             "period": 60
           }
         }
