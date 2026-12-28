@@ -38,6 +38,10 @@ jobs:
       - name: Type check
         run: pnpm typecheck
       - name: Build static site
+        env:
+          NEXT_PUBLIC_SETTING_ADVISOR_URL: ${{ vars.NEXT_PUBLIC_SETTING_ADVISOR_URL }}
+          NEXT_PUBLIC_OPERATOR_API_BASE_URL: ${{ vars.NEXT_PUBLIC_OPERATOR_API_BASE_URL }}
+          NEXT_PUBLIC_OPERATOR_API_ENABLED: ${{ vars.NEXT_PUBLIC_OPERATOR_API_ENABLED }}
         run: pnpm build
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

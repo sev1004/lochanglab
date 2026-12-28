@@ -1,0 +1,109 @@
+.part-two {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding: 18px;
+  background: var(--surface2);
+  border: 1px solid var(--line);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  margin-bottom: 18px;
+}
+.part-two h2,
+.part-two h3 {
+  font-size: 16px;
+  margin: 0 0 9px;
+}
+.part-two h3 {
+  margin-top: 18px;
+}
+.part-two p {
+  margin: 6px 0;
+  color: var(--muted);
+}
+.part-two details {
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.part-two summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+.part-two-fields {
+  display: grid;
+  gap: 6px;
+  max-width: 480px;
+  margin-top: 9px;
+}
+.part-two-fields label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(104px, 40%);
+  gap: 9px;
+  align-items: center;
+}
+.part-two-fields select,
+.part-two-fields input {
+  box-sizing: border-box;
+  height: 33px;
+  width: 100%;
+  margin: 0;
+  min-width: 0;
+  padding: 0 6px;
+  background: var(--surface);
+  color: inherit;
+  border: 1px solid var(--line);
+}
+
+@media (min-width: 901px) {
+  .sim-content:has(> .cycle-panel) > .part-two {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: stretch;
+    margin-bottom: 0;
+  }
+}
+
+.profile-combat-summary[data-part-two] :is(strong, .profile-attributes span) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 1201px) and (max-width: 1860px) {
+  .profile-strip:has([data-part-two]) {
+    grid-template-columns: calc(48 * var(--ui-px)) minmax(0, 1fr) auto;
+  }
+  .profile-strip .profile-combat-summary[data-part-two] {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+[data-battle] .manual-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 365px), 1fr));
+  align-items: start;
+  gap: 12px;
+  margin-top: 12px;
+}
+[data-battle] .manual-groups .part-two-fields {
+  max-width: none;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  padding: 14px;
+}
+[data-battle] .manual-groups h3 {
+  margin: 0 0 6px;
+}
+[data-battle] .manual-groups :is(input, select),
+[data-battle] .part-two details > button {
+  background: var(--box);
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 7px;
+  height: 33px;
+}
+[data-battle] .part-two details > button {
+  padding: 0 12px;
+  cursor: pointer;
+}

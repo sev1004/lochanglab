@@ -14,10 +14,13 @@ export type LostArkProfile = {
   PvpGradeName?: string;
   TownLevel?: number;
   TownName?: string;
-  Stats?: Array<{ Type?: string; Value?: string; Tooltip?: string }>;
+  Stats?: Array<{ Type?: string; Value?: string; Tooltip?: string | string[] }>;
 };
 
 export type LostArkEquipment = {
+  EnhanceLevel?: number | null;
+  EnhanceTier?: number | null;
+  EnchantLevel?: number | null;
   Type?: string;
   Name?: string;
   Icon?: string;
@@ -26,6 +29,7 @@ export type LostArkEquipment = {
 };
 
 export type LostArkEngravings = {
+  Effects?: Array<{ Name?: string; Grade?: string; Level?: number; EnhanceLevel?: number; Description?: string }> | null;
   Engravings?: Array<{ Slot?: number; Name?: string; Description?: string; Icon?: string }>;
   ArkPassiveEffects?: Array<{
     Name?: string;
@@ -38,18 +42,20 @@ export type LostArkEngravings = {
 };
 
 export type LostArkSkill = {
+  DamageGem?: LostArkGem | null;
+  HasteGem?: LostArkGem | null;
   Name?: string;
   Icon?: string;
   Level?: number;
   Type?: string;
   SkillType?: string;
-  Tripods?: Array<{ Tier?: number; Slot?: number; Name?: string; IsSelected?: boolean; Level?: number }>;
+  Tripods?: Array<{ Icon?: string; Tooltip?: string; Tier?: number; Slot?: number; Name?: string; IsSelected?: boolean; Level?: number }>;
   Rune?: { Name?: string; Grade?: string; Icon?: string } | null;
   IsAwakening?: boolean;
   Tooltip?: string;
 };
 
-export type LostArkGem = { Name?: string; Icon?: string; Level?: number; Grade?: string; Type?: string; Tooltip?: string };
+export type LostArkGem = { Name?: string; Icon?: string; Level?: number | string; Grade?: string; Type?: string; Tooltip?: string };
 
 export type LostArkGems = {
   Gems?: LostArkGem[];
@@ -57,6 +63,7 @@ export type LostArkGems = {
 };
 
 export type CharacterApiResponse = {
+  apiVersion?: 11;
   profile?: LostArkProfile;
   equipment?: LostArkEquipment[];
   engravings?: LostArkEngravings;

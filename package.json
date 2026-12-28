@@ -1,24 +1,24 @@
 {
   "name": "lostark-dps-simulator",
-  "version": "1.3.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.24.0",
   "scripts": {
     "check:ui": "node scripts/check-ui-rules.mjs",
     "dev": "next dev",
+    "dev:advisor": "npx --yes wrangler@4.143.0 dev --cwd workers/setting-advisor --local --ip 127.0.0.1 --port 8788 --var ENABLED:true",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/unit/ark-grid-order-skill-effects.test.ts tests/unit/combat-engine.test.ts tests/unit/combat-stat-snapshot.test.ts tests/unit/glavier-skill-catalog.test.ts tests/unit/internal-gear-snapshot.test.ts tests/unit/bracelet-stats.test.ts tests/unit/combat-simulation.test.ts tests/unit/operator-api-client.test.ts",
+    "test": "node --test tests/unit/setting-advisor.test.ts tests/unit/part-two.test.ts tests/unit/ark-grid-order-skill-effects.test.ts tests/unit/combat-engine.test.ts tests/unit/combat-stat-snapshot.test.ts tests/unit/glavier-skill-catalog.test.ts tests/unit/internal-gear-snapshot.test.ts tests/unit/bracelet-stats.test.ts tests/unit/combat-simulation.test.ts tests/unit/operator-api-client.test.ts",
     "generate:glavier-data": "node scripts/generate-glavier-skill-data.mjs",
     "check:glavier-data": "node scripts/generate-glavier-skill-data.mjs --check"
   },
   "dependencies": {
     "next": "latest",
     "react": "latest",
-    "react-dom": "latest",
-    "tesseract.js": "^7.0.0"
+    "react-dom": "latest"
   },
   "devDependencies": {
     "@types/node": "latest",

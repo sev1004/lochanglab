@@ -1,0 +1,18 @@
+{
+  "name": "lochanglab-setting-advisor",
+  "main": "index.ts",
+  "compatibility_date": "2026-09-29",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "ALLOWED_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000",
+    "ENABLED": "false"
+  },
+  "durable_objects": {"bindings":[{"name":"BUDGET","class_name":"DailyBudget"}]},
+  "migrations": [{"tag":"v1","new_sqlite_classes":["DailyBudget"]}],
+  "kv_namespaces": [{ "binding": "SETTINGS" }],
+  "ratelimits": [
+    { "name": "PER_CLIENT", "namespace_id": "28301", "simple": { "limit": 6, "period": 60 } },
+    { "name": "TOTAL", "namespace_id": "28302", "simple": { "limit": 30, "period": 60 } }
+  ]
+}

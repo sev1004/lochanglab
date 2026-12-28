@@ -44,15 +44,14 @@ export async function fetchCharacterWithApiKey(characterName: string, apiKey: st
     optionalRequest(`/armories/characters/${encodedName}/arkgrid`, apiKey, armory.ArkGrid),
   ]);
   return {
+    apiVersion: 11,
     profile: armory.ArmoryProfile ?? undefined,
     equipment: armory.ArmoryEquipment ?? undefined,
     engravings: armory.ArmoryEngraving ?? undefined,
     skills: armory.ArmorySkills ?? undefined,
-    gems: armory.ArmoryGem ?? undefined,
-    cards: armory.ArmoryCard,
     avatars: armory.ArmoryAvatars,
-    arkPassive,
-    arkGrid,
+    arkPassive: arkPassive ?? armory.ArkPassive,
+    arkGrid: arkGrid ?? armory.ArkGrid,
   };
 }
 

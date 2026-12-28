@@ -131,15 +131,14 @@ async function fetchUpstream(name: string, apiKey: string, requestIdValue: strin
     return {
       degraded,
       data: {
+      apiVersion: 11,
       profile: armory.ArmoryProfile ?? undefined,
       equipment: armory.ArmoryEquipment ?? undefined,
       engravings: armory.ArmoryEngraving ?? undefined,
       skills: armory.ArmorySkills ?? undefined,
-      gems: armory.ArmoryGem ?? undefined,
-      cards: armory.ArmoryCard,
       avatars: armory.ArmoryAvatars,
-      arkPassive: arkPassive === undefined ? armory.ArkPassive : arkPassive,
-      arkGrid: arkGrid === undefined ? armory.ArkGrid : arkGrid,
+      arkPassive: arkPassive ?? armory.ArkPassive,
+      arkGrid: arkGrid ?? armory.ArkGrid,
       },
     };
   } finally {
@@ -177,7 +176,7 @@ export class Coordinator implements DurableObject {
       if (!name || name.length > 32 || [...name].some((char) => /[\u0000-\u001f\u007f]/.test(char))) {
         return new Response(JSON.stringify({ error: { code: "INVALID_NAME", message: "캐릭터명을 확인해주세요.", requestId: requestIdValue } }), { status: 400 });
       }
-      const key = `character:v1:${name}`;
+      const key = `character:v11:${name}`;
       const cached = await this.state.storage.get<{ data: unknown; expiresAt: number }>(key);
       if (cached && cached.expiresAt > Date.now()) {
         return Response.json({ data: cached.data, meta: { fetchedAt: cached.expiresAt - 60_000, expiresAt: cached.expiresAt, cache: "hit", schemaVersion: 1 } });
@@ -233,7 +232,7 @@ export class Coordinator implements DurableObject {
   }
 
   private async trimCache() {
-    const entries = await this.state.storage.list<{ data: unknown; expiresAt: number }>({ prefix: "character:v1:" });
+    const entries = await this.state.storage.list<{ data: unknown; expiresAt: number }>({ prefix: "character:v11:" });
     const now = Date.now();
     const candidates = [...entries.entries()]
       .filter(([, value]) => value.expiresAt <= now)

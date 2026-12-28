@@ -678,10 +678,6 @@
 .cycle-ratio-skill > span { overflow:hidden; color:#dce7f3; font-size:calc(8 * var(--ui-px)); text-overflow:ellipsis; white-space:nowrap; }
 .cycle-ratio-row input { box-sizing:border-box; width:100%; height:calc(22 * var(--ui-px)); padding:0 calc(2 * var(--ui-px)); border:calc(1 * var(--ui-px)) solid #354b63; border-radius:calc(3 * var(--ui-px)); background:#101c2a; color:#eef5ff; font:calc(8 * var(--ui-px)) "DM Mono",monospace; text-align:center; }
 .cycle-ratio-empty { color:#8293a8; font-size:calc(8 * var(--ui-px)); }
-.dps-screenshot-file-input { position:absolute; width:calc(1 * var(--ui-px)); height:calc(1 * var(--ui-px)); overflow:hidden; opacity:0; pointer-events:none; }
-.dps-screenshot-upload-button { width:100%; min-height:calc(26 * var(--ui-px)); padding:calc(4 * var(--ui-px)) calc(6 * var(--ui-px)); border:calc(1 * var(--ui-px)) solid #36516d; border-radius:calc(4 * var(--ui-px)); background:#162536; color:#dce7f3; font-size:calc(8 * var(--ui-px)); cursor:pointer; }
-.dps-screenshot-upload-button:hover { border-color:#80e7bd; color:#80e7bd; }
-.dps-screenshot-status { color:#91a4b9; font-size:calc(7 * var(--ui-px)); line-height:1.35; word-break:keep-all; }
 .skill-evolution-extra { display:flex; grid-column:2; grid-row:1 / span 2; align-items:center; margin-top:calc(2 * var(--ui-px)); color:#91a4b9; font-size:calc(8 * var(--ui-px)); }
 .skill-evolution-extra b { color:#e6edf5; }
 /* 화면 좌표인 left는 확대하지 않고 패널의 시각적 크기만 유지한다. */

@@ -5,8 +5,8 @@ export type GlavierTripodDetail = { tier: 1 | 2 | 3; name: string; description: 
 export type GlavierTripodEffect = { tier: 1 | 2 | 3; name: string; status: string; effectType: string; percentValue: number | null; flatValue: number | null; appliedMultiplier: number | null; condition: string | null; target: string | null; description: string | null; sourceUrl: string | null };
 export type GlavierSkillData = { name: string; code: string; operationType: string; baseCooldownSeconds: number; tags: { mana: boolean; backAttack: boolean; directional: boolean; holdingOrCasting: boolean; superChargeCandidate: boolean; superChargeCondition: string | null; focus: boolean; flurry: boolean }; damageCoefficientRows: readonly { sequence: string; values: readonly number[] }[]; motionMultiplier: readonly number[]; tripods: readonly GlavierTripodEffect[] };
 
-export const GLAVIER_SKILL_DATA_VERSION = "sheet-51d77274316f";
-export const GLAVIER_SKILL_DATA_HASH = "51d77274316fa382a0dfcbfa27eb7c94019557729190585acae7148353489a3b";
+export const GLAVIER_SKILL_DATA_VERSION = "sheet-8e096752b650";
+export const GLAVIER_SKILL_DATA_HASH = "8e096752b6506b67b6f7470ae7eb22668dbb0e3d9e0ca5dd25069a24626930d6";
 export const GLAVIER_SKILLS: readonly GlavierSkillData[] = [
   {
     "name": "이연격",
@@ -176,9 +176,9 @@ export const GLAVIER_SKILLS: readonly GlavierSkillData[] = [
         "name": "속성 강타",
         "status": "적용",
         "effectType": "대미지 배율",
-        "percentValue": 0,
+        "percentValue": 0.948,
         "flatValue": null,
-        "appliedMultiplier": 1,
+        "appliedMultiplier": 1.948,
         "condition": null,
         "target": null,
         "description": "콤보 조작으로 변경되며 추가 키를 입력 할 경우 내려찍는 공격을 하여 94.8%의 추가 피해를 준다. 또한 화염 베기와 냉기 베기의 효과가 100% 증가하고, 대지 베기를 적용할 경우 시드 이하의 적에게 주는 피해 증가 효과가 100% 증가하며, 스킬의 무력화 단계가 [중]으로 증가한다.",
@@ -1146,15 +1146,15 @@ export const GLAVIER_SKILLS: readonly GlavierSkillData[] = [
       {
         "tier": 3,
         "name": "지면 강타",
-        "status": "배율 1",
-        "effectType": "비딜 / 배율 1",
-        "percentValue": 0,
+        "status": "적용",
+        "effectType": "내려찍기 치적 환산",
+        "percentValue": 0.6,
         "flatValue": null,
         "appliedMultiplier": 1,
         "condition": null,
         "target": null,
-        "description": "올려찬 후 창으로 내려찍어 적을 바닥에 내리꽂는다. 내려찍는 공격은 올려차는 공격과 동일한 피해를 입히며, 항상 치명타로 적용된다.",
-        "sourceUrl": "https://lostark.inven.co.kr/dataninfo/skill/?code=3409001"
+        "description": "내려찍기 확정 치명타 · 치적 1%당 피해 +0.6%",
+        "sourceUrl": "https://loaup.com/records/patch/2026-11-18?class=common"
       },
       {
         "tier": 3,
@@ -2860,16 +2860,16 @@ export const GLAVIER_SKILLS: readonly GlavierSkillData[] = [
     "tripods": [
       {
         "tier": 1,
-        "name": "급소 타격",
-        "status": "적용",
-        "effectType": "치명타 확률 가산",
-        "percentValue": 0.4,
+        "name": "단단한 갑옷",
+        "status": "배율 1",
+        "effectType": "받는 피해 감소",
+        "percentValue": 0.408,
         "flatValue": null,
         "appliedMultiplier": 1,
         "condition": null,
         "target": "스킬 치명타 확률",
-        "description": "치명타 적중률이 40.0% 증가한다.",
-        "sourceUrl": "https://lostark.inven.co.kr/dataninfo/skill/?code=3455001"
+        "description": "시전 중 받는 피해 40.8% 감소",
+        "sourceUrl": "https://loaup.com/records/patch/2026-11-18?class=common"
       },
       {
         "tier": 1,
@@ -2901,14 +2901,14 @@ export const GLAVIER_SKILLS: readonly GlavierSkillData[] = [
         "tier": 2,
         "name": "그림자 찌르기",
         "status": "적용",
-        "effectType": "치명타 확률 가산",
+        "effectType": "확정 치명타 환산",
         "percentValue": 0.6,
         "flatValue": null,
         "appliedMultiplier": 1,
         "condition": null,
         "target": "스킬 치명타 확률",
-        "description": "1회 찌른 후 이동이 가능하며, 잔상이 남아 찌르기를 계속 이어간다. 치명타 적중률이 60.0% 증가한다.",
-        "sourceUrl": "https://lostark.inven.co.kr/dataninfo/skill/?code=3455001"
+        "description": "잔상 공격 · 확정 치명타 · 치적 1%당 피해 +0.6%",
+        "sourceUrl": "https://loaup.com/records/patch/2026-11-18?class=common"
       },
       {
         "tier": 2,
@@ -2928,9 +2928,9 @@ export const GLAVIER_SKILLS: readonly GlavierSkillData[] = [
         "name": "최후의 창",
         "status": "적용",
         "effectType": "대미지 배율",
-        "percentValue": 0.8572703856,
+        "percentValue": 2,
         "flatValue": null,
-        "appliedMultiplier": 1.857,
+        "appliedMultiplier": 1.6,
         "condition": null,
         "target": "전체 피해",
         "description": "더욱 빠르게 스킬이 시전되고 마지막 찌르기 공격의 피해가 200.0% 증가하며 적중된 적을 날려버린다.",
@@ -3131,26 +3131,26 @@ export const GLAVIER_SKILLS: readonly GlavierSkillData[] = [
         "name": "약점 포착",
         "status": "적용",
         "effectType": "대미지 배율",
-        "percentValue": 0.5,
+        "percentValue": 0.96,
         "flatValue": null,
-        "appliedMultiplier": 1.5,
+        "appliedMultiplier": 1.96,
         "condition": null,
         "target": "전체 피해",
-        "description": "피격이상 면역인 적에게 공격 적중 시 주는 피해가 50.0% 증가한다.",
-        "sourceUrl": "https://lostark.inven.co.kr/dataninfo/skill/?code=3456001"
+        "description": "피격이상 면역 대상 피해 +96%",
+        "sourceUrl": "https://loaup.com/records/patch/2026-11-18?class=common"
       },
       {
         "tier": 2,
         "name": "파괴하는 창",
         "status": "적용",
-        "effectType": "치명타 확률 가산",
+        "effectType": "확정 치명타 환산",
         "percentValue": 0.6,
         "flatValue": null,
         "appliedMultiplier": 1,
         "condition": null,
         "target": "스킬 치명타 확률",
-        "description": "치명타 적중률이 60.0% 증가하며 치명타 피해가 60.0% 증가한다.",
-        "sourceUrl": "https://lostark.inven.co.kr/dataninfo/skill/?code=3456001"
+        "description": "확정 치명타 · 치적 1%당 피해 +0.6% · 치피 +60%p",
+        "sourceUrl": "https://loaup.com/records/patch/2026-11-18?class=common"
       },
       {
         "tier": 2,
@@ -3162,8 +3162,8 @@ export const GLAVIER_SKILLS: readonly GlavierSkillData[] = [
         "appliedMultiplier": 1,
         "condition": null,
         "target": "스킬 치명타 피해",
-        "description": "치명타 적중률이 60.0% 증가하며 치명타 피해가 60.0% 증가한다.",
-        "sourceUrl": "https://lostark.inven.co.kr/dataninfo/skill/?code=3456001"
+        "description": "확정 치명타 · 치적 1%당 피해 +0.6% · 치피 +60%p",
+        "sourceUrl": "https://loaup.com/records/patch/2026-11-18?class=common"
       },
       {
         "tier": 3,
@@ -3188,21 +3188,8 @@ export const GLAVIER_SKILLS: readonly GlavierSkillData[] = [
         "appliedMultiplier": 1.83,
         "condition": "차지/홀딩",
         "target": "전체 피해",
-        "description": "차지 조작으로 변경되며, 차지 완료 시 적에게 주는 피해가 83.0% 증가하고 치명타 적중률이 40.0% 증가한다.",
-        "sourceUrl": "https://lostark.inven.co.kr/dataninfo/skill/?code=3456001"
-      },
-      {
-        "tier": 3,
-        "name": "공파섬",
-        "status": "적용",
-        "effectType": "치명타 확률 가산",
-        "percentValue": 0.4,
-        "flatValue": null,
-        "appliedMultiplier": 1,
-        "condition": null,
-        "target": "스킬 치명타 확률",
-        "description": "차지 조작으로 변경되며, 차지 완료 시 적에게 주는 피해가 83.0% 증가하고 치명타 적중률이 40.0% 증가한다.",
-        "sourceUrl": "https://lostark.inven.co.kr/dataninfo/skill/?code=3456001"
+        "description": "차지 완료 시 피해 +83%",
+        "sourceUrl": "https://loaup.com/records/patch/2026-11-18?class=common"
       }
     ]
   },
@@ -3341,14 +3328,14 @@ export const GLAVIER_SKILLS: readonly GlavierSkillData[] = [
         "tier": 3,
         "name": "강력한 마무리",
         "status": "적용",
-        "effectType": "치명타 확률 가산",
-        "percentValue": 1,
+        "effectType": "확정 치명타 환산",
+        "percentValue": 0.6,
         "flatValue": null,
         "appliedMultiplier": 1,
         "condition": null,
         "target": "스킬 치명타 확률",
-        "description": "더욱 빠르게 뛰고 강하게 내려찍어 피격이상 면역인 적에게 공격 적중 시 치명타 적중률이 100.0% 증가하며 치명타 피해가 60.0% 증가한다.",
-        "sourceUrl": "https://lostark.inven.co.kr/dataninfo/skill/?code=3457001"
+        "description": "확정 치명타 · 치적 1%당 피해 +0.6% · 치피 +60%p",
+        "sourceUrl": "https://loaup.com/records/patch/2026-11-18?class=common"
       },
       {
         "tier": 3,
@@ -3360,8 +3347,8 @@ export const GLAVIER_SKILLS: readonly GlavierSkillData[] = [
         "appliedMultiplier": 1,
         "condition": null,
         "target": "스킬 치명타 피해",
-        "description": "더욱 빠르게 뛰고 강하게 내려찍어 피격이상 면역인 적에게 공격 적중 시 치명타 적중률이 100.0% 증가하며 치명타 피해가 60.0% 증가한다.",
-        "sourceUrl": "https://lostark.inven.co.kr/dataninfo/skill/?code=3457001"
+        "description": "확정 치명타 · 치적 1%당 피해 +0.6% · 치피 +60%p",
+        "sourceUrl": "https://loaup.com/records/patch/2026-11-18?class=common"
       },
       {
         "tier": 3,
@@ -3474,14 +3461,14 @@ export const GLAVIER_SKILLS: readonly GlavierSkillData[] = [
         "tier": 2,
         "name": "급소 강타",
         "status": "적용",
-        "effectType": "치명타 확률 가산",
-        "percentValue": 1,
+        "effectType": "확정 치명타 환산",
+        "percentValue": 0.6,
         "flatValue": null,
         "appliedMultiplier": 1,
         "condition": null,
         "target": "스킬 치명타 확률",
-        "description": "찌르는 공격의 치명타 적중률이 100.0% 증가한다.",
-        "sourceUrl": "https://lostark.inven.co.kr/dataninfo/skill/?code=3458001"
+        "description": "찌르기 확정 치명타 · 치적 1%당 피해 +0.6%",
+        "sourceUrl": "https://loaup.com/records/patch/2026-11-18?class=common"
       },
       {
         "tier": 2,
@@ -3659,14 +3646,14 @@ export const GLAVIER_SKILLS: readonly GlavierSkillData[] = [
         "tier": 2,
         "name": "파괴하는 창",
         "status": "적용",
-        "effectType": "치명타 확률 가산",
-        "percentValue": 1,
+        "effectType": "확정 치명타 환산",
+        "percentValue": 0.6,
         "flatValue": null,
         "appliedMultiplier": 1,
         "condition": null,
         "target": "스킬 치명타 확률",
-        "description": "창을 찌르는 공격의 폭이 50.0% 좁아지지만 치명타 적중률이 100.0% 증가하며 치명타 피해가 60.0% 증가한다.",
-        "sourceUrl": "https://lostark.inven.co.kr/dataninfo/skill/?code=3459001"
+        "description": "공격 폭 50% 감소 · 확정 치명타 · 치적 1%당 피해 +0.6% · 치피 +60%p",
+        "sourceUrl": "https://loaup.com/records/patch/2026-11-18?class=common"
       },
       {
         "tier": 2,
@@ -3678,8 +3665,8 @@ export const GLAVIER_SKILLS: readonly GlavierSkillData[] = [
         "appliedMultiplier": 1,
         "condition": null,
         "target": "스킬 치명타 피해",
-        "description": "창을 찌르는 공격의 폭이 50.0% 좁아지지만 치명타 적중률이 100.0% 증가하며 치명타 피해가 60.0% 증가한다.",
-        "sourceUrl": "https://lostark.inven.co.kr/dataninfo/skill/?code=3459001"
+        "description": "공격 폭 50% 감소 · 확정 치명타 · 치적 1%당 피해 +0.6% · 치피 +60%p",
+        "sourceUrl": "https://loaup.com/records/patch/2026-11-18?class=common"
       },
       {
         "tier": 3,
@@ -4154,7 +4141,7 @@ export const GLAVIER_SKILL_TRIPODS: Record<string, readonly (readonly string[])[
   ],
   "사두룡격": [
     [
-      "급소 타격",
+      "단단한 갑옷",
       "재빠른 손놀림",
       "화력 조절"
     ],
@@ -4539,7 +4526,7 @@ export const GLAVIER_SKILL_TRIPOD_DETAILS: Record<string, readonly GlavierTripod
     {
       "tier": 3,
       "name": "지면 강타",
-      "description": "올려찬 후 창으로 내려찍어 적을 바닥에 내리꽂는다. 내려찍는 공격은 올려차는 공격과 동일한 피해를 입히며, 항상 치명타로 적용된다.",
+      "description": "내려찍기 확정 치명타 · 치적 1%당 피해 +0.6%",
       "modifiers": []
     },
     {
@@ -5002,8 +4989,8 @@ export const GLAVIER_SKILL_TRIPOD_DETAILS: Record<string, readonly GlavierTripod
   "사두룡격": [
     {
       "tier": 1,
-      "name": "급소 타격",
-      "description": "치명타 적중률이 40.0% 증가한다.",
+      "name": "단단한 갑옷",
+      "description": "시전 중 받는 피해 40.8% 감소",
       "modifiers": []
     },
     {
@@ -5021,7 +5008,7 @@ export const GLAVIER_SKILL_TRIPOD_DETAILS: Record<string, readonly GlavierTripod
     {
       "tier": 2,
       "name": "그림자 찌르기",
-      "description": "1회 찌른 후 이동이 가능하며, 잔상이 남아 찌르기를 계속 이어간다. 치명타 적중률이 60.0% 증가한다.",
+      "description": "잔상 공격 · 확정 치명타 · 치적 1%당 피해 +0.6%",
       "modifiers": []
     },
     {
@@ -5077,13 +5064,13 @@ export const GLAVIER_SKILL_TRIPOD_DETAILS: Record<string, readonly GlavierTripod
     {
       "tier": 2,
       "name": "약점 포착",
-      "description": "피격이상 면역인 적에게 공격 적중 시 주는 피해가 50.0% 증가한다.",
+      "description": "피격이상 면역 대상 피해 +96%",
       "modifiers": []
     },
     {
       "tier": 2,
       "name": "파괴하는 창",
-      "description": "치명타 적중률이 60.0% 증가하며 치명타 피해가 60.0% 증가한다.",
+      "description": "확정 치명타 · 치적 1%당 피해 +0.6% · 치피 +60%p",
       "modifiers": []
     },
     {
@@ -5095,7 +5082,7 @@ export const GLAVIER_SKILL_TRIPOD_DETAILS: Record<string, readonly GlavierTripod
     {
       "tier": 3,
       "name": "공파섬",
-      "description": "차지 조작으로 변경되며, 차지 완료 시 적에게 주는 피해가 83.0% 증가하고 치명타 적중률이 40.0% 증가한다.",
+      "description": "차지 완료 시 피해 +83%",
       "modifiers": []
     }
   ],
@@ -5139,7 +5126,7 @@ export const GLAVIER_SKILL_TRIPOD_DETAILS: Record<string, readonly GlavierTripod
     {
       "tier": 3,
       "name": "강력한 마무리",
-      "description": "더욱 빠르게 뛰고 강하게 내려찍어 피격이상 면역인 적에게 공격 적중 시 치명타 적중률이 100.0% 증가하며 치명타 피해가 60.0% 증가한다.",
+      "description": "확정 치명타 · 치적 1%당 피해 +0.6% · 치피 +60%p",
       "modifiers": []
     },
     {
@@ -5171,7 +5158,7 @@ export const GLAVIER_SKILL_TRIPOD_DETAILS: Record<string, readonly GlavierTripod
     {
       "tier": 2,
       "name": "급소 강타",
-      "description": "찌르는 공격의 치명타 적중률이 100.0% 증가한다.",
+      "description": "찌르기 확정 치명타 · 치적 1%당 피해 +0.6%",
       "modifiers": []
     },
     {
@@ -5233,7 +5220,7 @@ export const GLAVIER_SKILL_TRIPOD_DETAILS: Record<string, readonly GlavierTripod
     {
       "tier": 2,
       "name": "파괴하는 창",
-      "description": "창을 찌르는 공격의 폭이 50.0% 좁아지지만 치명타 적중률이 100.0% 증가하며 치명타 피해가 60.0% 증가한다.",
+      "description": "공격 폭 50% 감소 · 확정 치명타 · 치적 1%당 피해 +0.6% · 치피 +60%p",
       "modifiers": []
     },
     {

@@ -1,9 +1,28 @@
 import type { LostArkEquipment } from "@/types/lostark-api";
-import { mergeBraceletOptionTexts } from "@/domain/bracelet/bracelet-catalog";
+import { mergeBraceletOptionTexts } from "../bracelet/bracelet-catalog.ts";
 
 export type EquipmentCategory = "gear" | "accessory";
 
 export type EquipmentProfile = {
+  growth?: {
+    simulated?: boolean;
+    // Closed rows remain local to this item and never contribute to combat.
+    polishPositions?: number[];
+    savedPolish?: string[];
+    savedMagic?: string[];
+    savedPhase?: number;
+    savedStar?: number;
+    manualMagic?: number[];
+    manualBase?: boolean;
+    manualHoning?: boolean;
+    enhanceTier: number | null;
+    enhanceLevel: number | null;
+    enchantLevel: number | null;
+    phase: number | null;
+    honing: number | null;
+    polishing: number | null;
+    lines: string[];
+  };
   id: string;
   slot: string;
   category: EquipmentCategory;
@@ -20,8 +39,8 @@ export type EquipmentProfile = {
   options: string[];
 };
 
-const GEAR_SLOTS = new Set(["투구", "어깨", "상의", "하의", "장갑", "무기", "완갑"]);
-const ACCESSORY_SLOTS = new Set(["목걸이", "귀걸이", "반지", "팔찌", "어빌리티 스톤"]);
+const GEAR_SLOTS = new Set(["투구", "어깨", "상의", "하의", "장갑", "무기", "완갑", "허리띠", "견갑"]);
+const ACCESSORY_SLOTS = new Set(["목걸이", "귀걸이", "반지", "팔찌", "성물", "인장", "어빌리티 스톤"]);
 
 const SLOT_ORDER = [
   "투구",
@@ -35,7 +54,7 @@ const SLOT_ORDER = [
   "귀걸이",
   "반지",
   "팔찌",
-  "어빌리티 스톤",
+  "어빌리티 스톤", "허리띠", "성물", "인장", "견갑",
 ];
 
 const OPTION_KEYWORDS = [
@@ -130,7 +149,7 @@ function decodeHtml(text: string) {
     .trim();
 }
 
-function parseTooltip(tooltip?: string): TooltipData {
+export function parseTooltip(tooltip?: string, preserveSigns = false): TooltipData {
   if (!tooltip) return { lines: [], quality: null };
 
   let parsed: unknown = tooltip;
@@ -164,7 +183,7 @@ function parseTooltip(tooltip?: string): TooltipData {
   visit(parsed);
   const lines = textValues
     .flatMap((value) => decodeHtml(value).split("\n"))
-    .map((line) => line.replace(/^[·ㆍ◆◇▶▷-]\s*/, "").trim())
+    .map((line) => line.replace(preserveSigns ? /^[·ㆍ◆◇▶▷]\s*/ : /^[·ㆍ◆◇▶▷-]\s*/, "").trim())
     .filter(Boolean);
 
   if (quality === null) {
@@ -205,12 +224,12 @@ function getAccessoryOptions(lines: string[], slot: string) {
     .slice(0, 8);
 }
 
-function mapEquipmentItem(item: LostArkEquipment, index: number): EquipmentProfile | null {
+function mapEquipmentItem(item: LostArkEquipment, index: number, v11: boolean): EquipmentProfile | null {
   const slot = item.Type?.trim() ?? "";
   const category = GEAR_SLOTS.has(slot) ? "gear" : ACCESSORY_SLOTS.has(slot) ? "accessory" : null;
-  if (!category) return null;
+  if (!category || (v11 && slot === "어빌리티 스톤")) return null;
 
-  const tooltip = parseTooltip(item.Tooltip);
+  const tooltip = parseTooltip(item.Tooltip, v11);
   const itemLevel = firstMatch(tooltip.lines, /아이템\s*레벨\s*([\d,.]+)/);
   const tierText = firstMatch(tooltip.lines, /(?:아이템\s*)?티어\s*(\d)/) ?? firstMatch(tooltip.lines, /(\d)\s*티어/);
   const enhancementText = item.Name?.match(/^\+(\d+)/)?.[1] ?? null;
@@ -228,7 +247,20 @@ function mapEquipmentItem(item: LostArkEquipment, index: number): EquipmentProfi
       ? item.Grade === "영웅" || item.Grade === "전설" || item.Grade === "유물" || item.Grade === "고대" ? item.Grade : "유물"
       : item.Name?.includes("결단") ? "결단" : item.Name?.includes("전율") ? "전율" : "전율";
 
+  const stage = (pattern: RegExp) => {
+    const value = firstMatch(tooltip.lines, pattern);
+    return value === null ? null : Number(value);
+  };
   return {
+    growth: v11 ? {
+      enhanceTier: item.EnhanceTier ?? null,
+      enhanceLevel: item.EnhanceLevel ?? null,
+      enchantLevel: item.EnchantLevel ?? null,
+      phase: stage(/위상(?:\s*단계)?\s*[:+]?\s*(\d+)/),
+      honing: stage(/^\[?재련\]?(?:\s*단계)?\s*[:+]?\s*(\d+)/),
+      polishing: stage(/^\[?연마\]?(?:\s*단계)?\s*[:+]?\s*(\d+)/),
+      lines: tooltip.lines,
+    } : undefined,
     id: `${slot}-${index}`,
     slot,
     category,
@@ -237,18 +269,18 @@ function mapEquipmentItem(item: LostArkEquipment, index: number): EquipmentProfi
     grade: item.Grade ?? "등급 미상",
     simulationGrade,
     tier: tierText ? Number(tierText) : null,
-    quality: tooltip.quality,
+    quality: v11 ? null : tooltip.quality,
     itemLevel,
-    enhancement: enhancementText ? Number(enhancementText) : null,
-    advancedHoning: advancedHoningText ? Number(advancedHoningText) : null,
+    enhancement: v11 ? null : enhancementText ? Number(enhancementText) : null,
+    advancedHoning: v11 ? null : advancedHoningText ? Number(advancedHoningText) : null,
     baseStats,
-    options: category === "accessory" ? getAccessoryOptions(tooltip.lines, slot) : [],
+    options: !v11 && category === "accessory" ? getAccessoryOptions(tooltip.lines, slot) : [],
   };
 }
 
-export function mapEquipment(items: LostArkEquipment[]) {
+export function mapEquipment(items: LostArkEquipment[], v11 = false) {
   return items
-    .map(mapEquipmentItem)
+    .map((item, index) => mapEquipmentItem(item, index, v11))
     .filter((item): item is EquipmentProfile => item !== null)
     .sort((left, right) => SLOT_ORDER.indexOf(left.slot) - SLOT_ORDER.indexOf(right.slot));
 }
