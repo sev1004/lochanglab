@@ -103,7 +103,7 @@
       "vars": {
         "ALLOWED_ORIGINS": "https://lochanglab.pages.dev,https://sev1004.github.io",
         "ENABLED": "true",
-        "DAILY_REQUEST_LIMIT": "50"
+        "DAILY_REQUEST_LIMIT": "1000"
       }
     }
   }
