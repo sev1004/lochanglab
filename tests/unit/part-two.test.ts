@@ -2977,9 +2977,9 @@ test("몽몽도아가 기본공을 증감 내역에서 역산하고 운명 공�
   const p = bossFixture();
   const solo = calculatePartTwo(p,p.gems);
   p.support = support;
-  assert.equal(calculatePartTwo(p,p.gems).attack,solo.attack! + 10150);
+  assert.equal(calculatePartTwo(p,p.gems).attack,solo.attack! + 10150*1.0593);
   support.uptime.attack = 50;
-  assert.equal(calculatePartTwo(p,p.gems).supportGain,5075);
+  assert.equal(calculatePartTwo(p,p.gems).supportGain,5075*1.0593);
   support.enabled.attack = false;
   assert.equal(calculatePartTwo(p,p.gems).supportGain,0);
 });

@@ -7,6 +7,7 @@ type Result = ReturnType<typeof supportPreview>;
 export function SupportLink({
   apiKey,
   attack,
+  attackMultiplier,
   selected,
   select,
 }: {
@@ -14,6 +15,7 @@ export function SupportLink({
   select: (support: Result | null) => void;
   apiKey: string;
   attack?: number | null;
+  attackMultiplier: number;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
   const token = useRef(0);
@@ -128,13 +130,13 @@ export function SupportLink({
             {result.skills.map((s) => (
               <p key={s.name}>
                 {s.name} · {s.rate}% / 지원 보석 {s.gem}%<br />
-                예상 공격력 증가　
+                딜러 공증 반영 시 공격력 증가　
                 <b>
                   {s.gain
                     ? "+" +
-                      s.gain.toLocaleString() +
+                      Math.round(s.gain*attackMultiplier).toLocaleString() +
                       (attack
-                        ? " (+" + ((100 * s.gain) / attack).toFixed(2) + "%)"
+                        ? " (+" + ((100 * s.gain * attackMultiplier) / attack).toFixed(2) + "%)"
                         : "")
                     : "미확인"}
                 </b>
@@ -161,7 +163,7 @@ export function SupportLink({
                       b.fateSpecial && mir + " 추가 " + pct(b.fateSpecial),
                     ].filter(Boolean).join(" · "),
                     attack:
-                      "공증 " +
+                      "고정 공증 " +
                       Math.max(
                         0,
                         ...result.skills.map((s) => s.gain ?? 0),

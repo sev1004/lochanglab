@@ -3,12 +3,12 @@ import type { CharacterProfile } from "../domain/character/character-mapper";
 import { rankFreeChanges, requestedPlans, type Change, type Plan } from "../domain/combat/free-optimizer";
 import { allocationNames, allocationScope, compareAllocations, supportSlotCases } from "../domain/combat/consult-allocation";
 import { knowledge } from "../data/glavier-knowledge";
-import { material, validConsultation, validReply, type Consultation, type Metrics } from "../lib/glavier-consult";
+import { relevantOptions, material, validConsultation, validReply, type Consultation, type Metrics } from "../lib/glavier-consult";
 import { endpoint, type Inspect } from "./setting-advisor";
 import "./glavier-consult.css";
 
 type Ranked = Awaited<ReturnType<typeof rankFreeChanges>>;
-type Card = { plan:Plan; stats:Metrics; label:string; kind?:string };
+type Card = { impact?:string; plan:Plan; stats:Metrics; label:string; kind?:string };
 type Turn = {
   question:string; answer:string; sources:number[]; cards:Card[]; current:Metrics;
   source:CharacterProfile; constraints:string; offline:boolean; calculated?:boolean; comparisons?:Awaited<ReturnType<typeof supportSlotCases>>;
@@ -19,6 +19,14 @@ const rounded = (n:number) => +n.toFixed(3);
 function metrics(x:NonNullable<ReturnType<Inspect>>):Metrics {
   return {dps:Math.round(x.dps), crit:rounded(x.crit), critDamage:rounded(x.critDamage),
     attackSpeed:rounded(x.attackSpeed),moveSpeed:rounded(x.moveSpeed),seconds:rounded(x.seconds)};
+}
+function skillImpact(base:NonNullable<ReturnType<Inspect>>, next:NonNullable<ReturnType<Inspect>>) {
+  const delta=new Map<string,number>();
+  for(const [rows,sign] of [[base.skills,-1],[next.skills,1]] as const) {
+    for(const {name,dps} of rows) delta.set(name,(delta.get(name)??0)+sign*dps);
+  }
+  return [...delta].filter(([,v])=>Math.abs(v)>=1).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1]))
+    .slice(0,2).map(([name,v])=>name+" "+Math.round(v).toLocaleString("ko-KR",{signDisplay:"always"})).join(" · ");
 }
 function description(turn:Turn) {
   return [turn.question,...(turn.comparisons??[]).map(c=>c.label+" "+c.ranking[0].label+" DPS "+Math.round(c.ranking[0].dps)),turn.answer.slice(0,760),...turn.cards.map((c,i)=>
@@ -79,11 +87,12 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
         if(slots.length) comparisons.unshift({label:pair?"요청한 교환 비교":currentLabel,baseline:base.dps,ranking:slots});
         const cards:Card[]=best.flatMap((plan,i)=>{
           if(!plan) return [];
-          const stats=metrics(cache.get(plan.profile)!);
+          const evaluation=cache.get(plan.profile)!;
+          const stats=metrics(evaluation);
           const label=plan.changes.map(c=>c.group==="특성"
             ? [c.from,c.to].map(k=>k+" "+profile.arkPassive.stats?.find(x=>x.name===k)?.level+"→"+plan.profile.arkPassive.stats?.find(x=>x.name===k)?.level+"P").join(" · ")
             : c.text).join(" / ");
-          return [{plan,stats,label,kind:allocationNames[i]}];
+          return [{plan,stats,label,impact:skillImpact(base,evaluation),kind:allocationNames[i]}];
         });
         if(!pair && !scope?.length && cards[0]?.stats.dps<=Math.round(base.dps)) cards.length=0;
         const winner=cards.reduce<Card|undefined>((prev,c)=>!prev||c.stats.dps>prev.stats.dps?c:prev,undefined);
@@ -103,11 +112,13 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
           !pair && slots.length && !profile.support ? "서포터를 연결하면 공증 유무에 따른 순위도 비교할 수 있어요." : "",
           !pair && slots.length && profile.support && comparisons.length<4 ? "서폿 공증 수치를 확인할 수 없어 공증 비교는 생략했어요." : "",
           profile.engravingDetails.some(e=>e.name==="아드레날린") && profile.support && slots.length
-            ? "서폿 공증은 아드 계산 후 더해요. 이 순서에서는 아드 슬롯 효율이 낮아져요. 인게임 적용 순서는 미검증입니다." : "",
+            ? "서폿 고정 공증에도 아드·코어·젬 공증이 적용돼요. 고정 공증만으로 아드 효율이 떨어지지 않아요." : "",
           fixed ? "등급·효과를 확인할 수 없는 각인 "+fixed+"개는 고정했어요." : "",
           (pair || scope?.length) && !best[2] ? "조건을 만족하는 동시 변경안이 없어요." : "",
         ].filter(Boolean).join("\n");
-        const next:Turn={question:text,answer:summary,sources:[],current,source:profile,constraints,
+        const sources=slots.length && support && profile.engravingDetails.some(e=>e.name==="아드레날린")
+          ? knowledge.flatMap((entry,i)=>entry.url?.endsWith("/107056") ? [i] : []) : [];
+        const next:Turn={question:text,answer:summary,sources,current,source:profile,constraints,
           cards,offline:false,calculated:true,comparisons};
         update(prev=>[...prev.slice(-5),next]);edit("");
         return;
@@ -115,17 +126,18 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
       const ranked=ranking ?? await rankFreeChanges(profile,base.dps,changes,score,signal);
       signal.throwIfAborted();
       const pool=new Map<string,Card>();
-      for(const plan of [...direct,...ranked.plans,...ranked.singles]){
+      for(const plan of [...direct,...relevantOptions([...ranked.plans,...ranked.singles],text)]){
         const label=plan.changes.map(c=>c.text).join(" / ");
         if(pool.has(label)) continue;
         const x=cache.get(plan.profile) ?? inspect(plan.profile);
-        if(x && Math.round(x.dps)===Math.round(plan.dps)) pool.set(label,{plan,label,stats:metrics(x)});
+        if(x && Math.round(x.dps)===Math.round(plan.dps)) pool.set(label,{plan,label,stats:metrics(x),impact:skillImpact(base,x)});
         if(pool.size>=160) break;
       }
       const list=[...pool.values()];
       const stats=profile.arkPassive.stats ?? [];
       const support=profile.support;
       const setup=[
+        ...list.slice(0,6).flatMap((c,i)=>c.impact ? ["c"+i+" 스킬 DPS 증감 상위 2개 "+c.impact] : []),
         "특성 포인트 "+stats.map(x=>x.name+" "+x.level).join(", "),
         "각인 "+profile.engravingDetails.map(x=>x.name+" "+(x.apiGrade??x.grade)+(x.apiLevel??x.level)+" 슬롯+"+x.enhanceLevel).join(", "),
         "코어 "+profile.arkGrid.cores.map(x=>x.name+" "+x.grade+" "+x.point+"P").join(", "),
@@ -138,7 +150,7 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
       const redact=(s:string)=>[profile.name,support?.name].reduce<string>((v,n)=>n && n.length>=2?v.replaceAll(n,"캐릭터"):v,s);
       const req:Consultation={
         question:redact(text),history:turns.slice(-6).map(t=>redact(description(t))),
-        style,grid:profile.arkGrid.shorthand??"미정",setup,current:metrics(base),
+        style,grid:base.grid===null?"미정":base.grid??profile.arkGrid.shorthand??"미정",setup,current:metrics(base),
         options:list.map((c,i)=>({...c.stats,id:"c"+i,change:c.label})),
       };
       if(!validConsultation(req)) throw Error("세팅 정보 형식을 확인할 수 없어 전송을 중단했어요.");
@@ -230,7 +242,7 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
                   </details>
                 );
               })}
-              {turn.cards.map(({label,stats,plan,kind},n)=>{
+              {turn.cards.map(({label,stats,plan,kind,impact},n)=>{
                 const delta=(stats.dps/turn.current.dps-1)*100;
                 const active=latest===turn && turn.source===profile && turn.constraints===constraints;
                 return (
@@ -238,6 +250,7 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
                     <strong>{kind??(n+1)+"안"} · {label}</strong>
                     <span>{dps(stats.dps)} ({delta>0?"+":""}{delta.toFixed(2)}%)</span>
                     <span>공속 {stats.attackSpeed}% · 이속 {stats.moveSpeed}% · 치적 {stats.crit}%</span>
+                    {impact && <small>주요 스킬 DPS 증감 · {impact}</small>}
                     {active && <button type="button" disabled={!!busy} onClick={()=>{
                       const checked=inspect(plan.profile);
                       if(!checked || JSON.stringify(metrics(checked))!==JSON.stringify(stats)){

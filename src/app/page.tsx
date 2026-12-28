@@ -2544,12 +2544,14 @@ export default function Home() {
           "만찬 주스탯 "+snapshot.partTwo.selectedBanquet+"% · 요리 "+
           (isAttackFood(snapshot.partTwo.food) ? attackFoods[snapshot.partTwo.food].name+" "+attackFoods[snapshot.partTwo.food].effect :
             ({none:"없음",wine:"와인",blessing:"축복",azena:"아제나"})[snapshot.partTwo.food])+
-          " · 공격력 기준 "+snapshot.partTwo.attackSource+" · 서폿 공증 +"+Math.round(snapshot.partTwo.supportGain),
+          " · 공격력 기준 "+snapshot.partTwo.attackSource+" · 서폿 고정 공증 +"+Math.round(snapshot.partTwo.rawSupportGain)+
+          " × 딜러 공증 배율 "+snapshot.partTwo.supportAttackMultiplier.toFixed(5)+" → 공격력 +"+Math.round(snapshot.partTwo.supportGain),
         ] : []),
         "공격력 " + snapshot.finalAttackPowerSnapshot.total + " · " + (cycleBuilderMode==="sequence"?"순서":"횟수") + " 방식",
         "보석 " + inventory.map(g=>g.skill+" "+g.slot+g.level).join(", "),
         ...rows.slice(0,16).map(row=>row.skillName+" DPS "+Math.round(row.totalDamage/seconds)+" · 사용 "+row.count.toFixed(2)+"회 · 백어택 설정 "+cycleRatioFor(row.skillName,"backAttackRate")+"% · 청룡진 "+(row.azureCount??0)+"회 · 연가심공 "+(row.yeongaCount??0)+"회"),
       ],
+      grid,
       supportGain: snapshot.partTwo?.supportGain,
       gaugeBonus: classEngraving === "절정" ? snapshot.partTwo?.gaugeBonus : null,
       dps: rows.reduce((sum, row) => sum + row.totalDamage, 0) / seconds,
@@ -3547,6 +3549,7 @@ export default function Home() {
               >
                 <strong>도핑 · 시너지</strong>
                 {character.partTwo && <SupportLink key={"support:" + character.name} apiKey={apiKey} attack={sharedCombatSnapshot?.partTwo?.soloAttack}
+                  attackMultiplier={sharedCombatSnapshot?.partTwo?.supportAttackMultiplier??1}
                   selected={character.support??null} select={support=>setCharacter(current=>current?{...current,support:support??undefined}:current)} />}
 
                 {sharedCombatSnapshot?.partTwo && (() => {

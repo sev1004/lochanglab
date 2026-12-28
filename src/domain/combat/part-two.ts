@@ -986,7 +986,7 @@ function collectStats(
     (support?.job === "바드" || support?.job === "발키리"
       ? 1 + (identityDamage + specialDamage) / 100
       : (1 + identityDamage / 100) * (1 + specialDamage / 100)) : 1;
-  if (support) warnings.add("서포터 유효율 가중 평균 · 공증 최종 합산, 버프 독립 적용 가정");
+  if (support) warnings.add("서포터 유효율 가중 평균 · 서폿 공증 후 딜러 공증 적용, 버프 독립 적용 가정");
   // Compare single casts separately for the normal and Fate windows.
   const plainGain = Math.max(0,...(support?.skills ?? []).map(s => s.gain ?? 0));
   const enhancedGain = support?.skills.some(s => s.fateGain != null)
@@ -1479,7 +1479,10 @@ export function calculatePartTwo(
     (unbuffedAttack == null
       ? null
       : Math.round(unbuffedAttack * (1 + stats.adrenaline / (100 + percent))));
-  const supportGain = stats.supportGain;
+  // The API total already includes dealer attack %. Distribute the same
+  // multiplier onto the fixed support term only (Inven 4821/107056).
+  const supportAttackMultiplier=1+(percent+stats.adrenaline)/100;
+  const supportGain=stats.supportGain*supportAttackMultiplier;
   const attack=soloAttack==null?null:soloAttack+supportGain;
   const attackSource =
     profile.partTwo?.attack != null
@@ -1513,7 +1516,7 @@ export function calculatePartTwo(
   if (attack === null) stats.warnings.push("공격력 누락");
   return {
     ...stats,
-    soloAttack,supportGain,
+    soloAttack,supportGain,supportAttackMultiplier,rawSupportGain:stats.supportGain,
     attack,
     attackSource:
       stats.adrenaline && profile.partTwo?.attack == null

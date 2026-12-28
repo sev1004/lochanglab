@@ -355,6 +355,23 @@ test("랜마몽 138.91% 이속에서 서폿 공증 합산 여부에 따른 10개
   assert.equal(rows[2].baseline,solo.ranking.find(x=>x.label.includes("(현재)"))!.dps);
   assert.equal(JSON.stringify(p),original);
   assert.deepEqual(await supportSlotCases({...p,support:undefined},score,new AbortController().signal),[]);
-  assert.match(linked.ranking[0].label,/저주받은 인형 · 기습의 대가/);
-  assert.ok(Math.abs(linked.ranking[0].dps/rows[0].baseline-5980316592/5973084251)<0.000001);
+  assert.equal(linked.ranking[0].label,solo.ranking[0].label);
+  const actual=calculatePartTwo(p,[]);
+  assert.equal(actual.rawSupportGain,105000);
+  assert.ok(Math.abs(actual.supportGain-105000*1.0612)<1e-6);
+  const enhanced=calculatePartTwo(linked.best[1]!.profile,[]);
+  assert.ok(Math.abs(enhanced.supportGain-105000*1.1038)<1e-6);
+  const before=solo.ranking[0].dps/rows[2].baseline;
+  assert.ok(Math.abs(linked.ranking[0].dps/rows[0].baseline-before)<0.000001);
+});
+
+import { relevantOptions, consultPayload } from "../../src/lib/glavier-consult.ts";
+test("질문에 지정한 저순위 각인과 후속 질문의 근거를 상담 입력에 보존한다",()=>{
+  const plans=Array.from({length:180},(_,i)=>({changes:[{text:i===179?"예리한 둔기":i===178?"아드레날린":"신속 "+i}]}));
+  const first=relevantOptions(plans,"아드 vs 예둔").slice(0,2);
+  assert.deepEqual(first,[plans[178],plans[179]]);
+  const req={...consult,question:"그럼 근거가 뭐야?",history:["서폿 공증과 아드 슬롯 비교"],options:[{...metrics,id:"c0",change:"슬롯",dps:101}]};
+  assert.ok(material(req).some(x=>x.entry.url?.endsWith("/107056")));
+  const payload=JSON.parse(consultPayload(req).input);
+  assert.equal(payload.options[0].dpsChangePct,1);
 });

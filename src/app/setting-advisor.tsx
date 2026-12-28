@@ -8,6 +8,7 @@ import {
 } from "../lib/setting-advisor";
 
 export type Inspect = (profile: CharacterProfile) => {
+  grid?: string | null;
   supportGain?: number;
   gaugeBonus?: number | null;
   context?:string[];

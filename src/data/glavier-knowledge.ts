@@ -10,7 +10,7 @@ function post(id:number,title:string,tags:string,note:string):Entry {
 }
 
 // Review notes only. Community opinions never supply multipliers to the damage engine.
-export const knowledgeVersion = "2026-12-28";
+export const knowledgeVersion = "2026-12-28.2";
 export const knowledge:Entry[] = [
   {kind:"공식 공지",title:"2부 전투 개편",url:"https://lostark.game.onstove.com/News/Notice/Views/13623",
     tags:"2부 백어택 백치적 초각성 도약",note:"백어택 기본 피해 보너스 5%는 적용하고 예전 백 치적 10%p는 더하지 않는다. 초각성 스킬 개편 피해와 구 도약을 중복 적용하지 않는다."},
@@ -50,6 +50,15 @@ export const knowledge:Entry[] = [
   post(131420,"연격 치명과 아드레날린 토론","아드 각인 치명 치확 연격","치적 시너지 등 외부 조건이 바뀌면 결론도 달라진다는 의견이다. 게시글의 계산 수치 대신 현재 조건으로 재계산한다."),
   post(124573,"절제 가이드 · 12/25","절제 232 222 맹룡난무","고정 순서와 쿨이 돌아오는 스킬부터 쓰는 방식, 맹룡난무 최후의 판단 변형을 구분한다. 절정과 코어 번호만으로 혼동하지 않는다."),
   post(131412,"절제 5분 허수 비교","절제 112 232 허수","룬 삭제 후 232와 112를 각각 다른 운용으로 측정한 사례다. 개인 허수 배율은 보편적인 예상 DPS로 사용하지 않는다."),
+  {kind:"유저 경험",title:"구버전 공증 실험 · 2025-07-27",tags:"서폿 공증 아드 슬롯 서포터 합연산 곱연산",
+    url:"https://www.inven.co.kr/board/lostark/4821/107056",
+    note:"구버전 드렉탈라스 실험은 서폿의 고정 공증을 더한 뒤 딜러의 공격력 증가율(아드 포함)을 적용한 계산과 근접했다. 2부에서 동일한지는 미검증이다."},
+  {kind:"계산 규칙",title:"슬롯 강화와 공증 순서",tags:"아드 슬롯 77111 공증 저받 기습 서폿",
+    note:"고정 서폿 공증을 먼저 더한 뒤 아드·코어·젬의 공격력 증가율 합계를 곱한다. 아드의 상대 공격력 효율은 고정 공증만으로 희석되지 않는다. 공이속 등 다른 버프가 달라지면 돌대 등은 다시 비교한다. +0→7 표와 +1→7의 한계 효율을 구분한다. 유물 단계는 각인에, 강화 단계는 슬롯에 유지된다."},
+  {kind:"게임 툴팁",title:"아드레날린 슬롯별 중첩 효과",tags:"아드 아드레날린 슬롯 중첩 77111",
+    note:"기본 중첩당 공증 0.90%에 슬롯 +1은 0.12%p, +7은 0.83%p를 더한다. 6중첩 공증은 각각 6.12%, 10.38%다. 차이 4.26%p는 최종 DPS 증가율이 아니다. 슬롯만 바꾸면 치적은 유지된다."},
+  {kind:"계산 규칙",title:"만찬과 요리의 적용 범위",tags:"요리 만찬 스테이크 꼬치 아제나 축복 와인 도핑",
+    note:"기본 만찬은 주스탯 4%와 공이속 5%, VIP는 주스탯 5%와 공이속 6%다. 요리는 한 종류만 만찬과 병행한다. 특선 꼬치 무공 2%, 진미 꼬치 무공 1%, 채끝 정식 주스탯 12000. 무공 상승률과 최종 피해 상승률은 다르다."},
 ];
 
 export function lookupKnowledge(question:string,style:string,grid:string) {
