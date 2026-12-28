@@ -1,6 +1,7 @@
 import { avatarBonus } from "../character/avatar-settings.ts";
 import { growthCombatLines, isAccessory } from "../character/part-two-growth.ts";
 import {
+  withFood, isAttackFood, type AttackFood,
   detectAzena,
   inferGrowthBuffs,
   missingPrimaryRange,
@@ -72,7 +73,7 @@ export const manualFields = {
   moveSpeed: "이동 속도 총합 (%)",
 };
 export type ManualStats = AttackSettings & {
-  food?: "none" | "azena" | "blessing" | "wine";
+  food?: AttackFood | "none" | "azena" | "blessing" | "wine";
   missingPet?: "치명" | "특화" | "신속" | "기량";
   nonBoss?: boolean;
   noYeongaBuff?: boolean;
@@ -1339,10 +1340,10 @@ export function calculatePartTwo(
     ? missingPrimaryRange(rawInputs, observed, originalStats.apiAttack)
     : null;
   const inferred = missing
-    ? { azena: false, banquetPercent: rawInputs!.banquetPercent }
+    ? { azena: false, banquetPercent: rawInputs!.banquetPercent, food: undefined }
     : inferGrowthBuffs(observed, rawInputs, originalStats?.apiAttack ?? null);
   const baseline = rawInputs && inferred
-    ? { ...rawInputs, banquetPercent: inferred.banquetPercent }
+    ? withFood({ ...rawInputs, banquetPercent: inferred.banquetPercent },inferred.food)
     : rawInputs;
   const selectedBanquet = banquet === false ? 0 :
     profile.partTwo?.banquetPercent ?? inferred?.banquetPercent ??
@@ -1357,8 +1358,11 @@ export function calculatePartTwo(
   );
   const detection = { ...detectAzena(observed, missing ? null : baseline), detected: inferred?.azena ?? null };
   const food = profile.partTwo?.food ??
+    (settings.azenaMode === "auto" ? inferred?.food : undefined) ??
     (settings.azenaMode === "on" || (settings.azenaMode === "auto" && inferred?.azena) ? "azena" : "none");
   const azena = food === "azena";
+  const foodChanged = inferred?.food !== (isAttackFood(food) ? food : undefined);
+  if (stats.inputs) stats.inputs=withFood(stats.inputs,food);
   // An explicit speed total already includes the original meal. Swiftness conversion does not.
   const mealSpeed = (pct: number) => pct === 5 ? 6 : pct === 4 ? 5 : 0;
   for (const key of ["attackSpeed", "moveSpeed"] as const) {
@@ -1390,7 +1394,7 @@ export function calculatePartTwo(
   const baseStatsEdited = !!(
     baseline &&
     stats.inputs &&
-    ((inferred && (azena !== inferred.azena || stats.inputs.banquetPercent !== baseline.banquetPercent)) ||
+    (foodChanged || (inferred && (azena !== inferred.azena || stats.inputs.banquetPercent !== baseline.banquetPercent)) ||
       stats.inputs.avatarPercent !== baseline.avatarPercent ||
       stats.inputs.weaponFlat !== baseline.weaponFlat ||
       stats.inputs.weaponPercent !== baseline.weaponPercent)
@@ -1485,7 +1489,7 @@ export function calculatePartTwo(
         : adjusted != null
           ? stats.inputs && baseline && stats.inputs.avatarPercent !== baseline.avatarPercent
             ? "아바타 변경 추정"
-            : inferred && (azena !== inferred.azena || selectedBanquet !== inferred.banquetPercent)
+            : foodChanged || (inferred && (azena !== inferred.azena || selectedBanquet !== inferred.banquetPercent))
               ? "도핑 변경 추정"
             : gridEdited || (!equipmentEdited && baseStatsEdited)
             ? "그리드 변경 추정"
@@ -1505,6 +1509,7 @@ export function calculatePartTwo(
     stats.warnings = stats.warnings.filter(text => !/^(원정대|카드) 힘 미확인/.test(text));
     stats.warnings.push("미확인 주스탯 역산 범위 +" + missing.min + "~" + missing.max);
   }
+  if (isAttackFood(food) && !inferred) stats.warnings.push("원본 요리 판정 불가 · 조회 시 요리 없음 가정");
   if (attack === null) stats.warnings.push("공격력 누락");
   return {
     ...stats,

@@ -3345,3 +3345,44 @@ test("공유 자료에는 프리셋과 사이클만 남고 캐릭터 식별자�
   assert.ok(!("raw" in ref));
   assert.ok(!("equipment" in ref));
 });
+
+
+test("직화 꼬치구이 1·2%와 채끝 정식 12000은 만찬과 공존하고 요리끼리는 교체된다",()=>{
+  const raw=attackFixture().raw;
+  raw.profile!.Stats=raw.profile!.Stats!.filter(x=>x.Type!=="만찬 주스탯 증가율");
+  const p=mapCharacterResponse(raw);
+  const api=p.raw.profile!.Stats!.find(x=>x.Type==="공격력")!;
+  const base=calculatePartTwo(p,p.gems).inputs!;
+  for(const [food,weapon,primary] of [["skewer",1,0],["specialSkewer",2,0],["steak",0,12000]] as const){
+    const expected=equipmentAttack({...base,weaponPercent:base.weaponPercent+weapon,equipmentPrimary:base.equipmentPrimary+primary},false);
+    api.Tooltip=["기본 공격력 : "+Math.floor(expected.base)];
+    api.Value=String(expected.final);
+    const fresh=mapCharacterResponse(p.raw);
+    const auto=calculatePartTwo(fresh,fresh.gems);
+    assert.equal(auto.food,food);
+    assert.equal(auto.attack,expected.final);
+    assert.equal(auto.estimate!.weapon,expected.weapon);
+    assert.equal(auto.estimate!.primary,expected.primary);
+    fresh.partTwo={food:"none"};
+    const clear=calculatePartTwo(fresh,fresh.gems);
+    assert.ok(clear.attack!<auto.attack!);
+    assert.equal(clear.estimate!.weapon,equipmentAttack(base,false).weapon);
+    fresh.partTwo={food:"azena"};
+    assert.deepEqual(calculatePartTwo(fresh,fresh.gems).estimate,equipmentAttack(base,true));
+    fresh.partTwo={food};
+    assert.equal(calculatePartTwo(fresh,fresh.gems).attack,auto.attack);
+    fresh.partTwo={food,banquetPercent:5};
+    assert.equal(calculatePartTwo(fresh,fresh.gems).estimate!.primary,equipmentAttack({...base,banquetPercent:5,equipmentPrimary:base.equipmentPrimary+primary},false).primary);
+  }
+});
+
+test("원본 요리를 판정할 수 없어도 장비 추정치로 기준을 바꾸지 않고 요리 증분만 반영한다",()=>{
+  const p=attackFixture(1081393);
+  const base=calculatePartTwo(p,p.gems);
+  assert.equal(base.inferred,null);
+  for(const food of ["skewer","specialSkewer","steak"] as const){
+    const next=calculatePartTwo({...p,partTwo:{food}},p.gems);
+    assert.ok(next.attack!>base.attack!);
+    assert.equal(next.attackSource,"도핑 변경 추정");
+  }
+});

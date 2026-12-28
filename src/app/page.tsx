@@ -1,6 +1,7 @@
 "use client";
 
 import { loadAttackSettings, saveAttackSettings } from "@/lib/attack-settings";
+import { attackFoods, isAttackFood } from "@/domain/combat/part-two-attack";
 import { calculatePartTwo, petCorrection } from "@/domain/combat/part-two";
 import type {
   CycleSection, CycleEntry, CycleDurationMode, CycleBuilderMode, CycleSkillRatioSettings,
@@ -2539,6 +2540,12 @@ export default function Home() {
     return {
       context: [
         "전투 특성 " + Object.entries(snapshot.partTwo?.attributes ?? {}).map(([k,v])=>k+" "+(v??"미확인")).join(" · "),
+        ...(snapshot.partTwo ? [
+          "만찬 주스탯 "+snapshot.partTwo.selectedBanquet+"% · 요리 "+
+          (isAttackFood(snapshot.partTwo.food) ? attackFoods[snapshot.partTwo.food].name+" "+attackFoods[snapshot.partTwo.food].effect :
+            ({none:"없음",wine:"와인",blessing:"축복",azena:"아제나"})[snapshot.partTwo.food])+
+          " · 공격력 기준 "+snapshot.partTwo.attackSource+" · 서폿 공증 +"+Math.round(snapshot.partTwo.supportGain),
+        ] : []),
         "공격력 " + snapshot.finalAttackPowerSnapshot.total + " · " + (cycleBuilderMode==="sequence"?"순서":"횟수") + " 방식",
         "보석 " + inventory.map(g=>g.skill+" "+g.slot+g.level).join(", "),
         ...rows.slice(0,16).map(row=>row.skillName+" DPS "+Math.round(row.totalDamage/seconds)+" · 사용 "+row.count.toFixed(2)+"회 · 백어택 설정 "+cycleRatioFor(row.skillName,"backAttackRate")+"% · 청룡진 "+(row.azureCount??0)+"회 · 연가심공 "+(row.yeongaCount??0)+"회"),
@@ -2944,6 +2951,7 @@ export default function Home() {
       allCycleBackAttackRate,
       allCycleCooldownRate,
       ...(!character.partTwo && { supportRageBuff }),
+      selectedFood: sharedCombatSnapshot?.partTwo?.food,
       mealPercent: sharedCombatSnapshot?.partTwo?.selectedBanquet ?? 0,
       banquetBuff: !!sharedCombatSnapshot?.partTwo?.selectedBanquet,
       blessingFood: sharedCombatSnapshot?.partTwo?.food === "blessing",
@@ -3570,10 +3578,15 @@ export default function Home() {
                         <option value="blessing">축복 · 공속 +3%</option>
                         <option value="azena">아제나 · +6,000</option>
                         <option value="wine">와인 · 이속 +3%</option>
+                        {Object.entries(attackFoods).map(([key,item])=>(
+                          <option key={key} value={key} title={item.name}>
+                            {item.effect} · {item.name}
+                          </option>
+                        ))}
                       </select>
                       <div className="meal-state">
-                        <small title="기본 공격력과 일치하는 만찬·아제나 조합이 하나일 때만 자동으로 선택합니다. 동료 효과는 장비·성장에서 입력하세요.">
-                          {manual.food != null || manual.banquetPercent != null ? "직접 선택" : inferred ? "역산 일치" : "자동 판정 불가"}
+                        <small title="기본 공격력과 일치하는 만찬·요리 조합이 하나일 때만 자동으로 선택합니다. 동료 효과는 장비·성장에서 입력하세요.">
+                          {isAttackFood(food) && !inferred ? "조회 시 요리 없음 가정" : manual.food != null || manual.banquetPercent != null ? "직접 선택" : inferred ? "역산 일치" : "자동 판정 불가"}
                         </small>
                         <button
                           type="button"
