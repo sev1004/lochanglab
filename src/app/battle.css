@@ -1863,6 +1863,17 @@ body:has(.simulator-shell[data-battle]) {
 .opt-tradeoff,.dragon-status {display:block;margin-top:4px}
 [data-battle] .rail .score {margin-bottom:0}
 .rail-compare {margin:0 -20px 16px;padding:14px 20px;border-bottom:1px solid var(--line);background:#181c27;font-size:13px;color:#b9c8de}
+.rail .rail-differences {margin:0 0 8px;padding:0;overflow-wrap:anywhere}
+.rail .rail-differences summary {padding:4px 0;color:#bed5fa;cursor:pointer}
+.rail-differences div {padding:5px 0;border-top:1px solid var(--line)}
+.rail-differences b {display:block;font-variant-numeric:tabular-nums;font-size:13px}
+.stat-difference[data-trend=up] {color:#5ce8ba}
+.stat-difference[data-trend=down] {color:#ff857e}
+.edit-dps-delta {display:flex;align-items:baseline;justify-content:space-between;gap:4px 8px;flex-wrap:wrap;padding-bottom:10px;font-variant-numeric:tabular-nums}
+.edit-dps-delta b {margin-left:auto;font-size:14px}
+@media(max-width:900px) {
+  .rail .edit-dps-delta {padding:4px 8px}
+}
 [data-battle] .rail .rail-compare .compare-toggle {display:none}
 .compare-body,.compare-body label,.compare-actions {display:grid;align-items:center;gap:9px;min-width:0}
 .compare-body label {grid-template-columns:auto minmax(0,1fr);font-weight:600;color:#f5dfbb}

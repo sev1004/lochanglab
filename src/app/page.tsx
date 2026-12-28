@@ -3745,8 +3745,10 @@ export default function Home() {
                     <ResultRail
                       common={sharedCombatSnapshot.partTwo}
                       dps={expectedDps}
+                      originalDps={base?.comparisonSummary?.expectedDps}
+                      originalLabel={shared ? "공유 원본" : "조회 원본"}
                       baseline={reference?.comparisonSummary?.expectedDps}
-                      comparison={reference?.comparisonSummary}
+                      comparison={(referenceId ? reference : base)?.comparisonSummary}
                       referenceLabel={referenceLabel}
                       referenceId={referenceId}
                       choices={comparisonChoices}
