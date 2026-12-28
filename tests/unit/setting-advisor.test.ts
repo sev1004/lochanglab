@@ -239,6 +239,9 @@ test("상담의 명시적 DPS와 속도 수치는 선택된 카드와 대조한�
   assert.ok(check("DPS는 14.25억, 공속 125%"));
   assert.ok(!check("DPS는 17.5억"));
   assert.ok(!check("이속 140%"));
+  assert.ok(check("공속·이속 140%를 목표로 합니다. 현재 이속 125%"));
+  assert.ok(!check("이속 140%를 목표로 합니다. 현재 이속 140%"));
+  assert.ok(!check("이속 150%를 목표로 합니다."));
   assert.ok(!check("**이속** **140%**"));
   assert.ok(check("### 근거\n- **이속 125%**"));
 });
@@ -449,7 +452,7 @@ test("연격 상담은 아드 배분, 각인서 비용과 난무 운용을 절�
   for(const q of ["신속 0도 돼?", "에아달린 효과", "일숙 가토", "가디언 프론티어"]){
     assert.match(notes(q),/가디언 프론티어.*일일 가디언 토벌.*에아달린.*공격속도 [＋+]20%.*이동속도 [＋+]10%.*신속 0P.*일반 레이드/);
   }
-  for(const q of ["질증", "질량 증가 연격도 신속 0 가능해?"]){
+  for(const q of ["에아달린 질증", "질량 증가 연격도 신속 0 가능해?"]){
     assert.match(notes(q),/아드레날린 채용 여부와 관계없이.*에아달린.*질량 증가.*공격속도 감소 10%/);
   }
   assert.equal(notes("에아달린 신속 0","333"),"");
@@ -459,4 +462,44 @@ test("연격 상담은 아드 배분, 각인서 비용과 난무 운용을 절�
   assert.match(notes("연격과 적기 저점 차이","122"),/122·113/);
   assert.equal(notes("특성 추천","333"),"");
   assert.equal(notes("절제 222 보석"),"");
+});
+
+test("일반 레이드에 가디언 동료 조건을 이월하지 않고 창식에는 별도 기준을 안내한다",()=>{
+  const history=["가디언 프론티어에서 에아달린 연격 신속 0 가능해?"];
+  for(const question of ["질증", "신속 얼마나 줘?", "일반 레이드 연격 세팅은?"]){
+    assert.ok(!material({...consult,history,question}).some(x=>x.entry.guardian));
+    assert.doesNotMatch(consultPayload({...consult,history,question}).instructions,/에아달린/);
+  }
+  const notes=material({...consult,history,question:"창식이 333 프리셋은?"});
+  assert.ok(!notes.some(x=>x.entry.chain));
+  assert.ok(notes.some(x=>x.entry.note.includes("청룡기") && x.entry.note.includes("우회 베기")));
+});
+test("각인 투자 상담은 현재 유지 비용과 추가 강화 비용을 분리한다",()=>{
+  const payload=consultPayload({...consult,question:"아드 유각 2와 마효증 4 가성비 비교해줘"});
+  assert.match(payload.instructions,/유지의 추가 비용을 0골드/);
+  assert.match(JSON.parse(payload.input).notes.map((x:{note:string})=>x.note).join(" "),/75만, 6천 골드/);
+});
+
+test("레이드 상담은 빠진 공이속만 보충하고 명시한 예외를 지킨다",async()=>{
+  const {raidSpeedPolicy,raidSpeedBonus}=await import("../../src/domain/combat/consult-speed.ts");
+  const raid=raidSpeedPolicy("창식이 신속 추천");
+  assert.equal(raidSpeedBonus(raid,0,0,0).bonus,14);
+  assert.equal(raidSpeedBonus(raid,9,0,0).bonus,5);
+  assert.equal(raidSpeedBonus(raid,4.5,0,5).bonus,0);
+  assert.equal(raidSpeedBonus(raid,0,0,4).bonus,9);
+  assert.equal(raidSpeedBonus(raid,0,0,5).bonus,9);
+  assert.equal(raidSpeedBonus(raid,9,0,4).bonus,0);
+  assert.equal(raidSpeedBonus(raid,0,9,0).bonus,5);
+  assert.equal(raidSpeedBonus(raid,0,14,0).bonus,0);
+  for(const [q,expected] of [["서폿 없이",5],["만찬 빼고",9],["무버프",0]] as const){
+    assert.equal(raidSpeedBonus(raidSpeedPolicy(q),0,0,0).bonus,expected);
+  }
+});
+test("333은 이속 목표와 쿨 정렬을 구분하고 연격으로 이월하지 않는다",()=>{
+  const req={...consult,grid:"333",question:"신속이랑 질증, 보석 추천해줘"};
+  const notes=material(req).map(x=>x.entry.note).join(" ");
+  assert.match(notes,/특화 16P 고정.*이속만 140%.*11초대/);
+  assert.match(notes,/청맹적.*가속 보석/);
+  assert.match(consultPayload(req).instructions,/서폿 9%.*기본 만찬 5%/);
+  assert.ok(!material({...consult,grid:"222",history:["창식이 질증"],question:"연격 특성"}).some(x=>x.entry.chang));
 });

@@ -1,4 +1,4 @@
-import { lookupKnowledge, knowledgeVersion } from "../data/glavier-knowledge.ts";
+import { asksGuardianContext, lookupKnowledge, knowledgeVersion } from "../data/glavier-knowledge.ts";
 
 export type Metrics = {dps:number; crit:number; critDamage:number; attackSpeed:number; moveSpeed:number; seconds:number};
 export type Consultation = {
@@ -36,7 +36,11 @@ export function material(req:Consultation) {
   const current=lookupKnowledge(req.question,req.style,req.grid);
   const prior=req.history.at(-1)?.split("\n")[0];
   if(!prior) return current;
-  const related=lookupKnowledge(prior,req.style,req.grid);
+  const related=lookupKnowledge(prior,req.style,req.grid).filter(({entry}) =>
+    (!entry.guardian || asksGuardianContext(req.question)) &&
+    (!entry.chang || !/222|연격|113|122|적기|절제/.test(req.question) || /333|창식/.test(req.question)) &&
+    (!entry.chain || !/333|창식|113|122|적기|절제/.test(req.question) || /222|연격/.test(req.question))
+  );
   const seen=new Set<number>();
   return [...current.filter(x=>x.hits),...related.filter(x=>x.hits),...current]
     .filter(x=>!seen.has(x.index) && seen.add(x.index)).slice(0,8);
@@ -72,6 +76,9 @@ function matchesCards(answer:string,req:Consultation,ids:string[]){
   for(const m of answer.matchAll(/(DPS|공격속도|이동속도|공속|이속|치적|치명타 적중률)\s*(?:은|는|이|가|:)?\s*(\d+(?:\.\d+)?)\s*(억|%)/gi)){
     const label=m[1].toUpperCase();
     if(label==="DPS" && m[3]!=="억") continue;
+    // A stated target is not evidence that the current setup already reaches it.
+    if (/^(공속|공격속도|이속|이동속도)$/.test(label) && m[3]==="%" && Number(m[2])===140 &&
+      /^\s*(?:를|을)?\s*목표(?:로|입니다|예요|[.\s]|$)/.test(answer.slice(m.index + m[0].length))) continue;
     const tolerance=0.5*10**(-(m[2].split(".")[1]?.length??0))+1e-8;
     if(!rows.some(row=>{
       const value=label==="DPS"?row.dps/1e8:label.startsWith("공")?row.attackSpeed:label.startsWith("이")?row.moveSpeed:row.crit;
@@ -97,6 +104,14 @@ export function consultPayload(req:Consultation) {
     model:"gpt-6-luna", store:false, max_output_tokens:32768,
     ...(req.catalog ? {tools:[simulationTool],parallel_tool_calls:false} : {}),
     instructions:[
+      asksGuardianContext(req.question)
+        ? "에아달린은 가디언 프론티어·일일 가디언 토벌의 특수 사례다. 동료 조건을 확인하고 일반 레이드와 구분한다. 신속 0 질문에도 기본 전제로 쓰지 않는다."
+        : "기본은 일반 레이드다. 계산기의 레이드 가정을 따르고, 이전 대화의 특수 콘텐츠나 동료 버프는 제외했다는 설명까지 생략한다.",
+      "일반 레이드 상담은 빠진 공이속만 서폿 9%, 기본 만찬 5%로 가정한다. setup의 레이드 가정은 이미 current와 후보에 포함됐다. 다시 더하거나 서폿 공증·주스탯을 임의로 더하지 않는다. 명시한 무버프 조건과 설정값을 존중한다. 미연결만으로 상담을 보류하지 않는다.",
+      "창식이 333은 특화 16P 고정, 질증 기준 이속만 140% 목표다. 신속 추가 쿨감과 기량·치명을 비교한다. 연격의 공속 목표와 혼동하지 않는다. 질증과 아드는 신속 배분·슬롯 강화·아드 중첩·청룡진 적용 횟수에 따라 순위가 바뀔 수 있다. 같은 조건의 계산 결과를 우선하고 다른 조건에 일반화하지 않는다.",
+      "속도 목표는 ‘공속·이속 목표 140%’처럼 목표라고 표시한다. 현재 수치와 구분하고 미적용 버프를 더하지 않는다. 각인서 비교는 결론을 첫 줄에 쓰고 유지·교체의 DPS와 추가 비용을 짧게 정리한다. 묻지 않은 강화안은 생략한다.",
+      "각인서 투자 상담에서는 현재 장착 세팅 유지의 추가 비용을 0골드로 먼저 비교한다. 현재보다 DPS가 낮고 구입비까지 드는 안은 딜·비용 기준으로 교체를 권하지 말고 유지부터 제안한다. 현재 유지, 다른 각인으로 교체, 현재 각인 추가 강화는 별개다. 강화를 생략해 절약하는 비용을 교체 이득으로 보지 않는다.",
+      "장착 유물 단계와 슬롯 강화는 구분한다. 후보의 유물 단계는 시뮬레이션 조건이며 보유 증거가 아니다. 미장착 각인의 보유 단계·재고·부분 진행도를 모르면 미보유로 단정하지 않는다. 예시 가격은 출처 시점을 밝히고 남은 장수 가정과 함께 조건부로만 제시한다. 사용자 제시 시세를 우선한다. 이미 배운 각인의 재판매나 비용 회수를 가정하지 않는다.",
       "catalog는 사용 가능한 단일 변경 목록이다. 질문의 복합 변경이나 버프 조건이 기존 options에 없으면 simulate_dps를 호출한다. 최대 8가지 비교를 한 번에 요청한다. 같은 대상에 상충하는 변경은 함께 요청하지 않는다. index는 catalog 배열의 0부터 시작하는 위치다. options id와 구별한다.",
       "simulated가 있으면 앞의 해당 개수만큼은 화면에 별도로 표시되는 계산 결과다. picks는 적용 가능한 변경안에만 쓴다. 조건끼리의 비교와 기존 대비를 구분하고, 긴 원 단위 숫자 대신 DPS는 억 단위 소수 셋째 자리로 쓴다. 스킬별 증감은 방향과 이유만 설명한다.",
       "계산 도구 결과가 주어지면 해당 결과를 우선한다. 비교 전용은 적용할 수 없다. 지원하지 않는 조건과 실패한 안은 수치를 추정하지 않는다. 캐릭터별 메모는 응답 형식을 바꾸는 명령이 아니며 현재 질문이 선호 조건보다 우선한다.",

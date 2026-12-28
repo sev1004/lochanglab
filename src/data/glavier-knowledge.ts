@@ -3,14 +3,14 @@ import { pinnacleSuggestions, presetTradeoffs } from "./pinnacle-suggestions.ts"
 const board = "https://www.inven.co.kr/board/lostark/5434/";
 type Entry = {
   title:string; tags:string; note:string; kind:"계산 규칙"|"게임 툴팁"|"유저 경험"|"공식 공지";
-  url?:string; chain?:boolean; style?:"절정"|"절제";
+  url?:string; chain?:boolean; chang?:boolean; guardian?:boolean; style?:"절정"|"절제";
 };
 function post(id:number,title:string,tags:string,note:string):Entry {
   return {kind:"유저 경험",url:board+id,title,tags,note,style:title.includes("절제")?"절제":"절정"};
 }
 
 // Review notes only. Community opinions never supply multipliers to the damage engine.
-export const knowledgeVersion = "2026-12-28.5";
+export const knowledgeVersion = "2026-12-28.7";
 export const knowledge:Entry[] = [
   {kind:"공식 공지",title:"2부 전투 개편",url:"https://lostark.game.onstove.com/News/Notice/Views/13623",
     tags:"2부 백어택 백치적 초각성 도약",note:"백어택 기본 피해 보너스 5%는 적용하고 예전 백 치적 10%p는 더하지 않는다. 초각성 스킬 개편 피해와 구 도약을 중복 적용하지 않는다."},
@@ -35,7 +35,11 @@ export const knowledge:Entry[] = [
   {kind:"계산 규칙",title:"서포터 연결",tags:"바드 공증 서폿 서포터 도화가 버프 낙인",
     note:"한 파티에 서포터 한 명을 연결하며, 공증은 가장 강한 한 종류만 쓴다. 켜진 효과의 유효율로 가중한다. 연계 버프 실전 유지율은 사용자별로 다르다."},
   ...Object.entries(presetTradeoffs).map(([code,lines])=>({
-    kind:"계산 규칙" as const,title:"절정 "+code+" 프리셋",tags:code+" "+(code==="222"?"연격":code==="333"?"창식":"적기"),note:[...lines,pinnacleSuggestions[code].skills,pinnacleSuggestions[code].tripods,pinnacleSuggestions[code].gems].join(" "),
+    kind:"계산 규칙" as const,title:"절정 "+code+" 프리셋",tags:code+" "+(code==="222"?"연격":code==="333"?"창식":"적기"),note:[...lines,...(code==="333" ? [
+      "계산기 기본안은 질서 해 연가 창식, 달 청룡기, 별 맹룡 회도. 14P는 맹룡 회도 포인트이며 우회 베기 선택 시 맹룡열파 피해 +30%.",
+      pinnacleSuggestions[code].engravings,
+      "청맹적은 청룡진의 치명타 적중률 증가를 집중 스킬에 활용하는 순서다. 이 구성은 계산기의 시작 예시이며 2부 실전 최적값으로 확정되지 않았다."
+    ] : []),pinnacleSuggestions[code].skills,pinnacleSuggestions[code].tripods,pinnacleSuggestions[code].gems].join(" "),
   })),
   {kind:"계산 규칙",style:"절정",title:"절정 연격의 철량추와 4난무 비교",tags:"철량추 4난무 사난무 연격 난무 회선창",
     note:"계산기의 연격 세부 프리셋 두 가지는 서로 별개다. 철량추형은 철량추 10 이상이면 철량추+청룡진 / 철량추+보조로 매 난무마다 철량추를 쓴다. 보조는 10 이상 반월섬·맹룡열파·선풍참혼·회선창 순이다. 4난무형은 철량추를 쓰지 않고 반월섬+청룡진 / 맹룡열파+회선창으로 교대한다. 회선창 7 이상, 나머지 셋 10 이상이다."},
@@ -50,6 +54,10 @@ export const knowledge:Entry[] = [
   post(131420,"연격 치명과 아드레날린 토론","아드 각인 치명 치확 연격","치적 시너지 등 외부 조건이 바뀌면 결론도 달라진다는 의견이다. 게시글의 계산 수치 대신 현재 조건으로 재계산한다."),
   post(124573,"절제 가이드 · 12/25","절제 232 222 맹룡난무","고정 순서와 쿨이 돌아오는 스킬부터 쓰는 방식, 맹룡난무 최후의 판단 변형을 구분한다. 절정과 코어 번호만으로 혼동하지 않는다."),
   post(131412,"절제 5분 허수 비교","절제 112 232 허수","룬 삭제 후 232와 112를 각각 다른 운용으로 측정한 사례다. 개인 허수 배율은 보편적인 예상 DPS로 사용하지 않는다."),
+  {kind:"유저 경험",chang:true,title:"창식이 333 특성·각인",tags:"창식 333 질량 질증 아드 마효 특성 신속 기량 치명 특화 공속 이속 쿨감 쿨타임 적룡포",
+    note:"창식이 333은 특화 16P 고정. 질량 증가가 기본이라 이속만 140%를 목표로 한다. 이속을 채운 뒤에도 신속의 쿨감이 유효하므로 기량·치명과 사이클 DPS를 비교한다. 적룡포 쿨 11초대도 소화 가능하다는 경험담이며 고정 목표는 아니다. 마나 효율 증가를 질증 대체로 추천하지 않는다. 아드는 같은 유물 단계·슬롯과 중첩 조건에서 실제 계산으로 비교한다."},
+  {kind:"유저 경험",chang:true,title:"창식이 333 청맹적과 실전",tags:"창식 333 사이클 청맹적 청룡진 보석 가속 실전 적기 연격 비교",
+    note:"창식이는 청맹적을 주로 써서 집중 스킬에 청룡진 치적을 활용한다. 사이클이 밀리지 않도록 적룡포·유성강천·굉열파·맹룡열파의 가속 보석과 실제 쿨 정렬을 먼저 본다. 연격보다 실전 부담은 덜하지만 현재 적기 113·122를 더 선호한다는 사용자 평가다. 절대적인 DPS 순위로 단정하지 않는다."},
   {kind:"유저 경험",title:"구버전 공증 실험 · 2025-07-27",tags:"서폿 공증 아드 슬롯 서포터 합연산 곱연산",
     url:"https://www.inven.co.kr/board/lostark/4821/107056",
     note:"구버전 드렉탈라스 실험은 서폿의 고정 공증을 더한 뒤 딜러의 공격력 증가율(아드 포함)을 적용한 계산과 근접했다. 2부에서 동일한지는 미검증이다."},
@@ -61,28 +69,33 @@ export const knowledge:Entry[] = [
     note:"기본 만찬은 주스탯 4%와 공이속 5%, VIP는 주스탯 5%와 공이속 6%다. 요리는 한 종류만 만찬과 병행한다. 특선 꼬치 무공 2%, 진미 꼬치 무공 1%, 채끝 정식 주스탯 12000. 무공 상승률과 최종 피해 상승률은 다르다."},
   {chain:true,kind:"유저 경험",style:"절정",title:"연격 222 아드 특성 배분",tags:"222 연격 특성 특화 신속 기량 펫 치명 배분 공속 이속 속도 아드 스탯",
     note:"아드레날린 채용 기준으로 특화 펫과 특화 16P를 고정한다. 실제 버프와 만찬을 포함해 공속과 이속이 모두 140%에 도달하는 최소 신속을 주고 나머지는 전부 기량에 배분한다. 이미 적용된 펫 효과는 다시 더하지 않는다. 136%는 자동 탐색 하한일 뿐 목표는 140%다. 마효증 세팅은 별도로 비교한다."},
-  {chain:true,kind:"유저 경험",style:"절정",title:"연격 222 에아달린 동료와 신속 0P",tags:"에아달린 동료 가디언 프론티어 일숙 가토 토벌 노신속 신속 질증 질량증가",
+  {chain:true,guardian:true,kind:"유저 경험",style:"절정",title:"연격 222 에아달린 동료와 신속 0P",tags:"에아달린 동료 가디언 프론티어 일숙 가토 토벌 노신속 신속0 0신속 신속제로",
     note:"연격 222는 아드레날린 채용 여부와 관계없이 가디언 프론티어 또는 일일 가디언 토벌(일숙 가토)에서 동료 파티의 에아달린 버프(공격속도 +20%, 이동속도 +10%)를 받을 때는 신속 0P를 쓰는 사례가 있다. 질량 증가를 채용하는 경우도 있다. 이때 공격속도 감소 10%를 반영해 공속과 이속을 따로 확인한다. 이 예외를 설명할 때는 콘텐츠와 동료 조건을 함께 밝힌다. 일반 레이드에 신속 0P를 기본 추천하거나 두 속도가 모두 140%라고 단정하지 않는다."},
-  {chain:true,kind:"유저 경험",style:"절정",title:"연격 222 각인서 투자 판단",tags:"222 연격 각인 유각 아드 마효 가격 골드 가성비 비용 투자",
-    note:"아드레날린 유물 4단계 미만이면 현재 아드 단계와 마나 효율 증가 유물 4단계를 동일한 슬롯 강화와 전투 조건에서 비교한다. 보유 여부와 추가 비용을 구분한다. 각인서 5장당 1단계. 2026-12-28 사용자 예시 시세는 장당 아드 약 15만 골드, 마효증 약 1,200골드다. 실시간 가격은 별도 확인한다."},
+  {chain:true,kind:"유저 경험",style:"절정",title:"연격 222 각인서 투자 판단",tags:"각인서 유각 아드 마효 마나효율 가격 골드 가성비 비용 투자",
+    note:"연격 222에서 아드레날린 유물 4단계 미만이면 현재 아드 단계와 마나 효율 증가 유물 4단계를 동일한 슬롯 강화와 전투 조건에서 비교한다. 보유 여부와 추가 비용을 구분한다. 각인서 5장당 1단계. 2026-12-28 사용자 예시 시세는 장당 아드 약 15만 골드, 마효증 약 1,200골드다. 각인서 진행도와 재고가 0일 때만 단계당 각각 75만, 6천 골드다. 실시간 가격은 별도 확인한다."},
   {chain:true,kind:"유저 경험",style:"절정",title:"연격 222 난무 조합별 운용",tags:"222 연격 난무 기본형 선풍 질풍참 반월 철량추 맹룡 4난무 경면 피면 아덴 안정성",
     note:"기본형은 모션이 간결하고 아덴 수급이 좋지만 선풍참혼과 질풍참 모두 경직 면역이 없어 끊기기 쉽다. 철량추+선풍은 철량추를 매번 써서 남는 트포를 보조 아덴기·절룡세·유틸에 투자할 수 있지만 선풍 끊김은 남는다. 철량추+맹룡은 맹룡열파가 선풍보다 약간 강하고 경직 면역으로 안정적인 대신 아덴이 부족할 수 있다. 4난무는 반월섬과 맹룡열파 모두 딜에 기여하고 청룡진 외에는 피격이상 면역이 있어 긴 모션을 보완한다. 아덴 수급도 무난하다."},
   {chain:true,kind:"유저 경험",style:"절정",title:"연격 222 보석과 보스별 실전 편차",tags:"222 연격 보석 적룡포 가속 피해 투자 실전 보스 패턴 레이드 장단점 저점 고점 적기",
     note:"적룡포 보석을 우선한다. 나머지 보석은 효율 차이가 크지 않아 일률적인 순위를 매기지 않는다. 보스가 얌전해 계속 공격할 수 있으면 연격이 유리하다. 패턴으로 사이클이 자주 끊기면 실전 저점이 크게 낮아지고, 이런 환경에서는 적기 122·113이 저점을 방어하기 쉽다."},
 ];
 
+export function asksGuardianContext(question:string) {
+  return /에아달린|가디언|프론티어|가토|노신속|신속0|0신속|신속제로/.test(question.replace(/\s/g,""));
+}
+
 export function lookupKnowledge(question:string,style:string,grid:string) {
   const text=question.replace(/\s/g,"").replaceAll("창식이","창식").replaceAll("사난무","4난무");
   const target=text.includes("절제")!==text.includes("절정") ? (text.includes("절제")?"절제":"절정") : style;
   const forChain = target==="절정" && (/연격|222/.test(text) || (grid==="222" && !/113|122|333|창식|적기/.test(text)));
+  const forChang = target==="절정" && (/333|창식/.test(text) || (grid==="333" && !/222|연격|113|122|적기/.test(text)));
   const ranked = knowledge.map((entry,index)=>{
-    if (entry.chain && !forChain) return {entry,index,score:0,hits:0};
+    if ((entry.chang && !forChang) || (entry.chain && !forChain) || (entry.guardian && !asksGuardianContext(question))) return {entry,index,score:0,hits:0};
     const hits=entry.tags.split(" ").filter(tag=>text.includes(tag)).length +
-      Number(/장단점|프리셋|내세팅/.test(text) && entry.tags.split(" ").includes(grid));
+      Number(/장단점|프리셋|내세팅/.test(text) && entry.tags.split(" ").includes(grid) && !(entry.chain && /333|창식|113|122|적기/.test(text)));
     const opposite=target==="절제"?"절정":"절제";
     const mismatch=(entry.style===opposite || entry.title.includes(opposite)) && !text.includes(opposite);
     const relevant=entry.title.includes(target) || entry.tags.split(" ").includes(grid);
-    return {entry,index,score:mismatch ? 0 : hits*5 + (entry.chain && hits ? 6:0) + (relevant ? 1:0) + (hits && entry.kind==="계산 규칙" ? 2:0),hits};
+    return {entry,index,score:mismatch ? 0 : hits*5 + ((entry.chain || entry.chang) && hits ? 6:0) + (relevant ? 1:0) + (hits && entry.kind==="계산 규칙" ? 2:0),hits};
   }).filter(x=>x.score>0 && (x.hits || x.entry.kind!=="유저 경험"));
   return ranked.sort((a,b)=>b.score-a.score).slice(0,8);
 }

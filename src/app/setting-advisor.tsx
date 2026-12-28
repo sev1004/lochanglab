@@ -7,7 +7,8 @@ import {
   type Advice, type AdviceRequest, type AdvisorPlan, type Question,
 } from "../lib/setting-advisor";
 
-export type Inspect = (profile: CharacterProfile, critSynergy?:number) => {
+export type Inspect = (profile: CharacterProfile, critSynergy?:number, raid?:import("../domain/combat/consult-speed").RaidSpeedPolicy) => {
+  raidNote?:string;
   grid?: string | null;
   supportGain?: number;
   gaugeBonus?: number | null;

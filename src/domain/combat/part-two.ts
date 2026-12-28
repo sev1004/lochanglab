@@ -1122,7 +1122,7 @@ function collectStats(
   return {
     statLines,
     skillSources: [...skillRows.values()],
-    supportSpeed,supportMove,supportMultiplier,
+    supportBoth,supportSpeed,supportMove,supportMultiplier,
     supportGain: uptime("attack") * (plainGain + uptime("fate") * (enhancedGain - plainGain)),
     apiAttack,
     adrenaline,

@@ -30,6 +30,7 @@ export const pinnacleSuggestions: Record<
   },
   ...Object.fromEntries(["333","113","122"].map(code => [code, {
     ...shared,
+    stats: code === "333" ? "특화 16P · 이속 140%를 채운 뒤에도 신속 쿨감과 기량·치명 효율 비교" : shared.stats,
     tripods: redDragon + " · 맹룡열파 " + (code === "122" ? "추가 베기" : "우회 베기") + " · 반월섬 강풍 베기 · 사두룡격 재빠른 손놀림 · 유성강천 3트포 강력한 마무리",
     gems: "피해 " + (code === "122" ? "적룡포·굉열파·유성강천·사두룡격·맹룡열파·반월섬" :
       "적룡포·맹룡열파·굉열파·유성강천·사두룡격·반월섬") + " / " + haste,

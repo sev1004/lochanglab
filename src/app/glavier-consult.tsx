@@ -3,6 +3,7 @@ import type { CharacterProfile } from "../domain/character/character-mapper";
 import { rankFreeChanges, requestedPlans, type Change, type Plan } from "../domain/combat/free-optimizer";
 import { allocationNames, allocationScope, compareAllocations, supportSlotCases } from "../domain/combat/consult-allocation";
 import { knowledge } from "../data/glavier-knowledge";
+import { raidSpeedPolicy } from "../domain/combat/consult-speed";
 import { simulationCandidate } from "../domain/combat/consult-simulation";
 import { historyLimit, parseSession, sessionKey, summarize, secretText, type RecordTurn } from "../lib/consult-session";
 import { CONSULT_BYTES, validScenarios, relevantOptions, material, validConsultation, validReply, type Consultation, type Metrics } from "../lib/glavier-consult";
@@ -93,7 +94,9 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
   function cancel() {task.current?.abort();task.current=null;status("");}
   async function ask(prompt=question) {
     if(!ready || task.current || !prompt.trim()) return;
-    const base=inspect(profile);
+    const raid=raidSpeedPolicy(prompt);
+    const evaluate:Inspect=(p,crit)=>inspect(p,crit,p!==profile && profile.support && !p.support ? {...raid,support:false} : raid);
+    const base=evaluate(profile);
     if(!style || !base?.dps) { fail("먼저 스킬과 사이클을 설정해 현재 DPS를 확인하세요.");return; }
     const text=prompt.trim();
     if(secretText(text)) {
@@ -104,10 +107,12 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
     task.current=controller;
     status("현재 세팅과 변경안을 계산하고 있어요…");fail("");
     try {
-      const changes=candidates();
+      const keepSpec=base.grid==="333" && profile.arkPassive.stats?.some(s=>s.name==="특화" && s.level===16)
+        && !/특화/.test(text);
+      const changes=candidates().filter(c=>!keepSpec || c.group!=="특성" || c.from!=="특화");
       const cache=new WeakMap<CharacterProfile,ReturnType<Inspect>>();
       const score=(p:CharacterProfile)=>{
-        const x=inspect(p);cache.set(p,x);return x?.dps ?? 0;
+        const x=evaluate(p);cache.set(p,x);return x?.dps ?? 0;
       };
       const scope=allocationScope(text);
       const direct=requestedPlans(profile,changes,text,score);
@@ -159,16 +164,17 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
           ? knowledge.flatMap((entry,i)=>entry.url?.endsWith("/107056") ? [i] : []) : [];
         const next:Turn={question:text,answer:summary,sources,current,source:profile,constraints,
           cards,offline:false,calculated:true,comparisons};
+        if(base.raidNote) next.answer=base.raidNote+"\n\n"+next.answer;
         remember(next);
         return;
       }
-      const ranked=ranking ?? await rankFreeChanges(profile,base.dps,changes,score,signal);
+      const ranked=(base.raidNote || keepSpec ? undefined : ranking) ?? await rankFreeChanges(profile,base.dps,changes,score,signal);
       signal.throwIfAborted();
       const pool=new Map<string,Card>();
       for(const plan of [...direct,...relevantOptions([...ranked.plans,...ranked.singles],text)]){
         const label=plan.changes.map(c=>c.text).join(" / ");
         if(pool.has(label)) continue;
-        const x=cache.get(plan.profile) ?? inspect(plan.profile);
+        const x=cache.get(plan.profile) ?? evaluate(plan.profile);
         if(x && Math.round(x.dps)===Math.round(plan.dps)) pool.set(label,{plan,label,stats:metrics(x),impact:skillImpact(base,x)});
         if(pool.size>=160) break;
       }
@@ -176,6 +182,7 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
       const stats=profile.arkPassive.stats ?? [];
       const support=profile.support;
       const setup=[
+        ...(base.raidNote ? [base.raidNote+" · current와 options 모두 반영 완료. 만찬 주스탯과 서폿 공증은 설정값 그대로."] : []),
         ...(memo?"캐릭터 선호 조건 "+memo:"").match(/[\s\S]{1,320}/g)??[],
         ...(summary?"과거 대화 발췌 (현재 수치 아님) "+summary:"").match(/[\s\S]{1,320}/g)??[],
         ...list.slice(0,6).flatMap((c,i)=>c.impact ? ["c"+i+" 스킬 DPS 증감 상위 2개 "+c.impact] : []),
@@ -229,7 +236,7 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
           for(const [i,scenario] of result.scenarios.entries()){
             signal.throwIfAborted();
             const candidate=simulationCandidate(profile,changes,scenario);
-            const data=candidate && inspect(candidate.profile,candidate.crit);
+            const data=candidate && inspect(candidate.profile,candidate.crit,scenario.support==="off"?{...raid,support:false}:raid);
             if(!candidate || !data || !Number.isFinite(data.dps) || data.dps<=0){
               reports.push("계산 불가 "+(i+1)+" · "+scenario.indices.map(n=>changes[n].text).join(" / ")+" · 충돌 또는 조건 미충족");
               continue;
@@ -273,6 +280,7 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
           cards:toolCards.length?toolCards:list.slice(0,Math.min(3,direct.length)),offline:true};
       }finally{clearTimeout(timer);}
       if(task.current===controller){
+        if(base.raidNote) next.answer=base.raidNote+"\n\n"+next.answer;
         remember(next);
       }
     }catch(e){
@@ -366,7 +374,7 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
                     <span>공속 {stats.attackSpeed}% · 이속 {stats.moveSpeed}% · 치적 {stats.crit}%</span>
                     {impact && <small>주요 스킬 DPS 증감 · {impact}</small>}
                     {active && plan && !previewOnly && <button type="button" disabled={!!busy} onClick={()=>{
-                      const checked=inspect(plan.profile);
+                      const checked=inspect(plan.profile,undefined,raidSpeedPolicy(turn.question));
                       if(!checked || JSON.stringify(metrics(checked))!==JSON.stringify(stats)){
                         fail("조건이 달라졌어요. 다시 질문해 주세요.");return;
                       }
