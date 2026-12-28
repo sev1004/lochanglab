@@ -7,7 +7,7 @@ import {
   type Advice, type AdviceRequest, type AdvisorPlan, type Question,
 } from "../lib/setting-advisor";
 
-export type Inspect = (profile: CharacterProfile) => {
+export type Inspect = (profile: CharacterProfile, critSynergy?:number) => {
   grid?: string | null;
   supportGain?: number;
   gaugeBonus?: number | null;
@@ -117,7 +117,7 @@ export function SettingAdvisor({profile, ranking, candidates, score, inspect, ap
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
-    const timer = setTimeout(()=>controller.abort("timeout"), 22000);
+    const timer = setTimeout(()=>controller.abort("timeout"), 125000);
     let data: AdviceRequest | undefined;
     try {
       data = facts(profile, plans, inspect, question);

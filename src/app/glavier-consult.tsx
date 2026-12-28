@@ -3,15 +3,17 @@ import type { CharacterProfile } from "../domain/character/character-mapper";
 import { rankFreeChanges, requestedPlans, type Change, type Plan } from "../domain/combat/free-optimizer";
 import { allocationNames, allocationScope, compareAllocations, supportSlotCases } from "../domain/combat/consult-allocation";
 import { knowledge } from "../data/glavier-knowledge";
-import { relevantOptions, material, validConsultation, validReply, type Consultation, type Metrics } from "../lib/glavier-consult";
+import { simulationCandidate } from "../domain/combat/consult-simulation";
+import { historyLimit, parseSession, sessionKey, summarize, secretText, type RecordTurn } from "../lib/consult-session";
+import { CONSULT_BYTES, validScenarios, relevantOptions, material, validConsultation, validReply, type Consultation, type Metrics } from "../lib/glavier-consult";
 import { endpoint, type Inspect } from "./setting-advisor";
 import "./glavier-consult.css";
 
 type Ranked = Awaited<ReturnType<typeof rankFreeChanges>>;
-type Card = { impact?:string; plan:Plan; stats:Metrics; label:string; kind?:string };
+type Card = { impact?:string; previewOnly?:boolean; plan?:Plan; stats:Metrics; label:string; kind?:string };
 type Turn = {
   question:string; answer:string; sources:number[]; cards:Card[]; current:Metrics;
-  source:CharacterProfile; constraints:string; offline:boolean; calculated?:boolean; comparisons?:Awaited<ReturnType<typeof supportSlotCases>>;
+  recap?:string; source?:CharacterProfile; constraints?:string; offline:boolean; calculated?:boolean; comparisons?:Awaited<ReturnType<typeof supportSlotCases>>;
 };
 const examples = ["기량을 신속으로 1~3P 옮기면 딜과 공이속이 얼마나 바뀌어?", "아드와 예둔 중 내 세팅에 맞는 건?", "내 사이클에서 주의할 점은?"];
 const dps = (n:number) => (n/1e8).toFixed(3)+"억";
@@ -29,8 +31,9 @@ function skillImpact(base:NonNullable<ReturnType<Inspect>>, next:NonNullable<Ret
     .slice(0,2).map(([name,v])=>name+" "+Math.round(v).toLocaleString("ko-KR",{signDisplay:"always"})).join(" · ");
 }
 function description(turn:Turn) {
+  if(turn.recap) return turn.recap;
   return [turn.question,...(turn.comparisons??[]).map(c=>c.label+" "+c.ranking[0].label+" DPS "+Math.round(c.ranking[0].dps)),turn.answer.slice(0,760),...turn.cards.map((c,i)=>
-    (i+1)+"안 "+c.label+" DPS "+c.stats.dps+" 공속 "+c.stats.attackSpeed+" 이속 "+c.stats.moveSpeed)].join("\n").slice(0,1800);
+    (i+1)+"안 "+c.label+" DPS "+c.stats.dps+" 공속 "+c.stats.attackSpeed+" 이속 "+c.stats.moveSpeed)].join("\n").slice(0,3600);
 }
 
 export function GlavierConsult({profile,style,activeNames,inspect,ranking,constraints,candidates,apply,undo}:{
@@ -40,6 +43,40 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
 }) {
   const [question,edit] = useState("");
   const [turns,update] = useState<Turn[]>([]);
+  const key=sessionKey(profile.server,profile.name);
+  const [ready,loaded]=useState(false);
+  const [memo,setMemo]=useState("");
+  const [summary,setSummary]=useState("");
+  const [storageError,storageFailed]=useState(false);
+  const [showOld,expand]=useState(false);
+  const scrollNext=useRef(false);
+  useEffect(()=>{
+    try {
+      const saved=parseSession(localStorage.getItem(key));
+      setMemo(saved.memo); setSummary(saved.summary);
+      update(saved.records.map(t=>({...t,sources:[],cards:[]})));
+    } catch {storageFailed(true);}
+    loaded(true);
+  },[key]);
+  useEffect(()=>{
+    if(!ready)return;
+    const records:RecordTurn[]=turns.map(t=>({
+      question:t.question,answer:t.answer,offline:t.offline,calculated:t.calculated,current:t.current,
+      recap:description(t),
+    }));
+    try {
+      if(!records.length&&!memo&&!summary) localStorage.removeItem(key);
+      else localStorage.setItem(key,JSON.stringify({records,memo,summary}));
+      storageFailed(false);
+    } catch {storageFailed(true);}
+  },[turns,key,memo,summary,ready]);
+  function remember(t:Turn){
+    if(turns.length>=historyLimit)setSummary(s=>summarize(s,turns[0]));
+    scrollNext.current=true;
+    update(prev=>[...prev.slice(1-historyLimit).map(x=>({...x,source:undefined,
+      cards:x.cards.map(({plan,...card})=>card)})),t]);
+    edit("");
+  }
   const [busy,status] = useState("");
   const [error,fail] = useState("");
   const task = useRef<AbortController|null>(null);
@@ -50,15 +87,16 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
     return ()=>{ task.current?.abort(); task.current=null; };
   },[profile,constraints]);
   useEffect(()=>{
-    if(latest) bottom.current?.previousElementSibling?.scrollIntoView({block:"start"});
+    if(latest && scrollNext.current) bottom.current?.previousElementSibling?.scrollIntoView({block:"start"});
+    scrollNext.current=false;
   },[latest]);
   function cancel() {task.current?.abort();task.current=null;status("");}
   async function ask(prompt=question) {
-    if(task.current || !prompt.trim()) return;
+    if(!ready || task.current || !prompt.trim()) return;
     const base=inspect(profile);
     if(!style || !base?.dps) { fail("먼저 스킬과 사이클을 설정해 현재 DPS를 확인하세요.");return; }
     const text=prompt.trim();
-    if(/sk-[\w-]{12,}|eyJ[\w-]{15,}\.|Bearer\s+\S{10,}/i.test(text)) {
+    if(secretText(text)) {
       fail("질문에서 API 키를 지워 주세요.");return;
     }
     const controller=new AbortController();
@@ -75,7 +113,8 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
       const direct=requestedPlans(profile,changes,text,score);
       const pair=direct.length===1 && direct[0].changes.length===2 &&
         direct[0].changes.some(c=>c.group==="특성") && direct[0].changes.some(c=>c.group==="각인" && !c.book);
-      if(pair || (scope && !direct.length)){
+      const needsSimulation=/직접\s*계산|시너지|[0-6]\s*중첩/.test(text);
+      if(!needsSimulation && (pair || (scope && !direct.length))){
         status("장착 각인의 슬롯 배치와 특성별 사이클 DPS를 계산하고 있어요…");
         const {best,checked,fixed,ranking:slots}=await compareAllocations(profile,changes,scope??[],score,signal,pair?direct[0].changes:undefined);
         signal.throwIfAborted();
@@ -120,7 +159,7 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
           ? knowledge.flatMap((entry,i)=>entry.url?.endsWith("/107056") ? [i] : []) : [];
         const next:Turn={question:text,answer:summary,sources,current,source:profile,constraints,
           cards,offline:false,calculated:true,comparisons};
-        update(prev=>[...prev.slice(-5),next]);edit("");
+        remember(next);
         return;
       }
       const ranked=ranking ?? await rankFreeChanges(profile,base.dps,changes,score,signal);
@@ -137,6 +176,8 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
       const stats=profile.arkPassive.stats ?? [];
       const support=profile.support;
       const setup=[
+        ...(memo?"캐릭터 선호 조건 "+memo:"").match(/[\s\S]{1,320}/g)??[],
+        ...(summary?"과거 대화 발췌 (현재 수치 아님) "+summary:"").match(/[\s\S]{1,320}/g)??[],
         ...list.slice(0,6).flatMap((c,i)=>c.impact ? ["c"+i+" 스킬 DPS 증감 상위 2개 "+c.impact] : []),
         "특성 포인트 "+stats.map(x=>x.name+" "+x.level).join(", "),
         "각인 "+profile.engravingDetails.map(x=>x.name+" "+(x.apiGrade??x.grade)+(x.apiLevel??x.level)+" 슬롯+"+x.enhanceLevel).join(", "),
@@ -146,35 +187,72 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
           key+" "+(support.uptime?.[key as keyof typeof support.enabled]??100)+"%").join(", ") : "서포터 미연결",
         ...profile.skills.filter(s=>activeNames.has(s.name)).map(s=>s.name+" Lv."+s.level+" "+s.tripods.map(t=>t.name).join(" / ")),
         ...(base.context??[]),
-      ].slice(0,50).map(s=>s.slice(0,350));
+      ].slice(0,65).map(s=>s.trim().slice(0,350)).filter(Boolean);
       const redact=(s:string)=>[profile.name,support?.name].reduce<string>((v,n)=>n && n.length>=2?v.replaceAll(n,"캐릭터"):v,s);
       const req:Consultation={
-        question:redact(text),history:turns.slice(-6).map(t=>redact(description(t))),
-        style,grid:base.grid===null?"미정":base.grid??profile.arkGrid.shorthand??"미정",setup,current:metrics(base),
+        question:redact(text),history:turns.slice(-historyLimit).map(t=>redact(description(t)).slice(0,4000)),
+        catalog:changes.slice(0,512).map(c=>c.text),
+        style,grid:base.grid===null?"미정":base.grid??profile.arkGrid.shorthand??"미정",setup:setup.map(redact),current:metrics(base),
         options:list.map((c,i)=>({...c.stats,id:"c"+i,change:c.label})),
       };
       if(!validConsultation(req)) throw Error("세팅 정보 형식을 확인할 수 없어 전송을 중단했어요.");
       const notes=material(req);
+      const toolCards:Card[]=[];
       let body=JSON.stringify(req);
-      while(new Blob([body]).size>65536 && req.options.length>3){
+      while(new Blob([body]).size>CONSULT_BYTES && req.options.length>3){
         req.options.length=Math.max(3,req.options.length-10);
         body=JSON.stringify(req);
       }
-      if(new Blob([body]).size>65536) throw Error("상담 내용이 너무 깁니다. 새 대화로 다시 시도하세요.");
+      while(new Blob([body]).size>CONSULT_BYTES && req.history.some(h=>h.length>900)){
+        req.history=req.history.map(h=>h.slice(0,Math.max(900,Math.floor(h.length*0.75))));
+        body=JSON.stringify(req);
+      }
+      if(new Blob([body]).size>CONSULT_BYTES) throw Error("상담 내용이 너무 깁니다. 새 대화로 다시 시도하세요.");
       let next:Turn;
-      const timer=setTimeout(()=>controller.abort("timeout"),40000);
+      const timer=setTimeout(()=>controller.abort("timeout"),125000);
       try{
         status("창술사 자료와 계산 결과를 바탕으로 답변을 작성하고 있어요…");
         const host=endpoint();
         if(!host) throw Error("disabled");
-        const response=await fetch(host+"/v1/glavier-consult",{
-          method:"POST",headers:{"Content-Type":"application/json"},body,signal,credentials:"omit",redirect:"error",
-        });
-        const result=await response.json();
-        if(!response.ok) throw Error(result.error);
+        async function request(payload:string){
+          const response=await fetch(host+"/v1/glavier-consult",{
+            method:"POST",headers:{"Content-Type":"application/json"},body:payload,signal,credentials:"omit",redirect:"error",
+          });
+          const result=await response.json();
+          if(!response.ok) throw Error(result.error);
+          return result;
+        }
+        let result=await request(body);
+        if(validScenarios(result,req.catalog!.length)){
+          status("GPT가 요청한 "+result.scenarios.length+"가지 조건을 사이클 계산기로 비교하고 있어요…");
+          const reports:string[]=[];
+          for(const [i,scenario] of result.scenarios.entries()){
+            signal.throwIfAborted();
+            const candidate=simulationCandidate(profile,changes,scenario);
+            const data=candidate && inspect(candidate.profile,candidate.crit);
+            if(!candidate || !data || !Number.isFinite(data.dps) || data.dps<=0){
+              reports.push("계산 불가 "+(i+1)+" · "+scenario.indices.map(n=>changes[n].text).join(" / ")+" · 충돌 또는 조건 미충족");
+              continue;
+            }
+            const {changes:steps,profile:changed,label,previewOnly}=candidate;
+            if(toolCards.some(c=>c.label===label))continue;
+            const impact=skillImpact(base,data);
+            reports.push("계산 도구 결과 c"+toolCards.length+" · "+label+(impact?" · 주요 스킬 DPS 증감 "+impact:""));
+            toolCards.push({label,stats:metrics(data),previewOnly,impact,kind:"직접 계산 "+(toolCards.length+1),
+              plan:{profile:changed,changes:steps,dps:data.dps}});
+          }
+          delete req.catalog;
+          req.simulated=toolCards.length;
+          req.setup=req.setup.filter(s=>!/^c\d+ 스킬 DPS/.test(s)).concat(reports.map(x=>redact(x).slice(0,350)));
+          list.splice(0,list.length,...toolCards);
+          req.options=list.map((c,i)=>({...c.stats,id:"c"+i,change:c.label}));
+          if(!validConsultation(req)||new Blob([JSON.stringify(req)]).size>CONSULT_BYTES)throw Error("input");
+          status("실제 계산 결과를 바탕으로 GPT가 차이를 설명하고 있어요…");
+          result=await request(JSON.stringify(req));
+        }
         if(!validReply(result,req)) throw Error("invalid");
         next={question:text,answer:result.answer,sources:result.sources,current:req.current,source:profile,
-          constraints,cards:result.picks.map(id=>list[Number(id.slice(1))]),offline:false};
+          constraints,cards:[...new Set([...result.picks.map(id=>list[Number(id.slice(1))]),...toolCards])],offline:false};
       }catch(e){
         if(signal.aborted && signal.reason!=="timeout") return;
         const reason=e instanceof Error?e.message:"";
@@ -185,12 +263,17 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
           reason==="quota"?"GPT 사용 한도를 확인하세요.":reason==="limit"?"잠시 후 다시 질문해 주세요.":
           reason==="disabled"?(notes.some(x=>x.hits)?"관련 자료를 찾았어요.":"해당 키워드의 자료가 없어요. 다른 스킬명이나 코어명으로 검색하세요."):"GPT 답변을 받지 못했습니다.";
         const local=notes.filter(x=>x.hits>0).slice(0,3);
-        next={question:text,answer:[detail,...local.map(n=>n.entry.kind+" · "+n.entry.note)].join("\n\n"),
+        const rankedTools=[...toolCards].sort((a,b)=>b.stats.dps-a.stats.dps);
+        const report=rankedTools.length
+          ? "**직접 계산 결과**\n"+rankedTools.map(c=>"- "+c.label+" · "+dps(c.stats.dps)).join("\n")+
+            (rankedTools.length===2?"\n두 조건의 DPS 차이는 "+dps(rankedTools[0].stats.dps-rankedTools[1].stats.dps)+"입니다.":"")+"\n"+detail
+          : "";
+        next={question:text,answer:report||[detail,...local.map(n=>n.entry.kind+" · "+n.entry.note)].join("\n\n"),
           sources:local.map(n=>n.index),current:req.current,source:profile,constraints,
-          cards:list.slice(0,Math.min(3,direct.length)),offline:true};
+          cards:toolCards.length?toolCards:list.slice(0,Math.min(3,direct.length)),offline:true};
       }finally{clearTimeout(timer);}
       if(task.current===controller){
-        update(prev=>[...prev.slice(-5),next]);edit("");
+        remember(next);
       }
     }catch(e){
       if(!signal.aborted) fail(e instanceof Error?e.message:"계산을 완료하지 못했어요.");
@@ -202,12 +285,33 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
     <div className="consult" data-ui-width-row="">
       <header>
         <h2>창술사 상담</h2>
-        {turns.length>0 && <button type="button" onClick={()=>{cancel();update([]);edit("");fail("");}}>새 대화</button>}
+        {turns.length>0 && <button type="button" onClick={()=>{cancel();update([]);setSummary("");edit("");fail("");expand(false);}}>새 대화</button>}
       </header>
       <p>{endpoint() ? "GPT가 현재 계산값과 창술사 자료를 참고해 설명해요. 변경안은 직접 선택할 때만 적용됩니다." : "현재 계산기 자료 검색 모드입니다. 스킬이나 프리셋 이름으로 찾아보세요."}</p>
+      <details className="consult-memory">
+        <summary>이 캐릭터의 상담 기록 {turns.length}/{historyLimit} · 선호 조건</summary>
+        <p>이 브라우저에 최근 30회와 이전 대화 발췌·적용 이력 20건을 저장해요. 새 대화는 기록을 지우고 선호 조건을 남겨요.</p>
+        <textarea aria-label="캐릭터 선호 조건" maxLength={1200} rows={2} disabled={!ready||!!busy}
+          value={memo} placeholder="예) 공이속 138% 이상 선호, 우회 베기 유지"
+          onChange={e=>{
+            if(secretText(e.target.value)){fail("선호 조건에 API 키를 입력하지 마세요.");return;}
+            setMemo(e.target.value);
+          }} />
+        <small>선호 조건은 GPT 상담에 참고합니다. 직접 계산 순위는 DPS 기준입니다.</small>
+        {summary && <p>{summary}</p>}
+        <button type="button" onClick={()=>{
+          cancel();setMemo("");setSummary("");update([]);edit("");fail("");expand(false);
+        }}>기록·선호 조건 모두 지우기</button>
+      </details>
+      {storageError && <p role="alert">브라우저 저장 공간을 확인하세요. 기록이 저장되지 않았어요.</p>}
       {turns.length>0 && (
         <div className="consult-log" aria-live="polite">
-          {turns.map((turn,i)=>(
+          {turns.length>3 && (
+            <button type="button" onClick={()=>expand(!showOld)}>
+              {showOld?"최근 3개만 보기":"이전 대화 "+(turns.length-3)+"개 보기"}
+            </button>
+          )}
+          {(showOld?turns:turns.slice(-3)).map((turn,i)=>(
             <article key={i}>
               <p className="consult-user">{turn.question}</p>
               <strong>{turn.calculated?"세팅 계산 결과":turn.offline?"계산기 참고 자료":"GPT 상담"} · 당시 DPS {dps(turn.current.dps)}</strong>
@@ -246,7 +350,13 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
                   </details>
                 );
               })}
-              {turn.cards.map(({label,stats,plan,kind,impact},n)=>{
+              {turn.recap && (
+                <details>
+                  <summary>당시 비교 결과 · 읽기 전용</summary>
+                  <p>{turn.recap}</p>
+                </details>
+              )}
+              {turn.cards.map(({label,stats,plan,kind,impact,previewOnly},n)=>{
                 const delta=(stats.dps/turn.current.dps-1)*100;
                 const active=latest===turn && turn.source===profile && turn.constraints===constraints;
                 return (
@@ -255,13 +365,26 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
                     <span>{dps(stats.dps)} ({delta>0?"+":""}{delta.toFixed(2)}%)</span>
                     <span>공속 {stats.attackSpeed}% · 이속 {stats.moveSpeed}% · 치적 {stats.crit}%</span>
                     {impact && <small>주요 스킬 DPS 증감 · {impact}</small>}
-                    {active && <button type="button" disabled={!!busy} onClick={()=>{
+                    {active && plan && !previewOnly && <button type="button" disabled={!!busy} onClick={()=>{
                       const checked=inspect(plan.profile);
                       if(!checked || JSON.stringify(metrics(checked))!==JSON.stringify(stats)){
                         fail("조건이 달라졌어요. 다시 질문해 주세요.");return;
                       }
+                      setSummary(s=>[...s.split("\n").filter(Boolean),"적용 선택 · "+label].slice(-20).join("\n"));
                       apply(plan.profile);
                     }}>{kind??(n+1)+"안"} 적용</button>}
+                    {active && plan && !previewOnly && (
+                      <button type="button" disabled={!!busy} onClick={()=>{
+                        const entry="비선호 · "+label;
+                        const lines=memo.split("\n");
+                        if(!lines.includes(entry) && memo.length+entry.length+1>1200){
+                          fail("선호 조건을 정리한 뒤 다시 시도하세요.");return;
+                        }
+                        setMemo(lines.includes(entry)?lines.filter(s=>s!==entry).join("\n"):[...lines,entry].filter(Boolean).join("\n"));
+                      }}>
+                        {memo.split("\n").includes("비선호 · "+label)?"비선호 취소":"비선호로 기억"}
+                      </button>
+                    )}
                   </div>
                 );
               })}
@@ -270,7 +393,10 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
           <div ref={bottom} />
         </div>
       )}
-      {undo && <button type="button" onClick={undo}>적용 전으로 되돌리기</button>}
+      {undo && <button type="button" onClick={()=>{
+        setSummary(s=>[...s.split("\n").filter(Boolean),"직전 변경을 되돌림"].slice(-20).join("\n"));
+        undo();
+      }}>적용 전으로 되돌리기</button>}
       <div className="consult-samples">
         <button type="button" disabled={!!busy} onClick={()=>void ask("기량·신속과 각인 슬롯 동시 비교")}>
           기량·신속 + 각인 슬롯 비교
@@ -278,15 +404,18 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
         <button type="button" disabled={!!busy} onClick={()=>void ask("각인 슬롯 서폿 공증 비교")}>
           서폿 유무별 슬롯 비교
         </button>
+        <button type="button" disabled={!!busy} onClick={()=>edit("치적 시너지 10%에서 아드 6중첩과 3중첩을 직접 계산해서 비교해줘")}>
+          직접 계산 예시
+        </button>
         {examples.map((q,i)=>(
           <button key={q} type="button" disabled={!!busy} onClick={()=>edit(q)}>{["공이속 조정","아드 vs 예둔","사이클 진단"][i]}</button>
         ))}
       </div>
       <textarea id="consult-question" aria-label="창술사 상담 질문" value={question} disabled={!!busy}
-        placeholder="예) 기량 2P를 신속으로 옮기면 딜이 얼마나 떨어져?" rows={3} maxLength={600}
+        placeholder="예) 기량 2P를 신속으로 옮기면 딜이 얼마나 떨어져?" rows={3} maxLength={3000}
         onChange={e=>edit(e.target.value)} />
       <div className="consult-send">
-        {endpoint() && <small>슬롯 비교는 기기에서 계산합니다. GPT 질문은 최근 대화 6회·세팅과 계산값을 전송합니다. API 키와 개인정보는 쓰지 마세요. 탭을 떠나면 대화가 초기화됩니다.</small>}
+        {endpoint() && <small>상담 시 최근 30회 대화 요약·이전 발췌·선호 조건과 세팅을 전송합니다. 직접 계산은 최대 2회 호출합니다. API 키나 개인정보를 입력하지 마세요.</small>}
         {busy ? <button type="button" onClick={cancel}>중단</button> :
           <button type="button" disabled={!question.trim()} onClick={()=>void ask()}>{endpoint() ? "상담 보내기" : "자료 검색"}</button>}
       </div>

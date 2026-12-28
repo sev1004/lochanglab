@@ -196,7 +196,7 @@ test("상담은 세팅별 자료와 직전 질문을 참조하고 임의 후보�
   assert.ok(docs.some(x=>x.entry.url?.endsWith("/131415")));
   assert.ok(!material({...consult,style:"절제",question:"222"}).some(x=>x.entry.style==="절정"));
   assert.ok(validConsultation(consult));
-  for(const bad of [{profile:{}},{history:Array(7).fill("질문")},{question:"sk-"+"x".repeat(30)}])
+  for(const bad of [{profile:{}},{history:Array(31).fill("질문")},{question:"sk-"+"x".repeat(30)}])
     assert.ok(!validConsultation({...consult,...bad}));
   const reply={answer:"예시",picks:["c0"],sources:[]};
   assert.ok(validReply(reply,consult));
@@ -380,10 +380,64 @@ test("GPT 상담은 출력 한도 중단과 미완성 응답을 구별하고 부
   for(const reason of ["max_output_tokens","unknown"]){
     const res=await handle(new Request("http://localhost/v1/glavier-consult",{
       headers,method:"POST",body:JSON.stringify(consult)}),env,async(_,init)=>{
-        assert.equal(JSON.parse(String(init?.body)).max_output_tokens,4600);
+        assert.equal(JSON.parse(String(init?.body)).max_output_tokens,32768);
         return Response.json({status:"incomplete",incomplete_details:{reason},output:[]});
       });
     assert.equal(res.status,502);
     assert.deepEqual(await res.json(),{error:reason==="max_output_tokens"?"output_limit":"incomplete"});
   }
+});
+
+
+import { validScenarios, CONSULT_BYTES } from "../../src/lib/glavier-consult.ts";
+import { simulationCandidate } from "../../src/domain/combat/consult-simulation.ts";
+import { parseSession, sessionKey, summarize } from "../../src/lib/consult-session.ts";
+
+test("상담 한도와 캐릭터별 기록은 서버와 캐릭터를 구분하고 원본·키를 복원하지 않는다",()=>{
+  assert.notEqual(sessionKey("A","가"),sessionKey("B","가"));
+  assert.notEqual(sessionKey("A","가"),sessionKey("A","나"));
+  const records=Array.from({length:32},(_,i)=>({question:String(i),answer:"요약",current:metrics,source:"원본",offline:false}));
+  const saved=parseSession(JSON.stringify({records,memo:"공이속 138% 유지"}));
+  assert.equal(saved.records.length,30);
+  assert.equal(saved.records[0].question,"2");
+  assert.equal(saved.memo,"공이속 138% 유지");
+  assert.ok(!JSON.stringify(saved).includes("원본"));
+  assert.equal(parseSession(JSON.stringify({memo:"sk-"+"a".repeat(32)})).memo,"");
+  assert.match(summarize("",records[0]),/0 → 요약/);
+  const max={...consult,question:"가".repeat(3000),history:Array(30).fill("나".repeat(3600))};
+  assert.ok(validConsultation(max));
+  assert.ok(new TextEncoder().encode(JSON.stringify(max)).length<CONSULT_BYTES);
+  assert.ok(!validConsultation({...max,question:max.question+"x"}));
+  assert.ok(validReply({answer:"가".repeat(15000),picks:[],sources:[]},max));
+  assert.ok(!validReply({answer:"가".repeat(15001),picks:[],sources:[]},max));
+});
+
+test("직접 계산은 보유 후보만 묶고 충돌과 잘못된 조건을 거절한다",()=>{
+  const p=allocationProfile(), original=JSON.stringify(p);
+  const catalog=freeChanges(p,new Set(),"절정",new Set(),{});
+  const slot=catalog.findIndex(c=>c.group==="각인"), stat=catalog.findIndex(c=>c.group==="특성");
+  const scenario={indices:[stat,slot],stacks:-1,critSynergy:-1,support:"current" as const};
+  const next=simulationCandidate(p,catalog,scenario)!;
+  assert.equal(next.previewOnly,false);
+  assert.notDeepEqual(next.profile.engravingDetails,p.engravingDetails);
+  assert.notDeepEqual(next.profile.arkPassive.stats,p.arkPassive.stats);
+  assert.equal(simulationCandidate(p,catalog,{...scenario,indices:[stat,stat]}),null);
+  assert.equal(simulationCandidate(p,catalog,{...scenario,support:"full"}),null);
+  assert.equal(simulationCandidate(p,catalog,{...scenario,critSynergy:10,stacks:3})!.previewOnly,true);
+  assert.equal(JSON.stringify(p),original);
+  for(const bad of [{indices:[-1]},{indices:[catalog.length]},{indices:[0,0]},{stacks:7},{critSynergy:-0.5},{critSynergy:31},{patch:{}},{support:"any"}])
+    assert.ok(!validScenarios({scenarios:[{...scenario,...bad}]},catalog.length));
+});
+
+test("상담 Worker는 허용된 도구 호출만 전달하고 두 번째 요청에서는 도구를 비활성화한다",async()=>{
+  const args={scenarios:[{indices:[0],support:"current",critSynergy:-1,stacks:-1}]};
+  const send=(catalog?:string[])=>handle(new Request("http://localhost/v1/glavier-consult",{
+    headers,method:"POST",body:JSON.stringify({...consult,catalog})}),env,async(_,init)=>{
+    const payload=JSON.parse(String(init?.body));
+    assert.equal(payload.tools?.[0]?.name,catalog?"simulate_dps":undefined);
+    return Response.json({status:"completed",output:[{type:"function_call",name:"simulate_dps",arguments:JSON.stringify(args)}]});
+  });
+  assert.deepEqual(await (await send(["신속 1P"])).json(),args);
+  assert.equal((await send()).status,502);
+  assert.equal((await send([])).status,502);
 });

@@ -2517,12 +2517,12 @@ export default function Home() {
     return { move: snapshot.moveSpeedPercent,
       dps: rows.reduce((sum, row) => sum + row.totalDamage, 0) / sequence.seconds };
   }
-  function inspectFreeSetting(candidate: CharacterProfile, inventory = gems, unrestricted = false) {
+  function inspectFreeSetting(candidate: CharacterProfile, inventory = gems, unrestricted = false, critSynergy?:number) {
     const grid = deriveGridShorthand(candidate.arkGrid.cores, classEngraving);
     if (cycleBuilderMode === "sequence" && (grid === "222") !== (arkGridShorthand === "222")) return null;
     const snapshot = buildUnifiedCombatSnapshot(
       candidate, avatarGrades, stoneEffects, inventory, supportRageBuff,
-      criticalRateSynergyEnabled, criticalRateSynergyValue, 0,
+      critSynergy==null ? criticalRateSynergyEnabled : critSynergy>0, critSynergy==null ? criticalRateSynergyValue : String(critSynergy), 0,
       attackMoveSpeedSynergyEnabled, attackMoveSpeedSynergyValue,
     );
     if (!unrestricted && (limitSwiftness || grid === "222") && character &&
@@ -3838,7 +3838,7 @@ export default function Home() {
                           base={expectedDps}
                           limitSwiftness={limitSwiftness}
                           score={scoreFreeSetting}
-                          inspect={inspectFreeSetting}
+                          inspect={(p,crit)=>inspectFreeSetting(p,gems,false,crit)}
                           activeNames={new Set(cycleSkillCards.map(s => s.name))}
                           apply={p => {
                             restoreSavedCycleRef.current = true;

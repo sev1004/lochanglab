@@ -1,4 +1,4 @@
-import { consultPayload, validConsultation, validReply } from "../../src/lib/glavier-consult.ts";
+import { CONSULT_BYTES, validScenarios, consultPayload, validConsultation, validReply } from "../../src/lib/glavier-consult.ts";
 import { flurryRows, gaugeReferenceRow, motionChanges } from "../../src/data/flurry-gauge.ts";
 import {
   validRequest, validAdvice, questions, cautions, evidence, type AdviceRequest,
@@ -74,7 +74,7 @@ function payload(request: AdviceRequest) {
   return {
     model: "gpt-6-luna",
     store: false,
-    max_output_tokens: 700,
+    max_output_tokens: 8192,
     instructions,
     input: JSON.stringify({ ...request, current: withGauge(request.current), plans: request.plans.map(p => withGauge(p, request.current.gauge?.rows)), label: questions[request.question] }),
     text: { format: {
@@ -151,14 +151,14 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
       const chunk = await reader.read();
       if (chunk.done) break;
       bytes += chunk.value.byteLength;
-      if (bytes > (chat ? 65536 : 16384)) { await reader.cancel(); return fail(413,"size"); }
+      if (bytes > (chat ? CONSULT_BYTES : 16384)) { await reader.cancel(); return fail(413,"size"); }
       body += decoder.decode(chunk.value, {stream:true});
     }
     data = JSON.parse(body + decoder.decode());
   } catch { return fail(400,"input"); }
   const body = chat ? validConsultation(data) && consultPayload(data) : validRequest(data) && payload(data);
   if (!body) return fail(400,"input");
-  const signal = AbortSignal.timeout(chat ? 36000 : 18000);
+  const signal = AbortSignal.timeout(120000);
   try {
     const key = request.headers.get("cf-connecting-ip") ?? "local";
     if (!(await env.PER_CLIENT.limit({key})).success || !(await env.TOTAL.limit({key:"all"})).success)
@@ -184,10 +184,18 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
     const result = await response.json() as {
       status: string;
       incomplete_details?: {reason?:string};
-      output: Array<{type:string; content?: Array<{type:string;text?:string}>}>;
+      output: Array<{type:string; name?:string;arguments?:string; content?: Array<{type:string;text?:string}>}>;
     };
     if (chat && result.status==="incomplete") {
       return fail(502,result.incomplete_details?.reason==="max_output_tokens"?"output_limit":"incomplete");
+    }
+    const tool=result.output?.find(item=>item.type==="function_call");
+    if(chat && tool){
+      if(result.status!=="completed" || tool.name!=="simulate_dps" || !validConsultation(data) || !data.catalog)
+        return fail(502,"invalid");
+      const args:unknown=JSON.parse(tool.arguments??"");
+      if(!validScenarios(args,data.catalog.length)) return fail(502,"invalid");
+      return Response.json(args,{headers});
     }
     const part = result.output?.find(x => x.type === "message")?.content?.find(x=>x.type === "output_text");
     if (result.status !== "completed" || !part?.text) return fail(502,"invalid");

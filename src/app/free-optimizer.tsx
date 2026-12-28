@@ -86,6 +86,7 @@ export function FreeOptimizer({ profile, base, style, activeNames, score, inspec
   return (
     <section className="free-opt" data-ui-width-group="무료 최적화">
       <GlavierConsult
+        key={JSON.stringify([profile.server,profile.name])}
         profile={profile}
         style={style}
         activeNames={activeNames}

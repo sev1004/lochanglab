@@ -66,3 +66,9 @@
 .slot-rank:first-of-type { color: #ffdc95; }
 .slot-cases small { display: block; margin-top: 6px; color: #afbdd3; }
 .consult-log article { scroll-margin-top: 12px; }
+
+.consult-memory { margin-block: 12px; padding: 10px 12px; background: #101928; border-radius: 10px; }
+.consult-memory summary { cursor: pointer; color: #aad9ff; font-size: 14px; }
+.consult-memory small { display: block; margin: 4px 0 10px; color: #b4c4da; }
+.consult-memory p { max-height: 11em; overflow: auto; }
+.consult-card small { color: #b5d1ed; line-height: 1.6; }
