@@ -1,4 +1,4 @@
-import { consultDeltas, consultTableAt } from "../../src/lib/consult-table.ts";
+import { consultCellDelta, consultDeltas, consultTableAt } from "../../src/lib/consult-table.ts";
 import { requestedPreset } from "../../src/lib/consult-preset.ts";
 import { motionChanges, flurryRows, flurryIndex, gaugeReferenceRow } from "../../src/data/flurry-gauge.ts";
 import assert from "node:assert/strict";
@@ -1614,6 +1614,26 @@ test("이전 상담에서 동일한 지표의 쌍을 이동량 추정 없이 표
   assert.deepEqual(consultTableAt(lines,4)?.rows,[["5.50 CPM","5.69 CPM"],["6.00 CPM","6.22 CPM"]]);
   assert.equal(consultTableAt([lines[0],lines[1].replace("신속","치명")],0),undefined);
   assert.equal(consultTableAt([lines[0],lines[1]+" (추정)"],0),undefined);
+});
+
+test("요리 비교표는 기존 증감 열만 강조하고 일반 능력치와 수치 원문은 유지한다",()=>{
+  for (const [cell,tone] of [["+0.59%","gain"],["-0.61%","loss"],["−0.61%","loss"],
+    ["—","same"],["-0.00%","same"],["0%","same"],["**+1.76%**","gain"]]) {
+    assert.deepEqual(consultCellDelta("증감",cell),{text:cell,suffix:"",tone});
+  }
+  assert.equal(consultCellDelta("공속","+3%"),undefined);
+  assert.equal(consultCellDelta("DPS","66.118억"),undefined);
+  assert.equal(consultCellDelta("증감","미확인"),undefined);
+});
+
+test("CPM 표는 DPS 증감과 모션 단축을 구분하고 목표 CPM은 기본색으로 둔다",()=>{
+  assert.deepEqual(consultCellDelta("5.50 CPM","-0.02% / 5.51"),{text:"-0.02%",suffix:" / 5.51",tone:"loss"});
+  assert.deepEqual(consultCellDelta("6.00 CPM","+0.18% / 5.99"),{text:"+0.18%",suffix:" / 5.99",tone:"gain"});
+  assert.equal(consultCellDelta("6 CPM","−0.10% / 추월 없음")?.tone,"loss");
+  assert.equal(consultCellDelta("모션 시간","-0.78%")?.tone,"gain");
+  assert.equal(consultCellDelta("모션 시간","+0.32%")?.tone,"loss");
+  assert.equal(consultCellDelta("6.00 CPM","5.99"),undefined);
+  assert.equal(consultCellDelta("현재 CPM","5.50"),undefined);
 });
 
 test("상담 표의 현재값과 변경값은 각 열에서 동일한 계산 결과만 인용한다",async()=>{
