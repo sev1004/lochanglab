@@ -1148,8 +1148,31 @@ export function ResultRail({
     <span key={i} data-trend={trend(v, prior?.[i])}>{i ? " – " : ""}{eok(v)}</span>
   )) ?? "—";
   const [open, toggle] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const changeValue = referenceId ? delta : editDelta;
+  const summaryDelta = referenceId
+    ? delta == null ? null : (delta > 0 ? "+" : "") + delta.toFixed(2) + "%"
+    : editPercent;
   return (
-    <aside className="rail" data-open={open}>
+    <aside className="rail" data-open={open} data-expanded={expanded}>
+      <button
+        type="button"
+        className="mobile-dps-summary"
+        aria-expanded={expanded}
+        onClick={event => {
+          event.currentTarget.closest("aside")?.scrollTo(0, 0);
+          setExpanded(!expanded);
+        }}
+      >
+        <span>예상 DPS</span>
+        <strong>{eok(dps)}</strong>
+        {summaryDelta && (
+          <span data-trend={changeValue ? (changeValue > 0 ? "up" : "down") : undefined}>
+            {summaryDelta}
+          </span>
+        )}
+        <span>{expanded ? "접기 ⌄" : "상세 ⌃"}</span>
+      </button>
       <div className="dps-card">
         <div className="score">
           <small>예상 DPS</small>
