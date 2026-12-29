@@ -17,9 +17,9 @@
   gap: 8px;
   justify-content: space-between;
 }
-.consult header h2 { font-size: 18px; margin: 0; color: #ffdb98; }
-.consult p { margin: 8px 0 14px; font-size: 14px; white-space: pre-wrap; }
-.consult-log { max-height: min(50dvh, 540px); overflow: auto; padding: 0 8px 10px 0; }
+.consult header h2 { font-size: 21px; margin: 0; color: #ffdb98; }
+.consult p { margin: 8px 0 14px; font-size: 16px; white-space: pre-wrap; }
+.consult-log { max-height: min(64dvh, 760px); overflow: auto; padding: 0 10px 10px 0; scrollbar-color: #536784 #101928; }
 .consult .consult-user {
   margin-left: auto;
   width: fit-content;
@@ -29,11 +29,16 @@
   padding: 8px 14px;
 }
 .consult-log summary, .consult-log a { color: #94ceff; cursor: pointer; }
-.consult-log details { padding: 4px 0; font-size: 13px; }
+.consult-log details { padding: 4px 0; font-size: 15px; }
+.consult-log article { font-size: 16px; }
+.consult-log article + article { border-top: 1px solid #34445d; margin-top: 20px; padding-top: 16px; }
+.consult-log article > strong { color: #b8cce6; font-weight: 600; }
+.consult-log .consult-user { font-size: 17px; }
+.consult-log article > details summary { margin-block: 4px; }
 .consult-card {
   display: grid; gap: 5px; margin: 10px 0; padding: 12px;
   border: 1px solid #3d526e; border-radius: 10px; background: #101723;
-  font-size: 14px; font-variant-numeric: tabular-nums;
+  font-size: 16px; font-variant-numeric: tabular-nums;
 }
 .consult-card span:first-of-type { color: #ffe1a4; }
 .consult-card button { justify-self: start; }
@@ -47,10 +52,63 @@
 .free-opt .consult-send button:enabled { background: #f3cc8a; color: #201910; }
 .consult [role=alert] { color: #ffae99; }
 
-.consult-answer { margin: 10px 0; font-size: 14px; line-height: 1.7; }
-.consult-answer p { margin: 5px 0; }
+.consult-answer {
+  margin: 12px 0 18px;
+  font-size: 17px;
+  line-height: 1.75;
+  color: #e3ecfb;
+  word-break: keep-all;
+  text-wrap: pretty;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.consult .consult-answer p { margin: 10px 0; font: inherit; color: inherit; }
+.consult .consult-answer > p:first-child { font-size: 1.06em; color: #f2f6ff; }
+.consult-table-wrap {
+  width: 100%;
+  max-width: 760px;
+  box-sizing: border-box;
+  margin: 12px 0 18px;
+  overflow-x: auto;
+  border: 1px solid #3a506c;
+  border-radius: 10px;
+  background: #101a2a;
+}
+.consult-table-wrap:focus-visible { outline: 2px solid #95caff; outline-offset: -2px; }
+.consult .consult-table {
+  border-collapse: collapse;
+  width: 100%;
+  font: inherit;
+  line-height: 1.5;
+  text-align: right;
+  color: #ecf2ff;
+}
+.consult .consult-table :is(th,td) {
+  padding: 10px 16px;
+  text-align: right;
+  white-space: nowrap;
+  border: none;
+}
+.consult .consult-table tr > :first-child { text-align: left; white-space: normal; }
+.consult-table thead { background: #243750; color: #c6d9ef; }
+.consult-table th { font-weight: 600; }
+.consult-table tbody th { color: #c6d5e8; font-weight: 500; }
+.consult-table tbody tr { border-top: 1px solid #2a3b53; }
+.consult-table tbody tr:nth-child(even) { background: #162235; }
+.consult-table tbody tr:hover { background: #20334a; }
+.consult .consult-table tr > :last-child { background: #27615c30; color: #83f0da; font-weight: 700; }
+.consult .consult-table strong { color: inherit; }
+@container (max-width: 520px) {
+  .consult .consult-table { font-size: 15px; }
+  .consult .consult-table :is(th,td) { padding: 9px 7px; }
+}
+@media (max-width: 600px) {
+  .consult .consult-answer, .consult-log .consult-user { font-size: 16px; }
+  .consult-log { padding-right: 4px; }
+  .consult .consult-table-wrap { margin-block: 10px 14px; }
+}
 .consult-answer strong { color: #ffe1a4; }
-.consult-answer h3, .slot-cases h3 { margin: 14px 0 6px; font-size: 15px; color: #a8d8ff; }
+.consult .consult-answer h3, .consult .slot-cases h3 { display: block; margin: 20px 0 8px; font-size: 1.12em; line-height: 1.45; color: #a8d8ff; }
 .consult-answer :is(ul,ol) { padding-left: 1.45em; margin: 6px 0; }
 .consult-answer li { margin-block: 4px; }
 .consult-answer li::marker { color: #84caff; }
@@ -68,10 +126,10 @@
 .consult-log article { scroll-margin-top: 12px; }
 
 .consult-memory { margin-block: 12px; padding: 10px 12px; background: #101928; border-radius: 10px; }
-.consult-memory summary { cursor: pointer; color: #aad9ff; font-size: 14px; }
+.consult-memory summary { cursor: pointer; color: #aad9ff; font-size: 15px; }
 .consult-memory small { display: block; margin: 4px 0 10px; color: #b4c4da; }
 .consult-memory p { max-height: 11em; overflow: auto; }
-.consult-card small { color: #b5d1ed; line-height: 1.6; }
+.consult-card small { font-size: 15px; color: #b5d1ed; line-height: 1.6; }
 
 .report-import {margin:14px 0;border:1px solid #42536c;border-radius:10px;background:#111b2b;padding:12px}
 .report-import summary {cursor:pointer;color:#91dfff;font-weight:700}
