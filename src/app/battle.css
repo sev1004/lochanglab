@@ -1980,3 +1980,17 @@ body:has(.simulator-shell[data-battle]) {
   [data-battle] .rail .dps-card .score {display:none}
   [data-battle] .rail .dps-card .picked {grid-column:1/-1;display:flex;align-items:center;justify-content:space-between}
 }
+
+@media(max-width:1050px) {
+  [data-battle] .simulation-workspace .sim-tabs.battle-tabs {
+    display:grid;
+    grid-template-columns:repeat(5,minmax(0,1fr));
+    gap:2px;
+  }
+  [data-battle] .simulation-workspace .sim-tabs.battle-tabs button {
+    min-width:0;
+    padding:12px 0;
+    font-size:clamp(12px,3.45vw,15px);
+    white-space:nowrap;
+  }
+}

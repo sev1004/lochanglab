@@ -3265,12 +3265,15 @@ export default function Home() {
     // Consecutive previews share one inventory. A manual edit starts a new series.
     const source = appliedStarter?.after === character && appliedStarter.afterGems === gems
       ? appliedStarter.source : before;
-    const result = applyPinnacleBuild(source.character, source.gems, code,
+    const switchingStyle = glavierClassEngraving(source.character) === "절제";
+    const input = switchingStyle
+      ? ensureStyleSkills(changeCombatStyle(source.character,"절정")) : source.character;
+    const result = applyPinnacleBuild(input, source.gems, code,
       candidate => meets222SpeedFloor(source.character, candidate, buildUnifiedCombatSnapshot(
         candidate, avatarGrades, stoneEffects, source.gems, supportRageBuff,
         criticalRateSynergyEnabled, criticalRateSynergyValue, 0,
         attackMoveSpeedSynergyEnabled, attackMoveSpeedSynergyValue,
-      )), scorePinnaclePreset, mode);
+      )), scorePinnaclePreset, mode, switchingStyle);
     if (!result) return;
     const active = result.profile.skills.filter(s =>
       (result.preserveRoster && source.visibleSkillIds.includes(s.id)) ||
@@ -3548,7 +3551,7 @@ export default function Home() {
 
 
               {<nav className="sim-tabs battle-tabs" aria-label="시뮬레이션 탭">
-                  {["전투 세팅", "장비·성장", "사이클 분석", "세팅 비교"].map(item=>(
+                  {["전투 세팅", "장비·성장", "사이클 분석", "세팅 비교", "AI 상담"].map(item=>(
                     <button key={item} className={item===screen?"active":""} type="button" onClick={()=>setScreen(item)}>
                       {item}
                     </button>
@@ -3833,14 +3836,10 @@ export default function Home() {
                         change={setCharacter}
                         common={sharedCombatSnapshot.partTwo}
                       />
-                    ) : screen === "세팅 비교" ? (
+                    ) : screen === "세팅 비교" || screen === "AI 상담" ? (
                       <SettingComparison
+                        consultOnly={screen==="AI 상담"}
                         tools={<div className="dps-tools">
-                          <button type="button" onClick={() => {
-                            const box = document.getElementById("consult-question");
-                            box?.focus({preventScroll:true});
-                            box?.scrollIntoView({block:"center"});
-                          }}>창술사 상담</button>
                           {(["보석 효율","특성 1P","프리셋 비교","공유 URL"] as const)
                             .filter(t => t !== "프리셋 비교" || classEngraving === "절정")
                             .map(t => <button key={t} onClick={() => toolRef.current?.(t)}>{t === "공유 URL" ? "공유 링크 관리" : t}</button>)}
@@ -3856,6 +3855,23 @@ export default function Home() {
                         openCycle={() => setScreen("사이클 분석")}
                       >
                         <FreeOptimizer
+                          consultOnly={screen==="AI 상담"}
+                          openConsult={()=>{
+                            setScreen("AI 상담");
+                            requestAnimationFrame(()=>document.getElementById("consult-question")?.scrollIntoView({block:"center"}));
+                          }}
+                          starterPreview={(code,mode)=>{
+                            const plan=prepareStarter(code,mode);
+                            if(!plan)return {error:"질서 해·달·별 코어의 등급과 포인트를 먼저 설정해 주세요."};
+                            const {active,result}=plan;
+                            if(spentPoints(active)>MAX_SKILL_POINTS)return {error:"스킬 포인트가 483P를 초과해 적용할 수 없어요."};
+                            return {
+                              skills:active.filter(s=>s.level>=7 || s.name==="적룡필살").map(s=>s.name+" "+s.level).join(" · "),
+                              gems:result.gems.length,
+                              notes:[...result.notes],
+                              apply:()=>{chooseStarter(code,mode);setScreen("전투 세팅");},
+                            };
+                          }}
                           key={JSON.stringify([character.name, classEngraving, cycle, cycleDurationMode,
                             manualCycleSeconds, manualCycleCpm, fractionalCasts, cycleSkillRatioSettings, allCycleBackAttack,
                             allCycleCooldown, backAttackInput, cooldownInput, visibleSkillIds, gems,

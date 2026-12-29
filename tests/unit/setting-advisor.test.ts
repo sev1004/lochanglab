@@ -1,3 +1,4 @@
+import { requestedPreset } from "../../src/lib/consult-preset.ts";
 import { motionChanges, flurryRows, flurryIndex, gaugeReferenceRow } from "../../src/data/flurry-gauge.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -592,4 +593,16 @@ test("연격 최적화 응답의 실제 후보·스킬 증감·속도 목표를 
   const schema=consultPayload(req).text.format.schema.properties;
   assert.deepEqual(schema.picks.items.enum,["c0","c1"]);
   assert.deepEqual(schema.sources.items.enum,material(req).map(m=>m.index));
+});
+
+test("상담에서 명시적으로 요청한 프리셋만 미리본다", () => {
+  for (const text of ["창식이에서 연격셋팅 해줘", "절제인데 연격으로 바꿔줘", "연격 222로 변경", "연격 세팅 해줄 수 있어?"]) {
+    assert.deepEqual(requestedPreset(text), {code:"222",mode:"auto"});
+  }
+  assert.deepEqual(requestedPreset("연격 4난무로 맞춰줘"), {code:"222",mode:"four"});
+  assert.deepEqual(requestedPreset("철량추 연격으로 변경해줘"), {code:"222",mode:"iron"});
+  assert.deepEqual(requestedPreset("적기 113으로 바꿔줘"), {code:"113",mode:"auto"});
+  for (const text of ["연격 지금 셋팅에서 최적화 해줄수있어?", "연격으로 바꾸면 뭐가 좋아?", "연격 말고 창식이랑 비교해줘", "연격으로 바꾸지 마"]) {
+    assert.equal(requestedPreset(text), undefined);
+  }
 });

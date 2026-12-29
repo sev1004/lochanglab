@@ -1,3 +1,6 @@
+import {requestedPreset,presetNames} from "../lib/consult-preset";
+import {flurryLabels,type FlurryMode} from "../domain/combat/flurry-cycle";
+import type {StarterCode} from "../domain/combat/pinnacle-apply";
 import { trackUsage } from "../lib/usage";
 import { useEffect, useRef, useState } from "react";
 import type { CharacterProfile } from "../domain/character/character-mapper";
@@ -38,13 +41,21 @@ function description(turn:Turn) {
     (i+1)+"안 "+c.label+" DPS "+c.stats.dps+" 공속 "+c.stats.attackSpeed+" 이속 "+c.stats.moveSpeed)].join("\n").slice(0,3600);
 }
 
-export function GlavierConsult({bookPreferences,profile,style,activeNames,inspect,ranking,constraints,candidates,apply,undo}:{
+export type StarterPreview=(code:StarterCode,mode:FlurryMode)=>
+  {error:string}|{skills:string;gems:number;notes:string[];apply:()=>void};
+
+export function GlavierConsult({initialPlan,starterPreview,bookPreferences,profile,style,activeNames,inspect,ranking,constraints,candidates,apply,undo}:{
+  initialPlan?:Plan; starterPreview:StarterPreview;
   bookPreferences:Record<string,number|null>;
   profile:CharacterProfile; style:"절정"|"절제"|null; activeNames:Set<string>;
   inspect:Inspect; ranking?:Ranked; constraints:string; candidates:()=>Change[];
   apply:(p:CharacterProfile)=>void; undo?:()=>void;
 }) {
-  const [question,edit] = useState("");
+  const planText=initialPlan?.changes.map(c=>c.text).join(" / ");
+  const [question,edit] = useState(()=>planText?"무료 추천안 "+planText+"의 DPS가 오르는 이유와 실전 단점을 알려줘.":"");
+  const [starter,offer]=useState<{title:string;preview:ReturnType<StarterPreview>;source:CharacterProfile}>();
+  const starterBox=useRef<HTMLDivElement>(null);
+  useEffect(()=>{if(starter)starterBox.current?.scrollIntoView({block:"center"});},[starter]);
   const [turns,update] = useState<Turn[]>([]);
   const key=sessionKey(profile.server,profile.name);
   const [ready,loaded]=useState(false);
@@ -96,6 +107,16 @@ export function GlavierConsult({bookPreferences,profile,style,activeNames,inspec
   function cancel() {task.current?.abort();task.current=null;status("");}
   async function ask(prompt=question) {
     if(!ready || task.current || !prompt.trim()) return;
+    const preset=requestedPreset(prompt);
+    if(preset){
+      const {code,mode}=preset;
+      fail("");
+      offer({title:presetNames[code]+(mode==="auto"?"":" · "+flurryLabels[mode]),
+        preview:starterPreview(code,mode),source:profile});
+      edit("");
+      return;
+    }
+    offer(undefined);
     const raid=raidSpeedPolicy(prompt);
     const evaluate:Inspect=(p,crit)=>inspect(p,crit,p!==profile && profile.support && !p.support ? {...raid,support:false} : raid);
     const base=evaluate(profile);
@@ -117,11 +138,12 @@ export function GlavierConsult({bookPreferences,profile,style,activeNames,inspec
         const x=evaluate(p);cache.set(p,x);return x?.dps ?? 0;
       };
       const scope=allocationScope(text);
-      const direct=requestedPlans(profile,changes,text,score);
+      const focusPlan=initialPlan && planText && text.includes(planText)?initialPlan:undefined;
+      const direct=focusPlan?[{...focusPlan,dps:score(focusPlan.profile)}]:requestedPlans(profile,changes,text,score);
       const pair=direct.length===1 && direct[0].changes.length===2 &&
         direct[0].changes.some(c=>c.group==="특성") && direct[0].changes.some(c=>c.group==="각인" && !c.book);
       const needsSimulation=/직접\s*계산|시너지|[0-6]\s*중첩/.test(text);
-      if(!needsSimulation && (pair || (scope && !direct.length))){
+      if(!focusPlan && !needsSimulation && (pair || (scope && !direct.length))){
         status("장착 각인의 슬롯 배치와 특성별 사이클 DPS를 계산하고 있어요…");
         const {best,checked,fixed,ranking:slots}=await compareAllocations(profile,changes,scope??[],score,signal,pair?direct[0].changes:undefined);
         signal.throwIfAborted();
@@ -184,6 +206,7 @@ export function GlavierConsult({bookPreferences,profile,style,activeNames,inspec
       const stats=profile.arkPassive.stats ?? [];
       const support=profile.support;
       const setup=[
+        ...(focusPlan && list[0]?.label===planText ? ["사용자가 선택한 무료 추천은 c0이다. 이 안을 우선 설명하고 picks에 포함한다."] : []),
         ...(base.raidNote ? [base.raidNote+" · current와 options 모두 반영 완료. 만찬 주스탯과 서폿 공증은 설정값 그대로."] : []),
         ...(memo?"캐릭터 선호 조건 "+memo:"").match(/[\s\S]{1,320}/g)??[],
         ...(summary?"과거 대화 발췌 (현재 수치 아님) "+summary:"").match(/[\s\S]{1,320}/g)??[],
@@ -315,7 +338,7 @@ export function GlavierConsult({bookPreferences,profile,style,activeNames,inspec
   return (
     <div className="consult" data-ui-width-row="">
       <header>
-        <h2>창술사 상담</h2>
+        <h2>AI 상담</h2>
         {turns.length>0 && <button type="button" onClick={()=>{cancel();update([]);setSummary("");edit("");fail("");expand(false);}}>새 대화</button>}
       </header>
       <p>{endpoint() ? "GPT가 현재 계산값과 창술사 자료를 참고해 설명해요. 변경안은 직접 선택할 때만 적용됩니다." : "현재 계산기 자료 검색 모드입니다. 스킬이나 프리셋 이름으로 찾아보세요."}</p>
@@ -429,6 +452,7 @@ export function GlavierConsult({bookPreferences,profile,style,activeNames,inspec
         undo();
       }}>적용 전으로 되돌리기</button>}
       <div className="consult-samples">
+        <button type="button" disabled={!!busy} onClick={()=>void ask("연격 세팅해줘")}>연격 222로 변경</button>
         <button type="button" disabled={!!busy} onClick={()=>void ask("기량·신속과 각인 슬롯 동시 비교")}>
           기량·신속 + 각인 슬롯 비교
         </button>
@@ -442,6 +466,20 @@ export function GlavierConsult({bookPreferences,profile,style,activeNames,inspec
           <button key={q} type="button" disabled={!!busy} onClick={()=>edit(q)}>{["공이속 조정","아드 vs 예둔","사이클 진단"][i]}</button>
         ))}
       </div>
+      {starter && starter.source===profile && (
+        <div className="consult-card" ref={starterBox} aria-live="polite">
+          <strong>{starter.title} · 적용 미리보기</strong>
+          {"error" in starter.preview ? <p>{starter.preview.error}</p> : (
+            <>
+              <span>{style==="절제"?"절제 → 절정 · ":""}장비 유지 · 보유 보석 {starter.preview.gems}개 배치</span>
+              <span>{starter.preview.skills}</span>
+              {starter.preview.notes.map(note=><small key={note}>{note}</small>)}
+              <button type="button" onClick={starter.preview.apply}>{starter.title} 적용</button>
+            </>
+          )}
+          <button type="button" onClick={()=>offer(undefined)}>취소</button>
+        </div>
+      )}
       <textarea id="consult-question" aria-label="창술사 상담 질문" value={question} disabled={!!busy}
         placeholder="예) 기량 2P를 신속으로 옮기면 딜이 얼마나 떨어져?" rows={3} maxLength={3000}
         onChange={e=>edit(e.target.value)} />
