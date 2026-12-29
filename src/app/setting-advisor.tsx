@@ -1,5 +1,5 @@
 import type { CharacterProfile } from "../domain/character/character-mapper";
-export type Inspect = (profile: CharacterProfile, critSynergy?:number, raid?:import("../domain/combat/consult-speed").RaidSpeedPolicy, back?:number, directComparison?:boolean) => {
+export type Inspect = (profile: CharacterProfile, critSynergy?:number, raid?:import("../domain/combat/consult-speed").RaidSpeedPolicy, back?:number) => {
   food?: import("../domain/combat/part-two").ManualStats["food"];
   banquet?: number;
   cooldown?: number;

@@ -267,7 +267,6 @@ test("창술사 질문 32건의 근거를 스타일과 주제별로 확인한다
 });
 
 import { allocationScope, compareAllocations, supportSlotCases } from "../../src/domain/combat/consult-allocation.ts";
-import { meets222SpeedFloor } from "../../src/domain/combat/free-optimizer.ts";
 import { calculatePartTwo } from "../../src/domain/combat/part-two.ts";
 import { setEngravingStage } from "../../src/domain/combat/part-two-loadout.ts";
 
@@ -295,8 +294,6 @@ test("신속·기량과 77111 슬롯을 교차 계산하고 단독 순위 밖의
   const changes=freeChanges(p,new Set(),"절정",new Set(),{});
   const score=(q:typeof p)=>{
     const swift=q.arkPassive.stats!.find(x=>x.name==="신속")!.level!;
-    const speed=138.91+(swift-5)*1.72;
-    if(!meets222SpeedFloor(p,q,{attackSpeedPercent:speed,moveSpeedPercent:speed}))return 0;
     const slots=q.engravingDetails.map(e=>e.enhanceLevel);
     assert.deepEqual(slots,[7,7,1,1,1]);
     assert.equal(q.engravingDetails.find(e=>e.name==="저주받은 인형")!.apiLevel,2);
@@ -305,9 +302,9 @@ test("신속·기량과 77111 슬롯을 교차 계산하고 단독 순위 밖의
   };
   const signal=new AbortController().signal;
   const result=await compareAllocations(p,changes,scope!,score,signal);
-  assert.equal(result.checked,129);
+  assert.equal(result.checked,169);
   assert.equal(result.ranking.length,10);
-  assert.deepEqual(result.best.map(x=>x?.dps),[96,95,144]);
+  assert.deepEqual(result.best.map(x=>x?.dps),[100,95,144]);
   assert.equal(JSON.stringify(p),original);
   const exact=requestedPlans(p,changes,"신속 1P를 기량으로, 원한과 저받 슬롯 교체",score);
   assert.equal(exact.length,1);
@@ -1647,4 +1644,42 @@ test("상담 표의 현재값과 변경값은 각 열에서 동일한 계산 결
   assert.ok(check(answer));
   assert.equal(check(answer.replace("c0.attackSpeed","c1.attackSpeed")),null);
   assert.equal(check(answer.replace("{{current.attackSpeed}}","140%")),null);
+});
+
+import { statOptions, compareStatOptions } from "../../src/domain/combat/consult-stat-options.ts";
+
+test("두 특성 대안은 원본에서 독립적으로 계산하고 자동 추천 조건을 섞지 않는다", async()=>{
+  const q="그럼 신속 3을 빼고 기량 3 혹은 치명3 주는거 어떤게 더쌔? 적룡필살 미포함 사이클 몇초인지 궁금해";
+  const request=statOptions(q)!;
+  assert.deepEqual(request,{from:"신속",points:3,targets:["기량","치명"]});
+  assert.deepEqual(statOptions("신속 3P 빼서 치명 또는 기량? cpm적으로는 어느정도 차이 나고?")?.targets,["치명","기량"]);
+  for(const ambiguous of ["신속 3P 빼고 기량 1 치명 2", "신속 3P 빼고 기량1 혹은 치명2",q+" 각인도 바꿔줘",q+" 공속 음식으로 바꿀 때"])assert.equal(statOptions(ambiguous),undefined);
+  const p=mapCharacterResponse({
+    apiVersion:11,
+    profile:{Stats:[{Type:"신속",Value:"577"},{Type:"기량",Value:"1179"},{Type:"치명",Value:"76"}]},
+    arkPassive:{Stats:[{Name:"신속",Point:5},{Name:"기량",Point:11},{Name:"치명",Point:0}]},
+  });
+  const original=JSON.stringify(p);
+  const points=(v:typeof p)=>["신속","기량","치명"].map(n=>v.arkPassive.stats!.find(s=>s.name===n)?.level??0);
+  const read=(v:typeof p)=>{
+    const [swift,prowess,crit]=points(v);
+    const speed=swift===5?138.91:133.75;
+    return {attackSpeed:speed,moveSpeed:speed,dps:(100+prowess*2+crit)*1e8,seconds:42,crit,critDamage:270,skills:[],grid:"222",
+      motion:{attackSpeed:speed,gems:[],cycle:{seconds:42,paired:true,dragonCount:6,entries:[
+        {skillName:"적룡필살",section:"encounter"},{skillName:"적룡필살",section:"repeat-focus"},{skillName:"유성강천",section:"repeat-focus"},
+      ]}}};
+  };
+  const result=await compareStatOptions(request,q,p,read(p),read,{meal:true,support:true},
+    v=>({fractional:true,target:8.5,simulate:n=>({dps:read(v).dps*n/6,effective:n})}),new AbortController().signal);
+  assert.equal(JSON.stringify(p),original);
+  assert.deepEqual(result.choices.map(c=>points(c.profile)),[[2,14,0],[2,11,3]]);
+  assert.match(result.answer,/기량 \+3P 쪽이 치명 \+3P/);
+  assert.match(result.answer,/3\.86%/);
+  assert.match(result.answer,/5\.50 CPM/);
+  assert.match(result.answer,/6\.00 CPM/);
+  assert.match(result.answer,/유성강천 미확인/);
+  assert.doesNotMatch(result.answer,/적룡필살 미확인|6\.31초|목표 충족|트포/);
+  const partial=await compareStatOptions({...request,points:6},q,p,read(p),read,{meal:true,support:true},undefined,new AbortController().signal);
+  assert.ok(!partial.complete && !partial.choices.length);
+  assert.doesNotMatch(partial.answer,/높아요|첫 추월/);
 });

@@ -11,7 +11,7 @@ import {
 } from "../../src/lib/consult-health.ts";
 import { simulatedRequest } from "../../src/lib/consult-request.ts";
 import {
-  validConsultation, planningPayload, consultPayload,
+  validConsultation, planningPayload, consultPayload, statReportMarker,
   type Consultation,
 } from "../../src/lib/glavier-consult.ts";
 import { koreanDay } from "../../src/lib/usage.ts";
@@ -117,6 +117,7 @@ test("일시적인 연결·서버 오류만 지연 후 복구한다", async () =
     },
     () => bad("network"),
     () => bad("provider_503"),
+    () => bad("timeout", 504),
     () => new Response("upstream error", { status: 502 }),
   ]) {
     const { transport, delay, sent } = client([transient, ok]);
@@ -143,7 +144,6 @@ test("한도·인증·거절·취소·시간 부족은 재호출하지 않는다
     () => bad("input", 400),
     () => bad("size", 413),
     () => bad("refusal"),
-    () => bad("timeout", 504),
     () => new Response("no", { status: 403 }),
     () =>
       new Response(null, { status: 503, headers: { "Retry-After": "3600" } }),
@@ -171,7 +171,7 @@ test("한도·인증·거절·취소·시간 부족은 재호출하지 않는다
   await assert.rejects(canceled.request(req), { name: "AbortError" });
   assert.equal(calls, 1);
 });
-test("도구 전후의 복구 한도를 공유하고 시뮬레이션과 과거 후보를 다시 사용하지 않는다", async () => {
+test("도구 전후에 각각 한 번 복구하고 시뮬레이션과 과거 후보를 다시 사용하지 않는다", async () => {
   const data = { ...req, catalog: ["기량 −1P → 신속 +1P"] };
   const second = simulatedRequest(
     data,
@@ -193,8 +193,8 @@ test("도구 전후의 복구 한도를 공유하고 시뮬레이션과 과거 �
     ok,
   ]);
   assert.deepEqual(await first.transport.request(data), tool);
-  await assert.rejects(first.transport.request(second), /network/);
-  assert.equal(first.sent.length, 3);
+  assert.deepEqual(await first.transport.request(second), reply);
+  assert.equal(first.sent.length, 4);
   for (const body of first.sent.slice(1)) {
     assert.deepEqual(body.history, ["직전 질문"]);
     assert.equal(body.context?.earlier, "");
@@ -438,12 +438,12 @@ test("구체적인 CPM 변화량과 동시 변경만 손익분기 계산기로 �
   assert.equal(plannedCpm({...a,points:null},raid,{}),undefined);
 });
 
-test("계획과 답변은 복구 기회를 공유하고 잘못된 계획이나 재계산을 답으로 받지 않는다", async () => {
+test("계획과 답변은 각각 한 번 복구하고 잘못된 계획이나 재계산을 답으로 받지 않는다", async () => {
   const good = () => Response.json({analysis:concern});
   const { transport, sent } = client([ok,good,good,ok]);
   assert.deepEqual(await transport.request(planning),{analysis:concern});
-  await assert.rejects(transport.request({...req,analysis:concern}),/invalid/);
-  assert.equal(sent.length,3);
+  assert.deepEqual(await transport.request({...req,analysis:concern}),reply);
+  assert.equal(sent.length,4);
   assert.equal(sent[1].context?.retry,"invalid");
   assert.equal(sent[2].catalog,undefined);
   const next = client([good,() => bad("metrics"),ok]);
@@ -463,4 +463,19 @@ test("이론 목표, 아드 중첩과 유물 단계가 실전 CPM으로 들어�
   assert.deepEqual(groundedRates(a, "그럼 5.7이면?", {
     context:"저받 대신 질증",before:6,levels:{},raid:{support:true,meal:true},
   }),a);
+});
+
+test("특성 비교표는 과거 영상의 별도 기록을 제외하고 실패한 해설만 한 번 재시도한다", async()=>{
+  const report:Consultation={...req,question:"신속 3을 빼고 치명3 혹은 기량3, 적룡필살 미포함 사이클은?",
+    context:{...req.context!,practice:[statReportMarker,"직접 비교표"]},
+    options:[{...current,id:"c0",change:"신속 −3P → 기량 +3P"},{...current,id:"c1",change:"신속 −3P → 치명 +3P"}]};
+  const payload=consultPayload(report);
+  assert.deepEqual(JSON.parse(payload.input).notes,[]);
+  assert.match(payload.instructions,/실전 판단/);
+  const invalid=()=>Response.json({...reply,answer:"허수에서 6.45초였어요."});
+  const {transport,sent}=client([invalid,invalid,ok]);
+  await assert.rejects(transport.request(report),/metrics/);
+  assert.equal(sent.length,2);
+  assert.deepEqual(sent[1].options,report.options);
+  assert.equal(sent[1].context?.retry,"metrics");
 });

@@ -25,12 +25,13 @@ import { describeBasis } from "../domain/combat/consult-raid-cpm";
 import { cpmQuestion, onlyCpmQuestion, wantsCpmCheck } from "../domain/combat/consult-cpm";
 import { effectiveAttackSpeedChanged, raidSpeedPolicy } from "../domain/combat/consult-speed";
 import { simulationCandidate } from "../domain/combat/consult-simulation";
+import { compareStatOptions, statOptions } from "../domain/combat/consult-stat-options";
 import { foodComparison, foodRequest } from "../domain/combat/consult-food";
 import { describeTurn, historyLimit, questionLimit, parseSession, sessionKey, summarize, secretText, type RecordTurn } from "../lib/consult-session";
 import { fitConsultation, simulatedRequest } from "../lib/consult-request";
 import { groundedRates, isAnalysisResult, plannedChange, plannedCpm, type Analysis } from "../lib/consult-analysis";
 import { consultTransport } from "../lib/consult-recovery";
-import { validScenarios, relevantOptions, material, validConsultation, validReply, type Consultation, type Metrics, type Scenario } from "../lib/glavier-consult";
+import { statReportMarker, validScenarios, relevantOptions, material, validConsultation, validReply, type Consultation, type Metrics, type Scenario } from "../lib/glavier-consult";
 import { endpoint, type Inspect } from "./setting-advisor";
 import "./glavier-consult.css";
 
@@ -67,7 +68,7 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
   initialPlan?:Plan; starterPreview:StarterPreview;
   bookPreferences:Record<string,number|null>;
   profile:CharacterProfile; style:"절정"|"절제"|null; activeNames:Set<string>;
-  inspect:Inspect; ranking?:Ranked; constraints:string; candidates:(levels:Record<string,number>)=>Change[];
+  inspect:Inspect; ranking?:Ranked; constraints:string; candidates:(levels:Record<string,number>,scope?:"explicit")=>Change[];
   apply:(p:CharacterProfile)=>void; undo?:()=>void;
 }) {
   const planText=initialPlan?.changes.map(c=>c.text).join(" / ");
@@ -177,13 +178,15 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
     let catalogue:Change[]=[];
     let planningFailure:unknown;
     try {
-      // A shortcut already specifies the calculator. Free text goes to the model
-      // intact, before any local matcher can finish the conversation early.
-      if(shortcut===undefined && host && style){
+      // An explicit comparison has two independent destinations. A single
+      // planner edit cannot encode that split. Keep the question for the explanation.
+      const split=statOptions(text);
+      const transferScope=/신속/.test(text) && /치명(?!타)/.test(text) ? "explicit" : undefined;
+      if(!split && shortcut===undefined && host && style){
         status("질문과 앞선 대화를 읽고 필요한 계산을 확인하고 있어요…");
         const seed=inspect(profile);
         if(seed?.dps){
-          catalogue=candidates({}).slice(0,512);
+          catalogue=candidates({},transferScope).slice(0,512);
           const request=fitConsultation({
             planning:true,question:redact(text),history,style,grid:seed.grid??"미정",
             current:metrics(seed),setup:describeSetup(seed,{}),options:[],
@@ -204,14 +207,14 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
           }
         }
       }
-      const consumables=foodRequest(text,analysis);
+      const consumables=split ? undefined : foodRequest(text,analysis);
       const local=!analysis && !scenarios;
       const action=analysis?.action;
       const preset=analysis?.preset ? {
         code:analysis.preset.slice(0,3) as StarterCode,
         mode:(analysis.preset.split("-")[1]??"auto") as FlurryMode,
       }:local?requestedPreset(prompt):undefined;
-      if(preset && !consumables){
+      if(!split && preset && !consumables){
         const {code,mode}=preset;
         offer({title:presetNames[code]+(mode==="auto"?"":" · "+flurryLabels[mode]),
           preview:starterPreview(code,mode),source:profile});
@@ -219,9 +222,9 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
         return;
       }
       const last=followup(prompt,latest?.comparison);
-      const wait=(local || action==="wait") && report.checkTurn && style==="절정"
+      const wait=!split && (local || action==="wait") && report.checkTurn && style==="절정"
         ? waitRequest(prompt,latest?.waitTopic) : undefined;
-      const parsedQuery=(local || action==="cpm") && style==="절정" && report.sampleSettingCpm
+      const parsedQuery=!split && (local || action==="cpm") && style==="절정" && report.sampleSettingCpm
         ? settingCpmQuestion(prompt,latest?.cpmTopic??latest?.cpmQuestion??latest?.question) : undefined;
       const priorRaid=wait?.raid ?? parsedQuery?.topic.raid ?? raidSpeedPolicy(prompt,last?.raid);
       const raid={support:analysis?.support??priorRaid.support,meal:analysis?.meal??priorRaid.meal};
@@ -233,45 +236,58 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
         parsedQuery.before==null && parsedQuery.after==null && !parsedQuery.problem && !parsedQuery.invalid;
       const query=ambiguousOffline ? undefined : parsedQuery?.invalid || parsedQuery?.problem ? parsedQuery : resolved??parsedQuery;
       const evaluate:Inspect=(p,crit)=>inspect(p,crit,p!==profile && profile.support && !p.support ? {...raid,support:false} : raid);
-      const comparisonBase=consumables || (query && !wait)?cpmProfile(profile,raid):profile;
+      const comparisonBase=split || consumables || (query && !wait)?cpmProfile(profile,raid):profile;
       const base=evaluate(comparisonBase);
       if(!style || !base?.dps) { fail("먼저 스킬과 사이클을 설정해 현재 DPS를 확인하세요.");return; }
       status("현재 세팅과 변경안을 계산하고 있어요…");
       // For specialist reports, retain the exact local table even when the
       // interpretation is unavailable. The model cannot change those values.
       const finishReport=async (turn:Turn)=>{
-        if(analysis && !signal.aborted){
-          const request=fitConsultation({
-            question:redact(text),history,style,grid:base.grid??"미정",analysis,
-            current:turn.current,setup:describeSetup(base,bookInput),options:[],
-            context:{preferences,earlier,configured:null,raidAssumption:base.raidNote??"",
-              timing:[],candidates:[],practice:["아래에 계산 결과 원문이 이어짐",
-                ...redact(turn.answer).match(/[\s\S]{1,950}/gu)??[]]},
-          });
-          if(validConsultation(request)){
-            status("계산 결과를 바탕으로 실전 판단을 정리하고 있어요…");
-            try {
+        if((analysis || split) && host && !signal.aborted){
+          try {
+            const request=fitConsultation({
+              question:redact(text),history,style,grid:base.grid??"미정",...(analysis?{analysis}:{}),
+              current:turn.current,setup:describeSetup(base,bookInput),options:turn.cards.map((c,i)=>({...c.stats,id:"c"+i,change:c.label})),
+              context:{preferences,earlier,configured:null,raidAssumption:base.raidNote??"",
+                timing:[],candidates:[],practice:[split?statReportMarker:"아래에 계산 결과 원문이 이어짐",
+                  ...redact(turn.answer).match(/[\s\S]{1,950}/gu)??[]]},
+            });
+            if(validConsultation(request)){
+              status("계산 결과를 바탕으로 실전 판단을 정리하고 있어요…");
               const reply=await transport.request(request);
               if(validReply(reply,request)){
-                turn.answer=reply.answer+"\n\n"+turn.answer;
+                turn.answer=split ? turn.answer+"\n\n"+reply.answer : reply.answer+"\n\n"+turn.answer;
                 turn.sources=[...new Set([...reply.sources,...turn.sources])];
                 turn.offline=false;
                 turn.recovered=transport.retried;
                 turn.calculated=false;
               }
-            }catch{
-              // A complete local result is still useful if the explanation failed.
-              turn.calculated=true;
             }
+          } catch {
+            // The independent calculation survives an unavailable explanation.
+            turn.calculated=true;
           }
         }
         if(task.current!==controller)return;
         remember(turn);
-        if(analysis || planningFailure)trackUsage(turn.calculated || turn.offline?"chat_fallback":turn.recovered?"chat_recovered":"chat");
+        if(analysis || planningFailure || (split && host))trackUsage(turn.calculated || turn.offline?"chat_fallback":turn.recovered?"chat_recovered":"chat");
       };
+      if(split) {
+        const result=await compareStatOptions(split,text,comparisonBase,base,inspect,raid,report.sampleSettingCpm,signal);
+        if(signal.aborted)return;
+        const cards=result.choices.map(({reading,change,profile:changed})=>({
+          label:change.text,stats:metrics(reading),previewOnly:comparisonBase!==profile,
+          plan:{profile:changed,changes:[change],dps:reading.dps},
+        }));
+        const turn={question:text,answer:result.answer,sources:[],current:metrics(base),
+          source:profile,constraints,cards,offline:false,calculated:true};
+        if(result.complete)await finishReport(turn);
+        else remember(turn);
+        return;
+      }
       if(consumables) {
         const result=await foodComparison({request:consumables,question:text,analysis,profile:comparisonBase,base,
-          changes:candidates(bookInput),inspect,raid,sample:report.sampleSettingCpm,signal});
+          changes:candidates(bookInput,transferScope),inspect,raid,sample:report.sampleSettingCpm,signal});
         if(signal.aborted)return;
         const turn={question:text,answer:"error" in result?result.error:result.answer,sources:[],current:metrics(base),
           source:profile,constraints,cards:[],offline:false,calculated:true};
@@ -310,7 +326,7 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
         ...(prior?.level!=null?{[prior.book]:prior.level}:{}),...bookInput,
       };
       const hasLevels=Object.keys(levels).length>0;
-      const available=scenarios?catalogue:candidates(levels);
+      const available=scenarios?catalogue:candidates(levels,transferScope);
       const requestedRate=statedCpm(text)??analysis?.before??undefined;
       // Explicit target changes are local counterfactuals. Never send a
       // same-CPM option as though it had been evaluated at the requested rate.

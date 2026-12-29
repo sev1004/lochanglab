@@ -5,7 +5,7 @@ import { motionTimeRatio } from "../../data/cycle-frames.ts";
 import { attackFoods } from "./part-two-attack.ts";
 import { statTransfer } from "./consult-opportunity.ts";
 import { namedBooks } from "./consult-allocation.ts";
-import { meets222SpeedFloor, type Change } from "./free-optimizer.ts";
+import type { Change } from "./free-optimizer.ts";
 import {
   effectiveAttackSpeedChanged,
   type RaidSpeedPolicy,
@@ -99,7 +99,6 @@ type Row = {
   profile: CharacterProfile;
   reading: Reading;
   label: string;
-  eligible: boolean;
 };
 
 export async function foodComparison(input: {
@@ -252,7 +251,7 @@ export async function foodComparison(input: {
   const rows: Row[] = [];
   for (const step of steps) {
     const p = step ? step.apply(candidate) : candidate;
-    const reading = inspect(p, undefined, policy, undefined, true);
+    const reading = inspect(p, undefined, policy);
     if (
       !reading ||
       !Number.isFinite(reading.dps) ||
@@ -268,45 +267,18 @@ export async function foodComparison(input: {
         (base.attack === reading.attack && !newBook))
     )
       return stop("공격력 변화가 확인되지 않아 무공 손익을 계산할 수 없어요.");
-    const eligible =
-      base.grid !== "222" ||
-      meets222SpeedFloor(profile, p, {
-        attackSpeedPercent: reading.attackSpeed,
-        moveSpeedPercent: reading.moveSpeed,
-      });
-    rows.push({ profile: p, reading, label: allocation(p), eligible });
+    rows.push({ profile: p, reading, label: allocation(p) });
   }
   const rank = [...rows].sort((a, b) => b.reading.dps - a.reading.dps);
-  const best = rank.find((r) => r.eligible);
-  const cap = rank.find((r) => r.eligible && r.reading.attackSpeed >= 140);
+  const best = rank[0];
+  const cap = rank.find((r) => r.reading.attackSpeed >= 140);
   const delta = (r: Pick<Row, "reading">) =>
     signed(100 * (r.reading.dps / base.dps - 1));
   const title = from && to ? from + " / " + to + " (P)" : "특성";
   const output = [
     notes.join(" · "),
     rows[0].reading.raidNote,
-    best
-      ? "**" +
-        (best.reading.dps > base.dps
-          ? "추천 조건 내 최고 DPS"
-          : "현재 유지 권장") +
-        "** · " +
-        title +
-        " " +
-        best.label +
-        " 기준 " +
-        dps(best.reading.dps) +
-        " (" +
-        delta(best) +
-        ")"
-      : "변경안이 모두 연격 속도 기준에 미달해 현재 세팅을 권장해요.",
-    !rank[0].eligible
-      ? "속도 제한 없이 계산한 최고 DPS는 " +
-        rank[0].label +
-        " (" +
-        delta(rank[0]) +
-        ")예요."
-      : "",
+    "**변경안 중 최고 DPS** · " + title + " " + best.label + " 기준 " + dps(best.reading.dps) + " (" + delta(best) + ")",
     cap && cap !== best
       ? "공속 140%를 유지하는 변경안 중 최고 DPS는 " +
         cap.label +
@@ -318,7 +290,7 @@ export async function foodComparison(input: {
       title +
       " | 공속 | 이속 | 공통 쿨감 | DPS | 증감 |\n|---|---|---|---|---|---|\n" +
       [
-        { label: "현재 " + allocation(profile), reading: base, eligible: true },
+        { label: "현재 " + allocation(profile), reading: base },
         ...rows,
       ]
         .map((r, i) => {
@@ -326,7 +298,6 @@ export async function foodComparison(input: {
           return (
             "| " +
             r.label +
-            (r.eligible ? "" : " ※") +
             " | " +
             speed(s.attackSpeed) +
             " | " +
@@ -341,9 +312,6 @@ export async function foodComparison(input: {
           );
         })
         .join("\n"),
-    rows.some((r) => !r.eligible)
-      ? "※ 신속 감소 후 공속 또는 이속 136% 미만으로 비교에만 포함했어요."
-      : "",
     food === "blessing"
       ? "축복은 공속만 올려요. 이속과 신속 쿨감은 회복되지 않아요."
       : "",

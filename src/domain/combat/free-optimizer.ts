@@ -36,16 +36,6 @@ export function recommendationBooks(preferences: BookPreferences) {
   return levels;
 }
 
-export function meets222SpeedFloor(
-  before: CharacterProfile, after: CharacterProfile,
-  snapshot: { attackSpeedPercent: number; moveSpeedPercent: number },
-) {
-  const points = (p: CharacterProfile) =>
-    p.arkPassive.stats?.find(stat => stat.name === "신속")?.level ?? 0;
-  if (points(after) >= points(before)) return true;
-  return snapshot.attackSpeedPercent >= 136 && snapshot.moveSpeedPercent >= 136;
-}
-
 export function ownedCoreChoices(p: CharacterProfile, style: GlavierClassEngraving | null) {
   return gridSlots(p.arkGrid).flatMap((core, slot) => {
     if (!core?.grade || !core.point || (slot === 5 && p.partTwo?.attackCore20)) return [];
@@ -60,6 +50,7 @@ export function ownedCoreChoices(p: CharacterProfile, style: GlavierClassEngravi
 export function freeChanges(
   p: CharacterProfile, activeNames: Set<string>, style: GlavierClassEngraving | null,
   owned: Set<string>, books: Readonly<Record<string, number>> = recommendationBooks({}),
+  scope: "recommend" | "explicit" = "recommend",
 ) {
   const result: Change[] = [];
   const stats = p.arkPassive.stats ?? [];
@@ -72,8 +63,8 @@ export function freeChanges(
   });
   for (const from of attributes) for (const to of attributes) {
     if (from === to) continue;
-    if ((from.name === "신속" && to.name === "치명") ||
-        (from.name === "치명" && to.name === "신속")) continue;
+    if (scope === "recommend" && ((from.name === "신속" && to.name === "치명") ||
+        (from.name === "치명" && to.name === "신속"))) continue;
     for (let n = 1; n <= Math.min(from.level, 16 - to.level); n++) {
       if (from.value < n * 100) continue;
       result.push({
