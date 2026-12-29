@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import { groundTransfer } from "../../src/lib/consult-analysis.ts";
+import { measureCost,monthlyCost } from "../../src/lib/consult-cost.ts";
+import { consultMemory,modelInput } from "../../src/lib/consult-focus.ts";
 import {
   groundedRates, isAnalysisResult, plannedCpm, type Analysis,
 } from "../../src/lib/consult-analysis.ts";
@@ -67,12 +70,14 @@ function client(
   seconds = 125,
 ) {
   const sent: Consultation[] = [];
+  const urls: string[] = [];
   const delay: number[] = [];
   const transport = consultTransport(
     host,
     controller.signal,
     () => {},
-    async (_, init) => {
+    async (url, init) => {
+      urls.push(String(url));
       const payload = JSON.parse(String(init?.body));
       assert.ok(validConsultation(payload));
       sent.push(payload);
@@ -83,8 +88,47 @@ function client(
     },
     Date.now() + seconds * 1000,
   );
-  return { transport, sent, delay };
+  return { transport, sent, delay, urls };
 }
+test("한 질문의 첫 요청과 재시도, 계산 후 설명을 나눠서 집계한다", async()=>{
+  const {transport,urls}=client([()=>bad("reference"),ok,ok]);
+  await transport.request(req);
+  await transport.request(req);
+  assert.deepEqual(urls.map(u=>new URL(u).search),["","?step=retry","?step=continue"]);
+});
+test("루나 토큰 요금과 캐시, 사용량 누락, 부분 일수와 월말 예상",()=>{
+  const usage={input_tokens:1000,output_tokens:200,input_tokens_details:{cached_tokens:400}};
+  const paid=measureCost("gpt-6-luna",usage,"retry");
+  assert.equal(paid.costNano,164000);
+  assert.equal(paid.retryNano,paid.costNano);
+  assert.equal(paid.questions,0);
+  assert.equal(measureCost("gpt-6-luna",usage,null).questions,1);
+  assert.equal(measureCost("gpt-6-luna",undefined,null).missing,1);
+  assert.equal(measureCost("unknown",usage,null).missing,1);
+  assert.equal(measureCost("gpt-6-luna",{...usage,input_tokens:300000},null).costNano,60078000);
+  const first={...paid,day:"2026-12-28"},second={...paid,day:"2026-12-29"};
+  assert.equal(monthlyCost([first],"2026-12-29").projection,null);
+  assert.equal(monthlyCost([first,second],"2026-12-30").projection,4*paid.costNano);
+  assert.equal(monthlyCost([first,{...second,missing:1}],"2026-12-30").projection,null);
+  assert.equal(monthlyCost([first,second],"2027-01-01").total,0);
+});
+test("질문에 맞춰 출력 한도와 이전 대화, 특성 변경 목록을 제한한다",()=>{
+  for(const [question,limit] of [["전환난무 적용돼?",1024],["신속 비교",2048],["세팅 점검",4096],["전체 비교 자세히",8192]] as const)
+    assert.equal(consultPayload({...req,question,options:[]}).max_output_tokens,limit);
+  const history=["아드 유각 5장만 보유","무관한 잡담",...Array.from({length:58},(_,i)=>"보석 "+i)];
+  const memory=consultMemory("아드 유각 몇 장?",history);
+  assert.deepEqual(memory.history,history.slice(-5));
+  assert.match(memory.earlier,/5장/);
+  assert.doesNotMatch(memory.earlier,/잡담/);
+  const catalog=[...Array(45).fill("보석 10레벨"),"기량 → 신속"];
+  const input=modelInput({...req,history,catalog});
+  assert.deepEqual(input.catalog,[{index:45,change:catalog[45]}]);
+  assert.equal(input.context?.preferences,req.context?.preferences);
+  assert.equal(history.length,60);
+  assert.equal(modelInput({...req,catalog,question:"신속 기량과 아드 각인을 같이"}).catalog?.length,46);
+  const answer=JSON.parse(consultPayload({...req,question:"세팅 점검",options:[{...req.options[0],attackSpeed:140,moveSpeed:140}]}).input);
+  assert.equal(answer.options[0].공이속목표140,"충족");
+});
 test("숫자와 출처를 임의 교정하지 않고 같은 조건으로 한 번만 재검증한다", async () => {
   for (const [response, retry] of [
     [() => Response.json({ ...reply, answer: "현재 DPS 99억" }), "metrics"],
@@ -238,6 +282,7 @@ test("서버 시도와 브라우저 최종 결과를 구분하며 관리자만 �
     );
   const generated = (answer: string) =>
     Response.json({
+      usage:{input_tokens:1000,output_tokens:200,input_tokens_details:{cached_tokens:400}},
       status: "completed",
       output: [
         {
@@ -313,6 +358,7 @@ test("서버 시도와 브라우저 최종 결과를 구분하며 관리자만 �
     assert.equal((await send(k)).status, 204);
   assert.equal((await read("no")).status, 403);
   const result = await (await read("test")).json();
+  assert.deepEqual(result.costs,[{day,requests:6,questions:6,retries:0,missing:4,input:2000,cached:800,output:400,costNano:328000,retryNano:0}]);
   assert.equal(result.rows[0].chats, 2);
   assert.equal(result.rows[0].chatUsers, 1);
   assert.deepEqual(await (await read("test", "")).json(), result.rows);
@@ -362,6 +408,13 @@ const concern: Analysis = {
   support: null, meal: null, preset: null,
 };
 
+test("간결한 설명을 요청해도 명시한 특성 이동을 계산하고 부정 표현은 보존한다",()=>{
+  const a:Analysis={...concern,action:"explain",fromBook:null,toBook:null};
+  const q="연격 신속 3P를 기량으로 바꾸면 이론 DPS가 몇 % 오르지? 한 문장만 부탁해.";
+  assert.deepEqual(groundTransfer(a,q),{...a,action:"compare",fromStat:"신속",toStat:"기량",points:3});
+  assert.equal(groundTransfer(a,"신속 3P를 기량으로 옮기지 말고 딜 비교"),a);
+  assert.equal(groundTransfer(concern,q),concern);
+});
 test("첫 요청에 반론 원문과 직전 문맥을 보존하고 설명 단계에서는 계산 도구를 닫는다", () => {
   assert.ok(validConsultation(planning));
   const payload = planningPayload(planning);

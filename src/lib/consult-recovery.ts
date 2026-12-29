@@ -64,6 +64,7 @@ export function consultTransport(
 ) {
   let retried = false;
   let reduced = false;
+  let started = false;
   async function request(data: Consultation): Promise<unknown> {
     let attemptedRepair = false;
     let payload = reduced ? recent(data) : data;
@@ -72,7 +73,9 @@ export function consultTransport(
       let reason: Failure;
       let delay = 0;
       try {
-        const response = await call(host + "/v1/glavier-consult", {
+        const phase = attemptedRepair ? "?step=retry" : started ? "?step=continue" : "";
+        started = true;
+        const response = await call(host + "/v1/glavier-consult" + phase, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),

@@ -1,6 +1,8 @@
-import { isAnalysisResult } from "../../src/lib/consult-analysis.ts";
+import { groundTransfer, isAnalysisResult } from "../../src/lib/consult-analysis.ts";
+import { modelInput } from "../../src/lib/consult-focus.ts";
 import { failureCode, type Attempt } from "../../src/lib/consult-health.ts";
-import { usageRoute, recordAttempt, type UsageEnv } from "./usage.ts";
+import { usageRoute, recordAttempt, recordCost, type UsageEnv } from "./usage.ts";
+import { measureCost } from "../../src/lib/consult-cost.ts";
 export { UsageStats } from "./usage.ts";
 import { ADVISOR_MODEL, CONSULT_BYTES, validScenarios, planningPayload, consultPayload, validConsultation, checkReply } from "../../src/lib/glavier-consult.ts";
 import { flurryRows, gaugeReferenceRow, motionChanges, motionReference } from "../../src/data/flurry-gauge.ts";
@@ -84,7 +86,8 @@ function payload(request: AdviceRequest) {
   return {
     model: ADVISOR_MODEL,
     store: false,
-    max_output_tokens: 8192,
+    max_output_tokens: 4096,
+    reasoning: {effort:"low"},
     instructions,
     input: JSON.stringify({ ...request, current: withGauge(request.current), plans: request.plans.map(p => withGauge(p, request.current.gauge?.rows)), label: questions[request.question] }),
     text: { format: {
@@ -211,6 +214,8 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
   const body = chat ? validConsultation(data) && (data.planning ? planningPayload(data) : consultPayload(data)) : validRequest(data) && payload(data);
   if (!body) return fail(400,"input");
   const signal = AbortSignal.timeout(120000);
+  let sent=false;
+  let usage:unknown;
   try {
     const key = request.headers.get("cf-connecting-ip") ?? "local";
     if (!(await env.PER_CLIENT.limit({key})).success || !(await env.TOTAL.limit({key:"all"})).success)
@@ -221,6 +226,7 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
       const allowed=await budget.fetch(new Request("https://internal/reserve",{headers:{limit:env.DAILY_REQUEST_LIMIT}}));
       if (!allowed.ok) return fail(allowed.status===429?429:503,"limit");
     }
+    sent=true;
     const response = await call("https://api.openai.com/v1/responses", {
       method:"POST", redirect:"manual", signal,
       headers:{Authorization:"Bearer "+env.OPENAI_API_KEY, "Content-Type":"application/json"},
@@ -237,10 +243,12 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
         chat && response.status>=500 ? response.headers.get("Retry-After") : null);
     }
     const result = await response.json() as {
+      usage?: unknown;
       status: string;
       incomplete_details?: {reason?:string};
       output: Array<{type:string; name?:string;arguments?:string; content?: Array<{type:string;text?:string}>}>;
     };
+    usage=result.usage;
     if(chat && (result.incomplete_details?.reason==="content_filter" ||
       result.output?.some(message=>message.content?.some(part=>part.type==="refusal")))){
       return fail(502,"refusal");
@@ -254,11 +262,14 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
       if(result.status!=="completed" || tools.length!==1 || !validConsultation(data) || !data.catalog)
         return fail(502,"invalid");
       const args:unknown=JSON.parse(tool.arguments??"");
-      if(data.planning && tool.name==="request_analysis" && isAnalysisResult({analysis:args})){
+      const plan={analysis:args};
+      if(data.planning && tool.name==="request_analysis" && isAnalysisResult(plan)){
         record("simulation");
-        return Response.json({analysis:args},{headers});
+        return Response.json({analysis:groundTransfer(plan.analysis,data.question)},{headers});
       }
       if(tool.name!=="simulate_dps" || !validScenarios(args,data.catalog.length)) return fail(502,"invalid");
+      const offered=new Set(modelInput(data).catalog?.map(c=>c.index));
+      if(args.scenarios.some(s=>s.indices.some(index=>!offered.has(index))))return fail(502,"invalid");
       record("simulation");
       return Response.json(args,{headers});
     }
@@ -275,6 +286,13 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
     const accepted = !chat && validRequest(data) && validAdvice(advice,data);
     return accepted ? Response.json(advice,{headers}) : fail(502,"invalid");
   } catch (err) {
-    return fail(signal.aborted ? 504 : 502, signal.aborted ? "timeout" : err instanceof SyntaxError ? "invalid" : "network"); }
+    return fail(signal.aborted ? 504 : 502, signal.aborted ? "timeout" : err instanceof SyntaxError ? "invalid" : "network");
+  } finally {
+    if(sent && ctx && env.USAGE){
+      const step=new URL(request.url).searchParams.get("step") ?? (chat && validConsultation(data) && data.context?.retry ? "retry" : null);
+      const cost=measureCost(body.model,usage,step);
+      ctx.waitUntil(recordCost(env,cost).catch(()=>console.warn("consult cost counter unavailable")));
+    }
+  }
 }
 export default { fetch: (request: Request, env: Env, ctx:Lifetime) => handle(request, env, fetch, ctx) };
