@@ -34,6 +34,7 @@ import test from "node:test";
 import { mapCharacterResponse } from "../../src/domain/character/character-mapper.ts";
 import { calculatePartTwo, petCorrection } from "../../src/domain/combat/part-two.ts";
 import { calculateSingleSkillDamage } from "../../src/domain/combat/combat-engine.ts";
+import { foodComparison, foodRequest } from "../../src/domain/combat/consult-food.ts";
 import { fetchCharacterWithApiKey } from "../../src/lib/lostark-api/client.ts";
 import type { CharacterApiResponse } from "../../src/types/lostark-api.ts";
 import {
@@ -524,6 +525,57 @@ function attackFixture(observed?: number) {
     },
   });
 }
+
+test("상담은 무공 음식 대신 축복을 적용하고 신속 유지부터 0P까지 계산하되 속도 하한은 추천에만 쓴다",async()=>{
+  const {freeChanges}=await import("../../src/domain/combat/free-optimizer.ts");
+  const question="지금 세팅에서 무공 요리 대신에 공속 음식 먹으면서 신속을 낮추고 기량을 올리면 어느정도로 조율하는게 가장 이득이야?";
+  const request=foodRequest(question)!;
+  assert.equal(request.food,"blessing");
+  assert.equal(request.from,"신속");
+  assert.equal(request.to,"기량");
+  assert.equal(request.points,undefined);
+  const raw=attackFixture().raw;
+  const names=["특화","신속","기량"];
+  raw.profile!.Stats!.push(...names.map((Type,i)=>({Type,Value:String([1835,577,1179][i])})));
+  raw.arkPassive={Stats:names.map((Name,i)=>({Name,Point:[16,5,11][i]}))};
+  raw.engravings={Effects:[{Name:"마나 효율 증가",Grade:"유물",Level:4,EnhanceLevel:1,Description:"마나를 사용하는 스킬의 피해량이 16.75% 증가한다."}]};
+  const profile=mapCharacterResponse(raw);
+  profile.partTwo={food:"specialSkewer"};
+  const changes=freeChanges(profile,new Set(),"절정",new Set());
+  const {raidSpeedBonus}=await import("../../src/domain/combat/consult-speed.ts");
+  const read=(p:typeof profile,policy={support:true,meal:true})=>{
+    const s=calculatePartTwo(p,p.gems);
+    const external=15+raidSpeedBonus(policy,0,0,s.selectedBanquet).bonus;
+    return {food:s.food,banquet:s.selectedBanquet,attack:s.attack!,cooldown:s.cooldown,grid:"222",
+      attackSpeed:s.attackSpeed+external,moveSpeed:s.moveSpeed+external,crit:s.crit,critDamage:s.critDamage,seconds:42,skills:[],
+      dps:s.attack!*(1+(s.attributes.기량??0)/5000)};
+  };
+  const base=read(profile);
+  const args={request,profile,question,base,changes,raid:{support:true,meal:true},signal:new AbortController().signal,
+    inspect:(p:typeof profile,_c?:number,r?:{support:boolean;meal:boolean},_b?:number,direct?:boolean)=>{assert.equal(direct,true);return read(p,r);}};
+  const result=await foodComparison(args);
+  assert.ok("rows" in result);
+  assert.deepEqual(result.rows.map(r=>r.label),["5 / 11","4 / 12","3 / 13","2 / 14","1 / 15","0 / 16"]);
+  assert.deepEqual(result.rows.map(r=>r.eligible),[true,true,false,false,false,false]);
+  assert.ok(result.rows.every(r=>r.reading.food==="blessing" && r.reading.attack!<base.attack));
+  assert.equal(result.rows[1].reading.attackSpeed.toFixed(2),"140.19");
+  assert.equal(result.rows[1].reading.moveSpeed.toFixed(2),"137.19");
+  assert.equal(profile.partTwo.food,"specialSkewer");
+  assert.equal(profile.arkPassive.stats?.find(s=>s.name==="신속")?.level,5);
+  assert.ok("error" in await foodComparison({...args,changes:[]}));
+  assert.ok("error" in await foodComparison({...args,inspect:()=>base}));
+  const fixed=await foodComparison({...args,question:question+" 마효증 대신 아드로 바꾸고 VIP 만찬에 서폿은 제외",
+    request:{...request,points:2,banquet:"vip"},raid:{support:false,meal:true}});
+  assert.ok("rows" in fixed);
+  assert.equal(fixed.rows.length,1);
+  assert.equal(fixed.rows[0].reading.banquet,5);
+  assert.equal(fixed.rows[0].label,"3 / 13");
+  assert.equal(fixed.rows[0].profile.engravingDetails[0].name,"아드레날린");
+  assert.equal(fixed.rows[0].profile.engravingDetails[0].enhanceLevel,1);
+  assert.equal(fixed.rows[0].reading.moveSpeed.toFixed(2),"127.47");
+  assert.ok(!fixed.rows[0].eligible);
+  assert.equal(foodRequest("질증 대신 아드로 교체할까?"),undefined);
+});
 
 test("equipment attack combines slot options before truncating displayed stats", () => {
   const p = attackFixture();

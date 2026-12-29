@@ -2673,6 +2673,10 @@ export default function Home() {
           ? [{skill:g.skill,level:g.level,castSpeed:snapshot.partTwo?.skillGems[g.skill]?.castSpeed}] : []),
       } : undefined,
       raidNote,
+      food: snapshot.partTwo?.food,
+      banquet: snapshot.partTwo?.selectedBanquet,
+      cooldown: snapshot.partTwo?.cooldown,
+      attack: snapshot.finalAttackPowerSnapshot.total,
       context: [
         "전투 특성 " + Object.entries(snapshot.partTwo?.attributes ?? {}).map(([k,v])=>k+" "+(v??"미확인")).join(" · "),
         ...(snapshot.partTwo ? [
@@ -4163,7 +4167,7 @@ export default function Home() {
                           base={expectedDps}
                           limitSwiftness={limitSwiftness}
                           score={scoreFreeSetting}
-                          inspect={(p,crit,raid,back)=>inspectFreeSetting(p,gems,false,crit,raid,back)}
+                          inspect={(p,crit,raid,back,direct)=>inspectFreeSetting(p,gems,direct,crit,raid,back)}
                           activeNames={new Set(cycleSkillCards.map(s => s.name))}
                           apply={p => {
                             restoreSavedCycleRef.current = true;

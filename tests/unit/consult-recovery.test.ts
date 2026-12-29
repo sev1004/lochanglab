@@ -407,6 +407,7 @@ test("분석 도구는 허용된 계산과 범위만 전달하고 세팅 변경�
   assert.deepEqual(await (await submit([fn(tool,"simulate_dps")])).json(), tool);
   for(const patch of [
     {dps: 123}, {apply:true}, {action:"apply"}, {slot:8}, {level:-1}, {level:1.5},
+    {food:"무공"}, {banquet:"unknown"}, {food:2},
     {toBook:"미확인"}, {toBook:concern.fromBook}, {fromStat:"신속",points:3},
     {mass:"exclude"}, {before:5.555}, {after:11}, {preset:"222"}, {action:"preset"},
     {meal:"true"}, {support:undefined},

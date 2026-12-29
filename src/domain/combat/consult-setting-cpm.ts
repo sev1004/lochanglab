@@ -285,7 +285,7 @@ export function settingBasis(run: SettingRun, before?: number): RaidCpmBasis {
     : raidCpmBasis(undefined, undefined, before);
 }
 
-async function comparisonRows(
+export async function comparisonRows(
   original: SettingRun,
   run: SettingRun,
   basis: RaidCpmBasis,

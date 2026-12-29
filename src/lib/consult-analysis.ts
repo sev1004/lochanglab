@@ -12,6 +12,8 @@ const intents = ["default", "exclude", "compare"] as const;
 const stats = ["특화", "기량", "치명", "신속"] as const;
 const presets = ["222", "222-basic", "222-iron", "222-four", "333", "113", "122"] as const;
 const books = Object.values(bookAliases);
+const foods = ["none","blessing","wine","azena","specialSkewer","skewer","steak"] as const;
+const banquets = ["none","basic","vip"] as const;
 type Member<T extends readonly string[]> = T[number];
 type Stat = Member<typeof stats>;
 export type Analysis = {
@@ -29,6 +31,8 @@ export type Analysis = {
   after: number | null;
   support: boolean | null;
   meal: boolean | null;
+  food?: Member<typeof foods> | null;
+  banquet?: Member<typeof banquets> | null;
   preset: Member<typeof presets> | null;
 };
 
@@ -52,6 +56,8 @@ const properties = {
   after: cpm,
   support: nullable({ type: "boolean" }),
   meal: nullable({ type: "boolean" }),
+  food: nullable(choice(foods)),
+  banquet: nullable(choice(banquets)),
   preset: nullable(choice(presets)),
 } satisfies Record<keyof Analysis, object>;
 const fields = Object.keys(properties);
@@ -69,8 +75,10 @@ export function isAnalysisResult(value: unknown): value is { analysis: Analysis 
     n === null || (Number.isInteger(n) && n >= min && n <= max);
   const rate = (n: number | null) =>
     n === null || (Number.isFinite(n) && n >= 1 && n <= 10 && +n.toFixed(2) === n);
-  return !!a && typeof a === "object" && Object.keys(a).length === fields.length &&
-    fields.every(k => Object.hasOwn(a, k)) && actions.includes(a.action) &&
+  // Accept old saved plans without the two consumable fields.
+  return !!a && typeof a === "object" && Object.keys(a).every(k=>fields.includes(k)) &&
+    fields.every(k => k==="food" || k==="banquet" || Object.hasOwn(a, k)) && actions.includes(a.action) &&
+    (a.food == null || foods.includes(a.food)) && (a.banquet == null || banquets.includes(a.banquet)) &&
     intents.includes(a.mass) && typeof a.includeSlots === "boolean" &&
     [a.support, a.meal].every(v => v === null || typeof v === "boolean") &&
     [a.fromBook, a.toBook].every(v => v === null || books.includes(v)) &&
@@ -95,6 +103,7 @@ export const planningInstructions = [
   "mass는 질증 거부·미사용·빼고 다시 추천이면 exclude, 질증 자체를 검토·우려할 때 compare, 그 외 default다. 채용을 원하지 않는 각인을 toBook에 넣지 않는다. includeSlots는 슬롯 배치나 최적 배치도 요청한 경우 true다.",
   "level은 toBook 유물 단계(각인서 5장당 1단계), slot은 특정 교환에 고정한 슬롯 강화다. fromStat에서 toStat으로 points만큼 이동한다. before와 after는 변경 전후 사용자가 제시한 적룡포 CPM만 쓴다. 속도, 시간, 스탯, 이전 답변 예시나 기본 CPM에서 숫자를 추론하지 않는다.",
   "support, meal은 각각 누락된 서폿과 만찬 공이속 가정을 요청하면 true, 제외하면 false다. 솔플과 무버프는 둘 다 false다. 명시하지 않은 인수는 null이다. 이전 비교를 이어가는 경우에만 사용자 조건을 이어받는다.",
+  "요리나 만찬 교체, 음식과 특성 또는 각인을 함께 비교할 때는 반드시 request_analysis compare를 쓴다. food는 교체 후 요리다. 공속 음식은 blessing(축복 공속 3%), 이속은 wine, 아제나는 azena, 무공 2%는 specialSkewer, 무공 1%는 skewer, 채끝은 steak, 제거는 none이다. banquet은 변경할 만찬만 basic, vip, none 중 선택한다. 현재 유지, 미지정은 null이다. 만찬과 요리는 별개다. 기존 무공 요리 대신 공속 음식 먹고 신속을 낮춰 기량을 올리는 최적화는 food=blessing, fromStat=신속, toStat=기량, points=null이다. 포인트 수를 지정하지 않으면 임의로 1을 채우지 않는다. 기존 서폿·만찬 조건은 유지한다.",
   "같은 슬롯에서 각인 하나 교체와 특성 이동 한 건을 함께 요청한 경우 compare에 두 변경을 모두 명시한다. 각인서 단계를 지정한 경우 request_analysis의 level을 쓴다.",
   "전체 백어택 비율별 비교는 같은 backRate로 현재와 변경안을 각각 요청한다. 스킬 한 개만의 백어택은 전체 비율로 바꾸지 않는다. catalog 배열의 index는 현재 요청에만 유효하다.",
   "복수 조합이나 중첩, 시너지, 백어택, 특정 트포·코어 등 위 분석으로 표현할 수 없는 수치 비교는 simulate_dps로 catalog의 정확한 index를 선택한다. 요청에 없는 변경을 섞지 않는다. 의도가 모호하면 explain으로 보낸다.",
