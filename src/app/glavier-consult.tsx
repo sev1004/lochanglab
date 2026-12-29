@@ -25,6 +25,7 @@ import { describeBasis } from "../domain/combat/consult-raid-cpm";
 import { cpmQuestion, onlyCpmQuestion, wantsCpmCheck } from "../domain/combat/consult-cpm";
 import { effectiveAttackSpeedChanged, raidSpeedPolicy } from "../domain/combat/consult-speed";
 import { simulationCandidate } from "../domain/combat/consult-simulation";
+import { foodComparison, foodRequest } from "../domain/combat/consult-food";
 import { describeTurn, historyLimit, questionLimit, parseSession, sessionKey, summarize, secretText, type RecordTurn } from "../lib/consult-session";
 import { fitConsultation, simulatedRequest } from "../lib/consult-request";
 import { groundedRates, isAnalysisResult, plannedChange, plannedCpm, type Analysis } from "../lib/consult-analysis";
@@ -203,13 +204,14 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
           }
         }
       }
+      const consumables=foodRequest(text,analysis);
       const local=!analysis && !scenarios;
       const action=analysis?.action;
       const preset=analysis?.preset ? {
         code:analysis.preset.slice(0,3) as StarterCode,
         mode:(analysis.preset.split("-")[1]??"auto") as FlurryMode,
       }:local?requestedPreset(prompt):undefined;
-      if(preset){
+      if(preset && !consumables){
         const {code,mode}=preset;
         offer({title:presetNames[code]+(mode==="auto"?"":" · "+flurryLabels[mode]),
           preview:starterPreview(code,mode),source:profile});
@@ -231,7 +233,7 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
         parsedQuery.before==null && parsedQuery.after==null && !parsedQuery.problem && !parsedQuery.invalid;
       const query=ambiguousOffline ? undefined : parsedQuery?.invalid || parsedQuery?.problem ? parsedQuery : resolved??parsedQuery;
       const evaluate:Inspect=(p,crit)=>inspect(p,crit,p!==profile && profile.support && !p.support ? {...raid,support:false} : raid);
-      const comparisonBase=query && !wait?cpmProfile(profile,raid):profile;
+      const comparisonBase=consumables || (query && !wait)?cpmProfile(profile,raid):profile;
       const base=evaluate(comparisonBase);
       if(!style || !base?.dps) { fail("먼저 스킬과 사이클을 설정해 현재 DPS를 확인하세요.");return; }
       status("현재 세팅과 변경안을 계산하고 있어요…");
@@ -267,6 +269,16 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
         remember(turn);
         if(analysis || planningFailure)trackUsage(turn.calculated || turn.offline?"chat_fallback":turn.recovered?"chat_recovered":"chat");
       };
+      if(consumables) {
+        const result=await foodComparison({request:consumables,question:text,analysis,profile:comparisonBase,base,
+          changes:candidates(bookInput),inspect,raid,sample:report.sampleSettingCpm,signal});
+        if(signal.aborted)return;
+        const turn={question:text,answer:"error" in result?result.error:result.answer,sources:[],current:metrics(base),
+          source:profile,constraints,cards:[],offline:false,calculated:true};
+        if("error" in result)remember(turn);
+        else await finishReport(turn);
+        return;
+      }
       if(report.checkTurn && wait && base.grid==="222") {
         const turn=await report.checkTurn(wait,signal,statedCpm(text));
         if(signal.aborted)return;
