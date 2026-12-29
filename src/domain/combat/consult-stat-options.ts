@@ -67,40 +67,76 @@ type Reading = NonNullable<ReturnType<Inspect>>;
 const amount = (dps: number) => (dps / 1e8).toFixed(3) + "억";
 const capped = (speed: number) => Math.min(140, speed).toFixed(2) + "%";
 
-function repeatTimes(row: Reading, omitFinisher: boolean) {
-  const setup = row.motion;
+function repeatTimes(base: Reading, speeds: number[], omitFinisher: boolean) {
+  const setup = base.motion;
   if (!setup?.cycle) return "반복 순서 미확인";
+  // A stat swap keeps skills, tripods, gems and the order of casts unchanged.
   const cycle = setup.cycle;
   const entries = cycle.entries.filter(
     (e) => !omitFinisher || e.skillName !== "적룡필살",
   );
-  const data = cycleFrameData({
-    ...setup,
-    attackSpeed: row.attackSpeed,
-    cycle: { ...cycle, entries },
-  });
-  const times = data?.turns
-    .filter((t) => t.label.startsWith("반복"))
-    .map((t) => {
-      const motion = t.projected ?? t;
-      if (motion.missing.length)
-        return (
-          t.label +
-          " " +
-          (motion.subtotal
-            ? "확인분 " + motionSeconds(motion.subtotal) + " · "
-            : "") +
-          motion.missing.join("·") +
-          " 미확인"
-        );
-      return (
-        t.label +
-        " " +
-        (t.projected ? "약 " : "") +
-        motionSeconds(motion.subtotal)
-      );
+  const columns = speeds.map((attackSpeed) => {
+    const data = cycleFrameData({
+      ...setup,
+      attackSpeed,
+      cycle: { ...cycle, entries },
     });
-  return times?.join(" / ") || "반복 순서 미확인";
+    return data?.turns.filter((t) => t.label.startsWith("반복")) ?? [];
+  });
+  const turns = columns[0];
+  if (!turns?.length) return "반복 순서 미확인";
+  const tableRow = (values: string[]) => "| " + values.join(" | ") + " |";
+  const lines = [
+    "**스킬 시전 시간** · " + (omitFinisher ? "적룡필살 제외 · " : "") + "대기와 전환 제외",
+    "",
+    tableRow(["반복 스킬", ...speeds.map((s) => "공속 " + capped(s)),
+      ...(speeds.length === 2 ? ["증감"] : [])]),
+    tableRow(["---", ...speeds.map(() => "---:"), ...(speeds.length === 2 ? ["---:"] : [])]),
+  ];
+  type Sample = { frames: number; estimated: boolean };
+  function add(name: string, samples: (Sample | undefined)[]) {
+    const cells = samples.map((s) => s ? (s.estimated ? "약 " : "") + motionSeconds(s.frames) : "—");
+    if (samples.length === 2) {
+      const [from, to] = samples;
+      const diff = from && to ? to.frames - from.frames : 0;
+      cells.push(diff ? (diff > 0 ? "+" : "−") + motionSeconds(Math.abs(diff)) : "—");
+    }
+    lines.push(tableRow([name, ...cells]));
+  }
+  const seen = new Set<string>();
+  const unknown: string[] = [];
+  turns.forEach((turn, i) => {
+    turn.skills.forEach(({ name }, j) => {
+      if (seen.has(name)) return;
+      seen.add(name);
+      const samples = columns.map((col) => {
+        const skill = col[i].skills[j];
+        const frames = skill.frames ?? skill.estimate;
+        return frames == null ? undefined : { frames, estimated: skill.estimate != null };
+      });
+      if (samples.every((s) => !s)) unknown.push(name);
+      else add(name, samples);
+    });
+  });
+  if (unknown.length < seen.size) {
+    turns.forEach((turn, i) => {
+      const samples = columns.map((col) => {
+        const t = col[i];
+        const frames = t.projected?.subtotal ?? t.subtotal;
+        return frames ? { frames, estimated: !!t.projected } : undefined;
+      });
+      if (!samples.some(Boolean)) return;
+      const partial = columns.some((col) => (col[i].projected ?? col[i]).missing.length);
+      add(turn.label + (partial ? " 확인분" : " 합계"), samples);
+    });
+    lines.push("", "‘약’은 공속과 가속 보석을 반영한 환산값이에요. 증감은 반올림 전에 계산해요.");
+  } else {
+    lines.splice(1);
+  }
+  if (unknown.length) {
+    lines.push("", unknown.join("·") + " 미확인 · 단독 시전 시간이 없어 전체 시간은 확정할 수 없어요.");
+  }
+  return lines.join("\n");
 }
 
 export async function compareStatOptions(
@@ -208,7 +244,7 @@ export async function compareStatOptions(
     if (ratio)
       lines.push(
         names +
-          " 기준 공속 영향 모션 시간은 " +
+          " 기준 공속에 비례하는 구간의 시전 시간은 " +
           (ratio === 1
             ? "동일해요."
             : Math.abs(100 * (ratio - 1)).toFixed(2) +
@@ -220,24 +256,8 @@ export async function compareStatOptions(
     const omit = /(?:적필|적룡필살).{0,6}(?:미포함|제외|빼|없이)/.test(
       question,
     );
-    const distinct = rows.filter(
-      ({ reading: r }, i) =>
-        rows.findIndex((x) => x.reading.attackSpeed === r.attackSpeed) === i,
-    );
-    lines.push(
-      "**" +
-        (omit ? "적룡필살 제외 " : "") +
-        "반복 모션** · 대기와 전환 제외\n" +
-        distinct
-          .map(
-            ({ reading: r }) =>
-              "- 공속 " +
-              capped(r.attackSpeed) +
-              " · " +
-              repeatTimes({ ...r, motion: r.motion ?? base.motion }, omit),
-          )
-          .join("\n"),
-    );
+    const distinct = [...new Set(rows.map(({ reading }) => Math.min(140, reading.attackSpeed)))];
+    lines.push(repeatTimes(base, distinct, omit));
   }
   const original = base.grid === "222" && sample?.(profile, raid);
   if (original && sample && choices.length) {

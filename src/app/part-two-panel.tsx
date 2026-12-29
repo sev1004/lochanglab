@@ -246,7 +246,6 @@ export function PartTwoPanel({ profile, common, onChange }: Props) {
                   "attackSpeed",
                   "moveSpeed",
                   "cooldown",
-                  "switchSeconds",
                 ],
               ],
               [

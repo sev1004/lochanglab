@@ -16,6 +16,8 @@ import {
 } from "@/domain/character/character-systems-parser";
 import { petCorrection, tooltipCompanion, type calculatePartTwo } from "@/domain/combat/part-two";
 import type { SingleSkillCalculationResult } from "@/domain/combat/combat-engine";
+import { durationAt } from "@/data/guide-motion";
+import { lumeOpening, type MotionSetup } from "@/data/cycle-frames";
 import type { Cast } from "@/domain/combat/part-two-cycle";
 import {
   currentTripodName,
@@ -1037,7 +1039,33 @@ function signedDps(value: number) {
   return (value > 0 ? "+" : "−") + amount;
 }
 
+function CastTime({ setup, name }: { setup: MotionSetup; name: string }) {
+  const duration = durationAt(setup, name, setup.attackSpeed);
+  if (duration) {
+    return (
+      <p title="현재 공속과 가속 보석 기준입니다. 쿨타임과 별개이며 DPS 계산에 사용하지 않습니다.">
+        시전 시간 <b>{duration.label}</b>
+      </p>
+    );
+  }
+  const clip = lumeOpening.find((entry) => entry.skill === name);
+  return (
+    <>
+      <p>시전 시간 <b>미확인</b></p>
+      {clip && (
+        <details className="cast-reference">
+          <summary>영상 간격 약 {clip.seconds.toFixed(2)}초</summary>
+          공속 140% · {clip.gem ? "가속 " + clip.gem : "가속 없음"} 기준.
+          {" "}{name} 시작부터 {clip.next} 시작까지 대기와 전환을 포함한 시간입니다.
+        </details>
+      )}
+    </>
+  );
+}
+
 export function ResultRail({
+  motionSkills,
+  motionGems,
   children,
   comparison,
   common: c,
@@ -1052,6 +1080,8 @@ export function ResultRail({
   move,
   speed,
 }: {
+  motionSkills: MotionSetup["skills"];
+  motionGems: MotionSetup["gems"];
   children?: React.ReactNode;
   common: Common;
   dps: number | null;
@@ -1256,7 +1286,7 @@ export function ResultRail({
           aria-expanded={open}
           onClick={() => toggle(!open)}
         >
-          {open ? "접기" : "단타 조건과 피해 범위"}
+          {open ? "접기" : "단타 조건 · 피해 범위 · 시전 시간"}
         </button>
         <div className="rail-detail">
           <div className="styles">
@@ -1295,6 +1325,12 @@ export function ResultRail({
           <p>
             쿨타임 <b data-trend={trend(skill?.cooldown?.cooldownSeconds, before?.cooldown, true)}>{skill?.cooldown?.cooldownSeconds.toFixed(2)}초</b>
           </p>
+          {skill && (
+            <CastTime
+              name={skill.calculation.skill.name}
+              setup={{ skills: motionSkills, gems: motionGems, attackSpeed: speed }}
+            />
+          )}
           <hr />
           <h3>적용 능력치</h3>
           <p>

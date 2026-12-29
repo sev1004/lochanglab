@@ -266,6 +266,15 @@ function isSequenceSkillAllowedInSection(skillName: string, section: CycleSectio
 
 
 
+function motionGems(inventory: readonly GemProfile[], stats: ReturnType<typeof calculatePartTwo>) {
+  const seen = new Set<string>();
+  return inventory.flatMap(({ slot, skill, level }) => {
+    if (slot !== "가속" || !skill || !canEquipGem(skill) || seen.has(skill)) return [];
+    seen.add(skill);
+    return [{ skill, level, castSpeed: stats.skillGems[skill]?.castSpeed }];
+  });
+}
+
 function selectableTripodCountForSkillLevel(level: number) {
   return level <= 3 ? 0 : level <= 6 ? 1 : level <= 9 ? 2 : 3;
 }
@@ -2470,7 +2479,7 @@ export default function Home() {
       seen.set(skill.name, index + units);
       const requestX = cycleYeongaRequest(entry.yeongaSimGong, target, index, units, total);
       const cast = next?.(skill.name,requestX,simulationSkill.selectedTripodNames,time,simulationSkill.cooldown?.cooldownSeconds??0);
-      const key = cast && [skill.name, cast.fate, cast.windowMultiplier, cast.weakness, cast.critDelta].join("/");
+      const key = cast && [skill.name, cast.fate, cast.windowMultiplier, cast.weakness].join("/");
       let calculation = simulationSkill.calculation;
       if (cast && key) {
         calculation = cache.get(key) ?? simulationSkill.resolveCast(cast);
@@ -2663,9 +2672,7 @@ export default function Home() {
         spin: spin && {
           level:spin.level, combo:spin.level>=10 && spin.tripods.some(t=>t.name==="연속 회전"),
         },
-        gems: inventory.flatMap((g,i) => g.slot==="가속" && g.skill && canEquipGem(g.skill) &&
-          inventory.findIndex(other=>other.slot==="가속" && other.skill===g.skill)===i
-          ? [{skill:g.skill,level:g.level,castSpeed:snapshot.partTwo?.skillGems[g.skill]?.castSpeed}] : []),
+        gems: motionGems(inventory, snapshot.partTwo),
       } : undefined,
       raidNote,
       food: snapshot.partTwo?.food,
@@ -4050,6 +4057,8 @@ export default function Home() {
                           restoreSnapshot(structuredClone(reference), name);
                       }}
                       skills={unifiedSimulation?.skills ?? {}}
+                      motionSkills={visibleSkills}
+                      motionGems={motionGems(gems, sharedCombatSnapshot.partTwo)}
                       selected={selectedName}
                       select={selectName}
                       move={sharedCombatSnapshot.moveSpeedPercent}
