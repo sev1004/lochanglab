@@ -70,7 +70,7 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
   initialPlan?:Plan; starterPreview:StarterPreview;
   bookPreferences:Record<string,number|null>;
   profile:CharacterProfile; style:"절정"|"절제"|null; activeNames:Set<string>;
-  inspect:Inspect; ranking?:Ranked; constraints:string; candidates:(levels:Record<string,number>,scope?:"explicit")=>Change[];
+  inspect:Inspect; ranking?:Ranked; constraints:string; candidates:(levels:Record<string,number>,scope?:"explicit",question?:string)=>Change[];
   apply:(p:CharacterProfile)=>void; undo?:()=>void;
 }) {
   const planText=initialPlan?.changes.map(c=>c.text).join(" / ");
@@ -190,7 +190,7 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
         status("질문과 앞선 대화를 읽고 필요한 계산을 확인하고 있어요…");
         const seed=inspect(profile);
         if(seed?.dps){
-          catalogue=candidates({},transferScope).slice(0,512);
+          catalogue=candidates({},transferScope,text).slice(0,512);
           const request=fitConsultation({
             planning:true,question:redact(text),history,style,grid:seed.grid??"미정",
             current:metrics(seed),setup:describeSetup(seed,{}),options:[],
@@ -332,7 +332,7 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
         ...(prior?.level!=null?{[prior.book]:prior.level}:{}),...bookInput,
       };
       const hasLevels=Object.keys(levels).length>0;
-      const available=scenarios?catalogue:candidates(levels,transferScope);
+      const available=scenarios?catalogue:candidates(levels,transferScope,text);
       const requestedRate=statedCpm(text)??analysis?.before??undefined;
       // Explicit target changes are local counterfactuals. Never send a
       // same-CPM option as though it had been evaluated at the requested rate.

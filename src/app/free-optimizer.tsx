@@ -105,7 +105,7 @@ export function FreeOptimizer({ report,consultOnly,openConsult,starterPreview,pr
         inspect={inspect}
         ranking={ranking}
         constraints={JSON.stringify([books,[...owned],base])}
-        candidates={(levels,scope) => freeChanges(profile,activeNames,style,owned,{...books,...levels},scope)}
+        candidates={(levels,scope,question) => freeChanges(profile,activeNames,style,owned,{...books,...levels},scope,question)}
         apply={preview}
         undo={last?.after === profile ? () => {apply(last.before);setLast(undefined);} : undefined}
       /> : <>
@@ -160,6 +160,7 @@ export function FreeOptimizer({ report,consultOnly,openConsult,starterPreview,pr
         <summary>보유 코어 {owned.size}개 · 비교 범위 설정</summary>
         <p>특성 이동, 각인 교체 또는 슬롯 교환, 트포 변경, 보유 코어 교체를 비교해요. 종류별 상위 5개 후보에서 최대 4가지 변경을 묶어 다시 계산해요. 일부 조합만 탐색합니다.</p>
         <p>신속 ↔ 치명 직접 이동과 유성강천 지면 폭발 ↔ 강력한 마무리 교체는 제외해요.</p>
+        <p>시전 시간이 긴 맹룡열파 정교한 베기와 반월섬 돌격 베기는 자동 추천에서 제외해요.</p>
         <p>현재 등급과 포인트로 교체 가능한 보유 코어만 선택하세요. 222 CPM 방식을 바꾸는 조합은 제외합니다.</p>
         {choices.map(({core,slot,names}) => (
           <div className="opt-cores" key={slot}>
