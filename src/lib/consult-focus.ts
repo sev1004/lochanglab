@@ -1,4 +1,5 @@
 import type { Consultation } from "./glavier-consult.ts";
+import { allowTripodLabel } from "../domain/combat/consult-tripods.ts";
 
 // Retain full turns locally. Older text is evidence of preferences, never of current DPS.
 const topics = /아드|저받|질증|질량|예둔|마효|돌대|원한|기습|각인|슬롯|특성|기량|신속|치명|특화|보석|트포|코어|연격|창식|적기|절제|백어택|만찬|서폿|공속|이속|전분|CPM|적룡포|맹룡|반월|유성|굉열|사두|청룡|[123]{3}/gi;
@@ -57,7 +58,8 @@ export function modelInput(req:Consultation) {
   const context=req.context && {...req.context,earlier,timing:f.timing?req.context.timing:[],
     practice:f.practice ? req.context.practice : req.context.practice.filter(s=>!(/전분|실전 기록|CPM/.test(s)))};
   // Keep original indices even when only some catalogue entries are sent.
-  const catalog=req.catalog?.map((change,index)=>({index,change}));
+  const catalog=req.catalog?.map((change,index)=>({index,change}))
+    .filter(c=>allowTripodLabel(c.change,req.question));
   const terms=req.question.match(topics)??[];
   const stats=terms.filter(w=>["특화","신속","기량","치명"].includes(w));
   const relevant=catalog?.filter(c=>stats.some(w=>c.change.includes(w)));

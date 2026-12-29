@@ -194,6 +194,47 @@ import { validConsultation, validReply, material } from "../../src/lib/glavier-c
 const metrics={dps:100,crit:5,critDamage:270,seconds:40,attackSpeed:125,moveSpeed:125};
 const consult={question:"철량추와 4난무",style:"절정",grid:"222",history:[],setup:[],current:metrics,
   options:[{...metrics,id:"c0",change:"기량 1P를 신속으로"}]};
+test("긴 모션 트포는 직접 비교만 허용하고 단독·복합 추천과 GPT 도구에서 제외한다",async()=>{
+  const {rankFreeChanges}=await import("../../src/domain/combat/free-optimizer.ts");
+  const {planningPayload,consultPayload}=await import("../../src/lib/glavier-consult.ts");
+  const skills=[
+    {Name:"맹룡열파",Level:10,Tripods:["빠른 준비","우회 베기","각성"].map((Name,Tier)=>({Name,Tier,IsSelected:true}))},
+    {Name:"반월섬",Level:10,Tripods:["약점 포착","최후의 판단","강풍 베기"].map((Name,Tier)=>({Name,Tier,IsSelected:true}))},
+  ];
+  const p=mapCharacterResponse({skills});
+  const active=new Set(skills.map(s=>s.Name));
+  const target=["정교한 베기","돌격 베기"];
+  const manual="맹룡열파 정교한 베기, 반월섬 돌격 베기 비교해줘";
+  const changes=freeChanges(p,active,"절정",new Set(),{},"recommend",manual);
+  const requested=changes.filter(c=>target.includes(c.to));
+  assert.deepEqual(requested.map(c=>c.to).sort(),[...target].sort());
+  const manualPlans=requestedPlans(p,changes,manual,()=>999);
+  assert.equal(manualPlans[0].changes.length,2);
+  const reverse=freeChanges(manualPlans[0].profile,active,"절정",new Set(),{});
+  assert.ok(reverse.some(c=>c.from==="정교한 베기" && c.to==="우회 베기"));
+  assert.ok(reverse.some(c=>c.from==="돌격 베기" && c.to==="강풍 베기"));
+  for(const style of ["절정","절제"] as const){
+    for(const question of ["","트포 최적화","정베 돌베 제외하고 추천"]){
+      const auto=freeChanges(p,active,style,new Set(),{},"explicit",question);
+      assert.ok(auto.some(c=>c.skill==="맹룡열파" && c.to==="급소 타격"));
+      assert.ok(!auto.some(c=>target.includes(c.to)));
+    }
+  }
+  const ranked=await rankFreeChanges(p,100,changes,profile=>{
+    assert.ok(!profile.skills.some(s=>s.tripods.some(t=>target.includes(t.name))));
+    return 101;
+  },new AbortController().signal);
+  assert.ok(ranked.plans.length);
+  const old=[requested[0].text,"맹룡열파 · 빠른 준비 → 급소 타격",requested[1].text];
+  const question="현재 세팅 점검하고 개선안 추천해줘";
+  const plan=planningPayload({...consult,question,catalog:old,options:[],planning:true});
+  assert.deepEqual(JSON.parse(plan.input).catalog,[{index:1,change:old[1]}]);
+  const req={...consult,question,options:[{...metrics,id:"c0",change:old.join(" / ")}]};
+  const answer=consultPayload(req);
+  assert.deepEqual(JSON.parse(answer.input).options,[]);
+  assert.match(answer.instructions,/정교한 베기.*돌격 베기.*추천하지/);
+  assert.ok(!validReply({answer:"이 조합을 추천해요.",picks:["c0"],sources:[]},req));
+});
 test("상담은 세팅별 자료와 직전 질문을 참조하고 임의 후보와 출처를 거부한다",()=>{
   const docs=material({...consult,history:[consult.question],question:"장단점은?"});
   assert.ok(docs.some(x=>x.entry.note.includes("반월섬+청룡진 / 맹룡열파+회선창")));

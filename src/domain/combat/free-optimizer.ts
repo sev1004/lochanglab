@@ -5,6 +5,7 @@ import type { CharacterProfile } from "../character/character-mapper.ts";
 import { currentTripodName, hyperTripods } from "../skill/glavier-skill-catalog.ts";
 import { gridOptions, gridSlots, setGridCore } from "./part-two-grid.ts";
 import { replaceEngraving, setEngravingStage, supportsEngraving } from "./part-two-loadout.ts";
+import { allowTripodChange } from "./consult-tripods.ts";
 
 export type Change = {
   group: "특성" | "각인" | "트포" | "코어";
@@ -51,6 +52,7 @@ export function freeChanges(
   p: CharacterProfile, activeNames: Set<string>, style: GlavierClassEngraving | null,
   owned: Set<string>, books: Readonly<Record<string, number>> = recommendationBooks({}),
   scope: "recommend" | "explicit" = "recommend",
+  question = "",
 ) {
   const result: Change[] = [];
   const stats = p.arkPassive.stats ?? [];
@@ -130,7 +132,7 @@ export function freeChanges(
       // Keep the number of selected tripods fixed.
       if (!before || before === "없음") return;
       for (const name of names) {
-        if (name === before || name === "없음" ||
+        if (name === before || name === "없음" || !allowTripodChange(skill.name, name, question) ||
           (!hyper && !GLAVIER_SKILL_BY_NAME[skill.name]?.tripods.some(t => t.name === name))) continue;
         result.push({
           group: "트포", tier:index, skill: skill.name, from: before, to: name, text: skill.name + " · " + before + " → " + name,
@@ -259,7 +261,11 @@ export async function rankFreeChanges(
     if (Math.round(dps) > Math.round(base)) plans.push(plan);
     return plan;
   };
-  for (const c of candidates) await run([c]);
+  for (const c of candidates) {
+    // Explicit comparisons may share the catalogue, never the ranking pool.
+    if (c.group === "트포" && c.skill && !allowTripodChange(c.skill, c.to)) continue;
+    await run([c]);
+  }
   // Bounded search. Keep alternatives per category even when the first edit loses DPS.
   const byDps = (a: Plan,b: Plan) => b.dps - a.dps;
   singles.sort(byDps);
