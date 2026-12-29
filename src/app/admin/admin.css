@@ -50,6 +50,8 @@
 .consult-health-grid div {padding:12px;border-radius:10px;background:#101723;display:flex;flex-direction:column;justify-content:space-between}
 .usage-admin .consult-health-grid strong {margin:4px 0 0;font-size:22px;color:inherit}
 .usage-admin .consult-health-grid div:nth-child(2) strong {color:#74e5cc}
+.usage-admin .consult-cost .consult-health-grid div {gap:4px;overflow-wrap:anywhere}
+.usage-admin .consult-cost .consult-health-grid strong {font-size:clamp(17px,2vw,22px);font-variant-numeric:tabular-nums}
 .consult-attempts {padding-top:12px;border-top:1px solid #323c51;display:grid;gap:8px}
 .consult-attempts ul {display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0}
 .consult-attempts li {font-size:13px;border-radius:6px;padding:4px 8px;background:#30252f;color:#ffbeb6}

@@ -391,7 +391,7 @@ test("GPT 상담은 출력 한도 중단과 미완성 응답을 구별하고 부
     const res=await handle(new Request("http://localhost/v1/glavier-consult",{
       headers,method:"POST",body:JSON.stringify(consult)}),env,async(_,init)=>{
         assert.equal(JSON.parse(String(init?.body)).model,"gpt-6-luna");
-        assert.equal(JSON.parse(String(init?.body)).max_output_tokens,32768);
+        assert.equal(JSON.parse(String(init?.body)).max_output_tokens,2048);
         return Response.json({status:"incomplete",incomplete_details:{reason},output:[]});
       });
     assert.equal(res.status,502);
@@ -1480,7 +1480,7 @@ test("서버는 검증 실패 원인을 분리하고 계산기에서 문장에 �
     headers,method:"POST",body:JSON.stringify({...exchange,history:Array(turns).fill("지난 대화")})}),env,async(_,init)=>{
       const payload=JSON.parse(String(init?.body));
       assert.deepEqual(JSON.parse(payload.input).context,context);
-      assert.equal(JSON.parse(payload.input).history.length,60);
+      assert.equal(JSON.parse(payload.input).history.length,5);
       const text=JSON.stringify({answer,picks:["c0"],sources:[]});
       return Response.json({status:"completed",output:[{type:"message",content:[{type:"output_text",text}]}]});
     });

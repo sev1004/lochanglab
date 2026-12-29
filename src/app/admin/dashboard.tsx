@@ -4,11 +4,12 @@ import {legacyOrigin,siteName,siteUrl} from "../../lib/site";
 import {useEffect,useRef,useState} from "react";
 import {phases,comboKinds,buildKinds,type BuildRow,type Phase} from "../../lib/build-usage";
 import {consultSummary,type HealthRow} from "../../lib/consult-health";
+import {monthlyCost,type CostDay} from "../../lib/consult-cost";
 import {koreanDay} from "../../lib/usage";
 
 type Row={day:string;visitors:number;returningUsers:number;searches:number;chats:number;chatUsers:number;
   seconds:number;p222:number;p333:number;p113:number;p122:number};
-type Report={now:number;rows:Row[];consult?:HealthRow[];budget:{used:number;limit:number}|null};
+type Report={now:number;rows:Row[];consult?:HealthRow[];costs?:CostDay[];budget:{used:number;limit:number}|null};
 const rate=(n:number,d:number)=>d?(100*n/d).toFixed(1)+"%":"—";
 const fmt=(n:number)=>n.toLocaleString("ko-KR");
 const dayMs=86400000;
@@ -100,7 +101,7 @@ export default function Dashboard(){
       key.current=token;
       setReport(body);
       select(date=>date && date!==koreanDay(report?.now??body.now) &&
-        [...body.rows,...(body.consult??[])].some(r=>r.day===date) ? date : koreanDay(body.now));
+        [...body.rows,...(body.consult??[]),...(body.costs??[])].some(r=>r.day===date) ? date : koreanDay(body.now));
     }catch{setError("통계를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.");}
     finally{setBusy(false);}
   }
@@ -144,7 +145,7 @@ export default function Dashboard(){
   );
   const {rows,now,budget}=report;
   const today=koreanDay(now);
-  const dates=[...new Set([today,...rows.map(r=>r.day),...(report.consult??[]).map(r=>r.day)])].sort().reverse();
+  const dates=[...new Set([today,...rows.map(r=>r.day),...(report.consult??[]).map(r=>r.day),...(report.costs??[]).map(r=>r.day)])].sort().reverse();
   const current=rows.find(r=>r.day===selected);
   const visitors=current?.visitors??0;
   const presets=[current?.p222??0,current?.p333??0,current?.p113??0,current?.p122??0];
@@ -193,6 +194,7 @@ export default function Dashboard(){
         ))}
       </div>
       <ConsultHealth rows={report.consult?.filter(row=>row.day===selected)} />
+      <ConsultCosts days={report.costs??[]} selected={selected} today={today} />
       <div className="usage-charts">
         <section>
           <header>
@@ -225,6 +227,51 @@ export default function Dashboard(){
       </div>
       <BuildStats key={selected+now} date={selected} token={key.current} />
     </main>
+  );
+}
+
+function ConsultCosts({days,selected,today}:{days:CostDay[];selected:string;today:string}){
+  const row=days.find(d=>d.day===selected);
+  const month=monthlyCost(days,today);
+  const usd=(nano:number)=>"$"+(nano/1e9).toFixed(nano<1e7?6:4);
+  return (
+    <section className="consult-health consult-cost" data-ui-width-group="상담 토큰 및 비용">
+      <header data-ui-width-row="">
+        <h2>상담 토큰과 비용</h2>
+        <small>한국 시간 · Luna 표준 요금 기준 추산</small>
+      </header>
+      {!row && <small data-ui-width-row="">선택한 날짜에는 토큰 집계 기록이 없어요.</small>}
+      <div className="consult-health-grid" data-ui-width-row="">
+        {row && [
+          ["입력 토큰",fmt(row.input),"캐시 포함 · "+fmt(row.cached)+" 캐시 적중"],
+          ["출력 토큰",fmt(row.output),"추론 토큰 포함"],
+          ["질문 수",fmt(row.questions)+"건","API 호출 "+fmt(row.requests)+"회"],
+          ["선택일 비용",usd(row.costNano),"재시도 포함"],
+          ["질문당 평균",row.questions && !row.missing ? usd(row.costNano/row.questions) : "—","분석과 답변 합산"],
+          ["재시도 비용",usd(row.retryNano),fmt(row.retries)+"회"],
+        ].map(([label,value,note])=>(
+          <div key={label}>
+            <small>{label}</small>
+            <strong>{value}</strong>
+            <small>{note}</small>
+          </div>
+        ))}
+        <div>
+          <small>이번 달 누적</small>
+          <strong>{month.start?usd(month.total):"—"}</strong>
+          <small>{month.start?month.start+"부터":"집계 전"}</small>
+        </div>
+        <div>
+          <small>이번 달 말 예상</small>
+          <strong>{month.projection===null?"집계 중":usd(month.projection)}</strong>
+          <small>첫 집계일과 오늘을 뺀 일평균 기준</small>
+        </div>
+      </div>
+      <small data-ui-width-row="">
+        {row?.missing ? "선택일 "+fmt(row.missing)+"회는 사용량을 받지 못해 합계에서 빠졌어요. " : ""}
+        사용량이 확인된 호출만 합산해요. 실제 청구액과 다를 수 있어요.
+      </small>
+    </section>
   );
 }
 

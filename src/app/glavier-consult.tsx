@@ -29,6 +29,7 @@ import { simulationCandidate } from "../domain/combat/consult-simulation";
 import { compareStatOptions, statOptions } from "../domain/combat/consult-stat-options";
 import { foodComparison, foodRequest } from "../domain/combat/consult-food";
 import { describeTurn, historyLimit, questionLimit, parseSession, sessionKey, summarize, secretText, type RecordTurn } from "../lib/consult-session";
+import { consultMemory } from "../lib/consult-focus";
 import { fitConsultation, simulatedRequest } from "../lib/consult-request";
 import { groundedRates, isAnalysisResult, plannedChange, plannedCpm, type Analysis } from "../lib/consult-analysis";
 import { consultTransport } from "../lib/consult-recovery";
@@ -152,8 +153,8 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
     const transport=consultTransport(host,signal,status);
     const timer=setTimeout(()=>controller.abort("timeout"),125000);
     const redact=(s:string)=>[profile.name,profile.support?.name].reduce<string>((v,n)=>n && n.length>=2?v.replaceAll(n,"캐릭터"):v,s);
-    const history=turns.slice(-historyLimit).map(t=>redact(describeTurn(t)).slice(0,4000));
-    const preferences=redact(memo).slice(0,1200), earlier=redact(summary).slice(-6500);
+    const {history,earlier}=consultMemory(text,turns.slice(-historyLimit).map(t=>redact(describeTurn(t)).slice(0,4000)),redact(summary).slice(-6500));
+    const preferences=redact(memo).slice(0,1200);
     function describeSetup(base:NonNullable<ReturnType<Inspect>>,levels:Record<string,number>){
       const stats=profile.arkPassive.stats ?? [];
       const support=profile.support;
@@ -901,7 +902,7 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
         </p>
       )}
       <div className="consult-send">
-        {endpoint() && <small>상담 시 최근 최대 {historyLimit}회 대화 요약·이전 발췌·선호 조건과 세팅을 전송합니다. 계산 요청과 답변에 GPT를 최대 2회 호출해요. 오류 복구 1회까지 포함해 최대 3회예요. API 키나 개인정보를 입력하지 마세요.</small>}
+        {endpoint() && <small>기록은 최대 {historyLimit}회 보관해요. 상담에는 최근 5회와 관련 요약·선호 조건·세팅을 보내요. 질문 분석과 답변은 오류 시 각각 한 번 재시도해요. API 키나 개인정보를 입력하지 마세요.</small>}
         {busy ? <button type="button" onClick={cancel}>중단</button> :
           <button type="button" disabled={!question.trim() || tooLong} onClick={()=>void ask()}>{endpoint() ? "상담 보내기" : "자료 검색"}</button>}
       </div>
