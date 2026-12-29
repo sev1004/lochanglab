@@ -572,3 +572,24 @@ test("admin dashboard only exposes read-only budget to authenticated callers",as
   assert.deepEqual((await r.json()).budget,{limit:1000,used:8});
   assert.equal(count,0);
 });
+
+test("연격 최적화 응답의 실제 후보·스킬 증감·속도 목표를 구분한다",async()=>{
+  const {normalizeReply}=await import("../../src/lib/glavier-consult.ts");
+  const name="마나 효율 증가 → 아드레날린 · 유물 4단계 / 슬롯 +1";
+  const req={...consult,simulated:2,current:{...metrics,dps:1552800000},
+    setup:["계산 도구 결과 c0 · "+name+" · 주요 스킬 DPS 증감 유성강천 +28,936,260 · 적룡포 +4,242,614"],
+    options:[{...metrics,id:"c0",dps:1594400000,change:name,attackSpeed:138.91},
+      {...metrics,id:"c1",dps:1572000000,change:"신속 1P",attackSpeed:140.63}]};
+  const reply={answer:"유성강천 +28,936,260 · DPS 15.944억 (+2.68%)",picks:[name],sources:[]};
+  assert.deepEqual(normalizeReply(reply,req)?.picks,["c0"]);
+  assert.equal(normalizeReply({...reply,picks:["마나 효율 증가"]},req),null);
+  assert.equal(normalizeReply(reply,{...req,options:req.options.map(o=>({...o,change:name}))}),null);
+  for(const answer of ["공이속 140%에 필요한 최소 신속","공이속 140% 목표까지", "공이속 140%에 부족해요","공이속 140% 목표를 넘겨요"])
+    assert.ok(normalizeReply({...reply,answer},req),answer);
+  for(const answer of ["유성강천 +28,936,261","DPS 15.944억 (+99%)","추천안은 99.999억","DPS 15.944억, 공속 140.63%","DPS가 99% 증가합니다"])
+    assert.equal(normalizeReply({...reply,answer},req),null,answer);
+  assert.equal(normalizeReply({...reply,answer:"c0과 c1 비교"},req)?.answer,"직접 계산 1과 직접 계산 2 비교");
+  const schema=consultPayload(req).text.format.schema.properties;
+  assert.deepEqual(schema.picks.items.enum,["c0","c1"]);
+  assert.deepEqual(schema.sources.items.enum,material(req).map(m=>m.index));
+});

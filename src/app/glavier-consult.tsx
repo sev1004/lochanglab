@@ -38,7 +38,8 @@ function description(turn:Turn) {
     (i+1)+"안 "+c.label+" DPS "+c.stats.dps+" 공속 "+c.stats.attackSpeed+" 이속 "+c.stats.moveSpeed)].join("\n").slice(0,3600);
 }
 
-export function GlavierConsult({profile,style,activeNames,inspect,ranking,constraints,candidates,apply,undo}:{
+export function GlavierConsult({bookPreferences,profile,style,activeNames,inspect,ranking,constraints,candidates,apply,undo}:{
+  bookPreferences:Record<string,number|null>;
   profile:CharacterProfile; style:"절정"|"절제"|null; activeNames:Set<string>;
   inspect:Inspect; ranking?:Ranked; constraints:string; candidates:()=>Change[];
   apply:(p:CharacterProfile)=>void; undo?:()=>void;
@@ -188,6 +189,8 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
         ...(summary?"과거 대화 발췌 (현재 수치 아님) "+summary:"").match(/[\s\S]{1,320}/g)??[],
         ...list.slice(0,6).flatMap((c,i)=>c.impact ? ["c"+i+" 스킬 DPS 증감 상위 2개 "+c.impact] : []),
         "특성 포인트 "+stats.map(x=>x.name+" "+x.level).join(", "),
+        "미장착 각인서 사용자 설정 "+(Object.entries(bookPreferences).filter(([name])=>!profile.engravingDetails.some(e=>e.name===name))
+          .map(([name,level])=>name+(level==null?" 미보유":" 유물 "+level+"단계")).join(", ")||"없음")+" · 미지정 유물 4단계는 가정이며 보유 미확인",
         "각인 "+profile.engravingDetails.map(x=>x.name+" "+(x.apiGrade??x.grade)+(x.apiLevel??x.level)+" 슬롯+"+x.enhanceLevel).join(", "),
         "코어 "+profile.arkGrid.cores.map(x=>x.name+" "+x.grade+" "+x.point+"P").join(", "),
         "아드 중첩 "+(profile.partTwo?.adrenalineStacks??6)+" 예둔 페널티 확률 "+(profile.partTwo?.keenChance??10)+"%",
@@ -222,11 +225,22 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
         status("창술사 자료와 계산 결과를 바탕으로 답변을 작성하고 있어요…");
         const host=endpoint();
         if(!host) throw Error("disabled");
-        async function request(payload:string){
+        let retried=false;
+        async function request(payload:string):Promise<unknown>{
           const response=await fetch(host+"/v1/glavier-consult",{
             method:"POST",headers:{"Content-Type":"application/json"},body:payload,signal,credentials:"omit",redirect:"error",
           });
           const result=await response.json();
+          const invalid=response.ok ? !(validReply(result,req) ||
+            (req.catalog && validScenarios(result,req.catalog.length))) : result.error==="invalid";
+          if(invalid && !retried && !signal.aborted){
+            retried=true;
+            status("계산 결과와 답변을 다시 대조하고 있어요…");
+            const retry=JSON.parse(payload);
+            retry.setup.unshift("검증 재시도 · 숫자와 수치는 카드에 맡기고 변경 이유만 간단히 설명한다. picks에는 실제 옵션 id만 쓴다.");
+            const next=JSON.stringify(retry);
+            return request(new Blob([next]).size<=CONSULT_BYTES?next:payload);
+          }
           if(!response.ok) throw Error(result.error);
           return result;
         }
@@ -273,11 +287,18 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
           reason==="disabled"?(notes.some(x=>x.hits)?"관련 자료를 찾았어요.":"해당 키워드의 자료가 없어요. 다른 스킬명이나 코어명으로 검색하세요."):"GPT 답변을 받지 못했습니다.";
         const local=notes.filter(x=>x.hits>0).slice(0,3);
         const rankedTools=[...toolCards].sort((a,b)=>b.stats.dps-a.stats.dps);
+        const best=rankedTools.find(c=>!c.previewOnly && c.stats.dps>base.dps);
+        const speed=base.grid==="222" && best && Math.min(best.stats.attackSpeed,best.stats.moveSpeed)<140
+          ? rankedTools.find(c=>!c.previewOnly && Math.min(c.stats.attackSpeed,c.stats.moveSpeed)>=140) : undefined;
+        const fallback=best && /최적|추천|세팅|셋팅/.test(text)
+          ? ["**계산기 비교**", "확인한 변경안 중 DPS가 가장 높은 건 "+best.label+"입니다.",
+            speed?"공이속 140%를 우선한다면 "+speed.label+"도 비교해 보세요.":"",detail].filter(Boolean).join("\n")
+          : "";
         const report=rankedTools.length
           ? "**직접 계산 결과**\n"+rankedTools.map(c=>"- "+c.label+" · "+dps(c.stats.dps)).join("\n")+
             (rankedTools.length===2?"\n두 조건의 DPS 차이는 "+dps(rankedTools[0].stats.dps-rankedTools[1].stats.dps)+"입니다.":"")+"\n"+detail
           : "";
-        next={question:text,answer:report||[detail,...local.map(n=>n.entry.kind+" · "+n.entry.note)].join("\n\n"),
+        next={question:text,answer:fallback||report||[detail,...local.map(n=>n.entry.kind+" · "+n.entry.note)].join("\n\n"),
           sources:local.map(n=>n.index),current:req.current,source:profile,constraints,
           cards:toolCards.length?toolCards:list.slice(0,Math.min(3,direct.length)),offline:true};
       }finally{clearTimeout(timer);}
@@ -425,7 +446,7 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
         placeholder="예) 기량 2P를 신속으로 옮기면 딜이 얼마나 떨어져?" rows={3} maxLength={3000}
         onChange={e=>edit(e.target.value)} />
       <div className="consult-send">
-        {endpoint() && <small>상담 시 최근 30회 대화 요약·이전 발췌·선호 조건과 세팅을 전송합니다. 직접 계산은 최대 2회 호출합니다. API 키나 개인정보를 입력하지 마세요.</small>}
+        {endpoint() && <small>상담 시 최근 30회 대화 요약·이전 발췌·선호 조건과 세팅을 전송합니다. 직접 계산은 최대 2회, 답변 검증 실패 시 1회 더 호출합니다. API 키나 개인정보를 입력하지 마세요.</small>}
         {busy ? <button type="button" onClick={cancel}>중단</button> :
           <button type="button" disabled={!question.trim()} onClick={()=>void ask()}>{endpoint() ? "상담 보내기" : "자료 검색"}</button>}
       </div>
