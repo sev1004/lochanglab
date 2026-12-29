@@ -4,6 +4,7 @@ import {
   cycleFrameData,
   focusTiming,
   fourFlurryReference,
+  pairScope,
   videoScope,
   motionSeconds,
   motionTimeRatio,
@@ -79,16 +80,15 @@ function repeatTimes(base: Reading, speeds: number[], omitFinisher: boolean) {
     (e) => !omitFinisher || e.skillName !== "적룡필살",
   );
   const focus = speeds.map((attackSpeed) => focusTiming({ ...setup, attackSpeed }));
-  let video = false;
-  const columns = speeds.map((attackSpeed) => {
-    const data = cycleFrameData({
-      ...setup,
-      attackSpeed,
-      cycle: { ...cycle, entries },
-    });
-    if (data?.hasClips) video = true;
-    return data?.turns.filter((t) => t.label.startsWith("반복")) ?? [];
-  });
+  const readings = speeds.map((attackSpeed) => cycleFrameData({
+    ...setup,
+    attackSpeed,
+    cycle: { ...cycle, entries },
+  }));
+  const video = readings.some((data) => data?.hasClips);
+  const columns = readings.map((data) =>
+    data?.turns.filter((t) => t.label.startsWith("반복")) ?? [],
+  );
   const turns = columns[0];
   if (!turns?.length) return "반복 순서 미확인";
   const tableRow = (values: string[]) => "| " + values.join(" | ") + " |";
@@ -108,6 +108,17 @@ function repeatTimes(base: Reading, speeds: number[], omitFinisher: boolean) {
       cells.push(diff ? (diff > 0 ? "+" : "−") + motionSeconds(Math.abs(diff)) : "—");
     }
     lines.push(tableRow([name, ...cells]));
+  }
+  const repeats = readings.map((data) => data?.repeat);
+  const references = repeats.map((r) => r?.reference == null ? undefined : { frames: r.reference, estimated: true });
+  const hasReference = references.every(Boolean);
+  const complete = repeats.every((r) => r && !r.missing.length);
+  const paired = repeats[0]?.paired;
+  const sums = repeats.map((r) => r && ({ frames: r.subtotal, estimated: r.estimated }));
+  if (complete) {
+    add(paired ? "전체 사이클 (교차 2턴)" : "전체 사이클 (1턴)", sums);
+  } else if (hasReference) {
+    add("전체 사이클 (교차 2턴 · 영상)", references);
   }
   const seen = new Set<string>();
   const unknown: string[] = [];
@@ -133,7 +144,8 @@ function repeatTimes(base: Reading, speeds: number[], omitFinisher: boolean) {
         }
       }
     }
-    turns.forEach((turn, i) => {
+    if (paired && !complete) add(hasReference ? "교차 2턴 (회선창 제외)" : "교차 2턴 확인분", sums);
+    if (paired || !complete) turns.forEach((turn, i) => {
       const samples = columns.map((col) => {
         const t = col[i];
         const frames = t.projected?.subtotal ?? t.subtotal;
@@ -144,15 +156,16 @@ function repeatTimes(base: Reading, speeds: number[], omitFinisher: boolean) {
       const partial = columns.some((col) => (col[i].projected ?? col[i]).missing.length);
       add(turn.label + (partial ? " 확인분" : " 합계"), samples);
     });
-    lines.push("", "‘약’은 공속과 가속 보석을 반영한 환산값이에요. 증감은 반올림 전에 계산해요.");
+    lines.push("", "‘약’은 환산값이에요. 증감은 반올림 전에 계산해요.");
   } else {
     lines.splice(1);
   }
+  if (hasReference) lines.push("", pairScope);
   if (video) lines.push("", videoScope);
   const reference = fourFlurryReference(setup);
   if (reference) lines.push("", reference);
   if (unknown.length) {
-    lines.push("", unknown.join("·") + " 미확인 · 해당 스킬은 합계에서 제외했어요.");
+    lines.push("", unknown.join("·") + " 미확인 · 개별 시전 시간 합계에서만 제외했어요.");
   }
   return lines.join("\n");
 }

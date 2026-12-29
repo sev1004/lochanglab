@@ -21,6 +21,7 @@ import {
   cycleFrameData,
   focusSummary,
   fourFlurryReference,
+  repeatSummary,
   frameRate,
   lumeOpening,
   videoScope,
@@ -1380,6 +1381,7 @@ export function ResultRail({
 function CycleTimes({ setup }: { setup: MotionSetup }) {
   const data = cycleFrameData(setup);
   if (!data) return null;
+  const repeat = repeatSummary(data.repeat);
   const focus = focusSummary(setup);
   const reference = fourFlurryReference(setup);
   const total = data.projected ?? data.windowMotion;
@@ -1393,6 +1395,7 @@ function CycleTimes({ setup }: { setup: MotionSetup }) {
   return (
     <div className="cycle-cast-times">
       <h3>스킬 시전 시간</h3>
+      {repeat && <p>{repeat}</p>}
       {focus && <p>{focus}</p>}
       <dl>
         {rows.map((row) => (
