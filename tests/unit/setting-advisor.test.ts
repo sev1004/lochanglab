@@ -503,3 +503,34 @@ test("333은 이속 목표와 쿨 정렬을 구분하고 연격으로 이월하�
   assert.match(consultPayload(req).instructions,/서폿 9%.*기본 만찬 5%/);
   assert.ok(!material({...consult,grid:"222",history:["창식이 질증"],question:"연격 특성"}).some(x=>x.entry.chang));
 });
+
+test("KST usage counts daily browsers, successful actions and archives only totals",async()=>{
+  const {DatabaseSync}=await import("node:sqlite");
+  const {UsageStats,validEvent,usageRoute}=await import("../../workers/setting-advisor/usage.ts");
+  const {koreanDay}=await import("../../src/lib/usage.ts");
+  const db=new DatabaseSync(":memory:");
+  const stats=new UsageStats({storage:{
+    sql:{exec:(s,...args)=>db.prepare(s).all(...args)},
+    getAlarm:async()=>null,setAlarm:async()=>{}
+  }});
+  const before=Date.parse("2026-01-01T14:59:59Z");
+  assert.equal(koreanDay(before),"2026-01-01");
+  assert.equal(koreanDay(before+1000),"2026-01-02");
+  const data={day:koreanDay(before),id:crypto.randomUUID(),action:"visit",returning:false,seconds:0};
+  assert.ok(validEvent(data,before));
+  assert.ok(!validEvent({...data},before+1000));
+  assert.ok(!validEvent({...data,name:"test"},before));
+  assert.ok(!validEvent({...data,action:"time",seconds:61},before));
+  const env={USAGE:{get:()=>stats,idFromName:String},USAGE_TOKEN:"test",USAGE_RATE:{limit:async()=>({success:true})}};
+  const read=(token:string)=>usageRoute(new Request("https://internal/report",{headers:{Authorization:"Bearer "+token}}),env,true);
+  assert.equal((await read("wrong")).status,403);
+  const add=(e:object)=>stats.fetch(new Request("https://internal/event",{method:"POST",body:JSON.stringify(e)}));
+  for(const action of ["visit","visit","search","chat","chat","222","333","113","122","time"])
+    await add({...data,action,seconds:action==="time"?32:0});
+  await add({...data,id:crypto.randomUUID(),returning:true});
+  const rows=await (await read("test")).json();
+  assert.deepEqual(rows,[{day:data.day,visitors:2,returningUsers:1,searches:1,chats:2,chatUsers:1,seconds:32,p222:1,p333:1,p113:1,p122:1}]);
+  await stats.alarm();
+  assert.equal(db.prepare("SELECT * FROM seen").all().length,0);
+  db.close();
+});

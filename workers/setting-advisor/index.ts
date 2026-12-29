@@ -1,3 +1,5 @@
+import { usageRoute, type UsageEnv } from "./usage.ts";
+export { UsageStats } from "./usage.ts";
 import { CONSULT_BYTES, validScenarios, consultPayload, validConsultation, validReply } from "../../src/lib/glavier-consult.ts";
 import { flurryRows, gaugeReferenceRow, motionChanges } from "../../src/data/flurry-gauge.ts";
 import {
@@ -27,7 +29,7 @@ export class DailyBudget {
     return new Response(null,{status:ok?204:429});
   }
 }
-type Env = {
+type Env = UsageEnv & {
   DAILY_REQUEST_LIMIT?:string;
   BUDGET?:{idFromName:(name:string)=>unknown;get:(id:unknown)=>{fetch:(request:Request)=>Promise<Response>}};
   SETTINGS?: {
@@ -94,6 +96,8 @@ function payload(request: AdviceRequest) {
 }
 
 export async function handle(request: Request, env: Env, call: typeof fetch = fetch) {
+  const route=new URL(request.url).pathname;
+  if(route==="/internal/usage")return usageRoute(request,env,true);
   const origin = request.headers.get("origin");
   if (!origin || !env.ALLOWED_ORIGINS?.split(",").map(x=>x.trim()).includes(origin))
     return new Response(null, { status:403 });
@@ -133,6 +137,10 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
       await env.SETTINGS.put(key,token,{expirationTtl:30*86400});
       return Response.json({id:key},{headers});
     } catch { return fail(503,"unavailable"); }
+  }
+  if(path==="/v1/usage"){
+    const res=await usageRoute(request,env,false);
+    return new Response(null,{status:res.status,headers});
   }
   const chat = path === "/v1/glavier-consult";
   if (!chat && path !== "/v1/setting-explanations") return fail(404,"path");

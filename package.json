@@ -5,6 +5,7 @@
   "type": "module",
   "packageManager": "pnpm@11.24.0",
   "scripts": {
+    "usage": "node scripts/usage.mjs",
     "check:ui": "node scripts/check-ui-rules.mjs",
     "dev": "next dev",
     "dev:advisor": "npx --yes wrangler@4.143.0 dev --cwd workers/setting-advisor --local --ip 127.0.0.1 --port 8788 --var ENABLED:true",
