@@ -97,7 +97,7 @@ test("GPT Worker는 모델 설정을 고정하고 검증된 해설만 반환한�
     const body=JSON.parse(String(init?.body));
     assert.equal(body.store,false);
     assert.equal(body.text.format.strict,true);
-    assert.equal(body.model,"gpt-6.3-astra");
+    assert.equal(body.model,"gpt-6-luna");
     assert.equal(body.tools,undefined);
     assert.ok(!body.input.includes("test-token"));
     return response(advice);
@@ -369,7 +369,13 @@ test("랜마몽 138.91% 이속에서 서폿 공증 합산 여부에 따른 10개
   assert.ok(Math.abs(linked.ranking[0].dps/rows[0].baseline-before)<0.000001);
 });
 
-import { relevantOptions, consultPayload } from "../../src/lib/glavier-consult.ts";
+import { relevantOptions, consultPayload, planningPayload } from "../../src/lib/glavier-consult.ts";
+
+test("질문 해석과 최종 상담은 모두 GPT-6 Luna로 요청한다",()=>{
+  const plan=planningPayload({...consult,planning:true,options:[],catalog:["신속 1P → 기량 1P"]});
+  assert.equal(plan.model,"gpt-6-luna");
+  assert.equal(consultPayload(consult).model,"gpt-6-luna");
+});
 test("질문에 지정한 저순위 각인과 후속 질문의 근거를 상담 입력에 보존한다",()=>{
   const plans=Array.from({length:180},(_,i)=>({changes:[{text:i===179?"예리한 둔기":i===178?"아드레날린":"신속 "+i}]}));
   const first=relevantOptions(plans,"아드 vs 예둔").slice(0,2);
@@ -384,7 +390,7 @@ test("GPT 상담은 출력 한도 중단과 미완성 응답을 구별하고 부
   for(const reason of ["max_output_tokens","unknown"]){
     const res=await handle(new Request("http://localhost/v1/glavier-consult",{
       headers,method:"POST",body:JSON.stringify(consult)}),env,async(_,init)=>{
-        assert.equal(JSON.parse(String(init?.body)).model,"gpt-6.3-astra");
+        assert.equal(JSON.parse(String(init?.body)).model,"gpt-6-luna");
         assert.equal(JSON.parse(String(init?.body)).max_output_tokens,32768);
         return Response.json({status:"incomplete",incomplete_details:{reason},output:[]});
       });
