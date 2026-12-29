@@ -166,12 +166,15 @@ export function focusSummary(setup: MotionSetup, omit = false) {
     " · 적룡필살 제외 " + (regular / frameRate).toFixed(2) + "초";
 }
 
+function isFourFlurry(setup: MotionSetup) {
+  if (!setup.cycle?.paired) return false;
+  const flurry = setup.cycle.entries.filter((e) => e.section?.startsWith("repeat-flurry"));
+  return flurry.length === 4 && ["반월섬", "청룡진", "맹룡열파", "회선창"]
+    .every((name) => flurry.some((e) => e.skillName === name));
+}
+
 export function fourFlurryReference(setup: MotionSetup) {
-  if (!setup.cycle?.paired) return;
-  const names = new Set(setup.cycle.entries
-    .filter((e) => e.section?.startsWith("repeat-flurry"))
-    .map((e) => e.skillName));
-  if (names.size !== 4 || !["반월섬", "청룡진", "맹룡열파", "회선창"].every((n) => names.has(n))) return;
+  if (!isFourFlurry(setup)) return;
   return "4난무 영상 실측 · 공속 140% · 적룡포 가속 10 · 한 턴 " +
     videoPair.turn.toFixed(2) + "초 · 교차 두 턴 " + videoPair.pair.toFixed(2) + "초 (적룡포 시작 간격)";
 }
@@ -291,6 +294,50 @@ export function matchFrames(setup: MotionSetup, name: string) {
   return motionSample(setup, name)?.measured;
 }
 
+// Repeat the shared focus row for each flurry turn. Never include the opener
+// or multiply by the number of turns in the DPS window.
+function repeatTiming(
+  setup: MotionSetup,
+  turns: readonly {
+    label: string;
+    skills: readonly { name: string; frames?: number; estimate?: number; videoMeasured: boolean }[];
+  }[],
+) {
+  const repeating = turns.filter((t) => t.label.startsWith("반복"));
+  if (!repeating.length) return;
+  const skills = repeating.flatMap((t) => t.skills);
+  const missing = [...new Set(skills
+    .filter((s) => s.frames == null && s.estimate == null)
+    .map((s) => s.name))];
+  const subtotal = skills.reduce((sum, s) => sum + (s.frames ?? s.estimate ?? 0), 0);
+  if (!subtotal) return;
+  const estimated = skills.some((s) => s.estimate != null && !s.videoMeasured);
+  const paired = repeating.length === 2;
+  const speed = motionSpeed(setup.attackSpeed);
+  // The video measures a whole pair including the spin. Never invent a spin
+  // duration by subtracting the other skills, or add the pair to the subtotal.
+  const reference = paired && speed && missing.length === 1 && missing[0] === "회선창" &&
+    isFourFlurry(setup) && repeating.every((turn) =>
+      turn.skills.length === 6 &&
+      ["유성강천", "적룡포", "굉열파", "사두룡격"].every((name) => turn.skills.some((s) => s.name === name))
+    )
+    ? videoPair.pair * frameRate * (140 / speed)
+    : undefined;
+  return { paired, subtotal, estimated, missing, reference };
+}
+
+export const pairScope = "회선창 포함 전체 시간은 4난무 영상의 보석과 순서를 고정하고, 대기·전환까지 공속에 따라 변한다고 가정한 값이에요.";
+
+export function repeatSummary(repeat: ReturnType<typeof repeatTiming>) {
+  if (!repeat) return;
+  const label = repeat.paired ? "교차 2턴" : "반복 1턴";
+  if (repeat.reference != null)
+    return "전체 사이클 · " + label + " 영상 기준 약 " + motionSeconds(repeat.reference) + " · " + pairScope;
+  if (repeat.missing.length) return label + " 확인분 " + motionSeconds(repeat.subtotal) +
+    " · " + repeat.missing.join("·") + " 제외";
+  return "전체 사이클 · " + label + " " + (repeat.estimated ? "약 " : "") + motionSeconds(repeat.subtotal);
+}
+
 export function cycleFrameData(setup: MotionSetup) {
   const cycle = setup.cycle;
   if (!cycle || !(cycle.seconds > 0) || !Number.isFinite(cycle.seconds)) return;
@@ -379,6 +426,7 @@ export function cycleFrameData(setup: MotionSetup) {
     });
   const effective = (cycle.dragonCount * 60) / cycle.seconds;
   return {
+    repeat: repeatTiming(setup, turns),
     hasClips: clips.size > 0,
     windowFrames: Math.round(cycle.seconds * frameRate),
     turns,
@@ -395,6 +443,8 @@ export function cycleFrameLines(setup: MotionSetup, brief = false, omitFinisher 
   if (!data || !cycle) return [];
   const timing = data.hasClips ? [focusSummary(setup, omitFinisher), fourFlurryReference(setup), videoScope]
     .filter((s): s is string => !!s) : [];
+  const repeat = repeatSummary(data.repeat);
+  if (repeat) timing.unshift(repeat);
   if (brief) {
     const span = cycle.seconds.toFixed(2) + "초";
     const lines = [

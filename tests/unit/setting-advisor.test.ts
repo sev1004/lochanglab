@@ -1151,6 +1151,44 @@ test("집중 5개는 원본 시작 간격으로 합산하고 공격속도와 보
   assert.deepEqual(setup,original);
 });
 
+test("교차 전체는 조우를 빼고 집중기를 매 턴 합산하며 4난무 영상과 확인분을 구분한다", async () => {
+  const { cycleFrameData, frameRate } = await import("../../src/data/cycle-frames.ts");
+  const { createJeoljeong222SectionedEntries } = await import("../../src/domain/combat/flurry-cycle.ts");
+  const { directTiming } = await import("../../src/data/guide-motion.ts");
+  const skills = [
+    { name:"반월섬", level:10, tripods:[{name:"강풍 베기"}] },
+    { name:"청룡진", level:10, tripods:[{name:"빠른 준비"}] },
+    { name:"맹룡열파", level:10, tripods:[{name:"빠른 준비"},{name:"우회 베기"},{name:"각성"}] },
+    { name:"회선창", level:7, tripods:[] },
+    ...["유성강천","적룡포","굉열파","사두룡격","적룡필살"].map(name => ({name,level:14,tripods:[]})),
+  ];
+  const entries = createJeoljeong222SectionedEntries(skills);
+  const setup = {
+    skills, attackSpeed:138.91,
+    gems:skills.filter(s => !["사두룡격","적룡필살"].includes(s.name))
+      .map(s => ({skill:s.name,level:10,castSpeed:10})),
+    cycle:{entries,seconds:42,paired:true,dragonCount:6},
+  };
+  const before = cycleFrameData(setup)!.repeat!;
+  const after = cycleFrameData({...setup,attackSpeed:133.75})!.repeat!;
+  assert.deepEqual(before.missing,["회선창"]);
+  assert.equal((before.reference! / frameRate).toFixed(3),"12.993");
+  assert.equal((after.reference! / frameRate).toFixed(3),"13.494");
+  assert.equal(((after.reference! - before.reference!) / frameRate).toFixed(3),"0.501");
+  assert.match(directTiming("적필 제외 전체 사이클 시전 시간",setup)!,/전체 사이클.*12\.993초/);
+  const withoutOpener = entries.filter(e => e.section !== "encounter");
+  assert.deepEqual(cycleFrameData({...setup,cycle:{...setup.cycle,entries:withoutOpener}})!.repeat,before);
+  const noSpin = withoutOpener.filter(e => e.skillName !== "회선창");
+  const full = cycleFrameData({...setup,attackSpeed:140,cycle:{...setup.cycle,entries:noSpin}})!.repeat!;
+  assert.equal(full.reference,undefined);
+  assert.deepEqual(full.missing,[]);
+  assert.ok(Math.abs(full.subtotal - (36 + 36 + 52 + 2 * 35 * 223 / 1626 * frameRate)) < 1e-8);
+  const single = cycleFrameData({...setup,attackSpeed:140,cycle:{...setup.cycle,paired:false,entries:noSpin}})!.repeat!;
+  assert.ok(Math.abs(single.subtotal - (36 + 36 + 35 * 223 / 1626 * frameRate)) < 1e-8);
+  const custom = entries.filter(e => e.skillName !== "사두룡격");
+  assert.equal(cycleFrameData({...setup,cycle:{...setup.cycle,entries:custom}})!.repeat!.reference,undefined);
+});
+
 test("연격 조우와 교차 두 턴, 소수 횟수 및 미확인 모션을 GPT 자료까지 추적",async()=>{
   const {cycleFrameData,lumeTurns,lumeFocus,lumePair,frameBudget}=await import("../../src/data/cycle-frames.ts");
   const {directTiming,consultFrames}=await import("../../src/data/guide-motion.ts");
@@ -1732,6 +1770,22 @@ test("두 특성 대안은 원본에서 독립적으로 계산하고 자동 추�
   assert.match(result.answer,/반복 1 확인분/);
   assert.doesNotMatch(result.answer,/반복 1 합계/);
   assert.doesNotMatch(result.answer,/적룡필살 미확인|6\.31초|목표 충족|트포/);
+  const fourQuestion = "지금 세팅에서 신속 3을 빼고 기량이나 치명에서 3 포인트 주는거 어떤게 더쌔? 그리고 이때 스킬 시전 속도 얼마나 늘어나? 적룡필살 미포함 사이클 몇초인지 궁금해";
+  const {createJeoljeong222SectionedEntries} = await import("../../src/domain/combat/flurry-cycle.ts");
+  const four = read(p);
+  four.motion.skills.push(
+    {name:"청룡진",level:10,tripods:[{name:"빠른 준비"}]},
+    {name:"맹룡열파",level:10,tripods:[{name:"빠른 준비"},{name:"우회 베기"},{name:"각성"}]},
+    {name:"회선창",level:7,tripods:[]},
+    ...["유성강천","적룡포","굉열파","사두룡격"].map(name=>({name,level:14,tripods:[]})),
+  );
+  four.motion.cycle.entries = createJeoljeong222SectionedEntries(four.motion.skills);
+  const pair = await compareStatOptions(statOptions(fourQuestion)!,fourQuestion,p,four,read,
+    {meal:true,support:true},undefined,new AbortController().signal);
+  assert.match(pair.answer,/전체 사이클 .*교차 2턴.*12\.993초.*13\.494초.*\+0\.501초/);
+  assert.match(pair.answer,/교차 2턴 \(회선창 제외\)/);
+  assert.ok(pair.answer.indexOf("전체 사이클") < pair.answer.indexOf("맹룡열파"));
+  assert.doesNotMatch(pair.answer,/집중 5개 합계/);
   const partial=await compareStatOptions({...request,points:6},q,p,read(p),read,{meal:true,support:true},undefined,new AbortController().signal);
   assert.ok(!partial.complete && !partial.choices.length);
   assert.doesNotMatch(partial.answer,/높아요|첫 추월/);
