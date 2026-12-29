@@ -36,7 +36,10 @@ export function material(req:Consultation) {
   const current=lookupKnowledge(req.question,req.style,req.grid);
   const prior=req.history.at(-1)?.split("\n")[0];
   if(!prior) return current;
+  const namedStyle = req.question.includes("절제") !== req.question.includes("절정")
+    ? (req.question.includes("절제") ? "절제" : "절정") : undefined;
   const related=lookupKnowledge(prior,req.style,req.grid).filter(({entry}) =>
+    (!namedStyle || !entry.style || namedStyle===entry.style) &&
     (!entry.guardian || asksGuardianContext(req.question)) &&
     (!entry.chang || !/222|연격|113|122|적기|절제/.test(req.question) || /333|창식/.test(req.question)) &&
     (!entry.chain || !/333|창식|113|122|적기|절제/.test(req.question) || /222|연격/.test(req.question))
@@ -139,7 +142,7 @@ export function consultPayload(req:Consultation) {
     dpsChangePct:+((o.dps/req.current.dps-1)*100).toFixed(3),
     speedChangePctPoints:[+(o.attackSpeed-req.current.attackSpeed).toFixed(3),+(o.moveSpeed-req.current.moveSpeed).toFixed(3)],
   }));
-  const notes = material(req).map(({entry,index})=>({id:index,kind:entry.kind,title:entry.title,note:entry.note}));
+  const notes = material(req).map(({entry,index})=>({id:index,kind:entry.kind,evidence:entry.evidence,authorGroup:entry.authorGroup,title:entry.title,note:entry.note}));
   return {
     model:"gpt-6-luna", store:false, max_output_tokens:32768,
     ...(req.catalog ? {tools:[simulationTool],parallel_tool_calls:false} : {}),
@@ -166,7 +169,7 @@ export function consultPayload(req:Consultation) {
       "최적화 상담은 이론 DPS와 실전 운용을 나눠 설명한다. 연격은 공이속을 맞추면 사이클이 덜 밀릴 수 있다는 점을 설명한다. 연격 222 아드라면 공이속 목표 140%에 도달한 안과 최고 DPS안이 다를 때 두 후보를 함께 선택한다. 부족한 속도와 사이클 안정성, 각인 보유 단계와 추가 비용을 짚되 실전에서 더 강하다고 단정하지 않는다. 시세가 없으면 가격은 추측하지 않는다.",
       "picks에 사용자의 목적에 맞는 옵션 id를 우선순위대로 최대 세 개 선택한다. 숫자 id는 본문에 쓰지 말고 변경 이름을 쓴다. 정보 질문에는 빈 목록도 가능하다. 속도와 편의성을 원하면 DPS 손실도 설명한다.",
       "보유 설정과 조건을 지키고 전체 최적해라 단정하지 않는다. 아덴 수급이나 모션을 추천 점수에 쓰지 않는다. 변경은 사용자가 버튼을 눌러야 이루어진다.",
-      "프리셋 비교는 계산 규칙에 명시된 각 구성과 운용 차이를 먼저 설명하고 개인 경험으로 이를 대체하지 않는다. 게임 규칙, 계산기 가정, 유저 경험을 명시적으로 구분한다. 출처는 실제 참고한 notes의 id만 sources로 반환하고 본문에 링크나 HTML을 넣지 않는다. 첫 줄은 **추천 결론**을 굵게 표시하고, 필요하면 빈 줄 뒤에 ### 근거, ### 주의점 제목과 짧은 - 목록을 쓴다. 표와 코드 블록은 쓰지 않는다.",
+      "인벤 자료의 evidence에 적힌 조건과 한계를 지킨다. authorGroup이 같으면 같은 작성자이며 독립 검증으로 세지 않는다. 개인 후기는 체감으로만 소개하고 피해 수치나 순위는 계산 결과를 따른다. 프리셋 비교는 계산 규칙에 명시된 각 구성과 운용 차이를 먼저 설명하고 개인 경험으로 이를 대체하지 않는다. 게임 규칙, 계산기 가정, 유저 경험을 명시적으로 구분한다. 출처는 실제 참고한 notes의 id만 sources로 반환하고 본문에 링크나 HTML을 넣지 않는다. 첫 줄은 **추천 결론**을 굵게 표시하고, 필요하면 빈 줄 뒤에 ### 근거, ### 주의점 제목과 짧은 - 목록을 쓴다. 표와 코드 블록은 쓰지 않는다.",
     ].join("\n"),
     input:JSON.stringify({...req,catalog:req.catalog?.map((change,index)=>({index,change})),options,knowledgeVersion,notes}),
     text:{format:{type:"json_schema",name:"glavier_consult",strict:true,schema:{

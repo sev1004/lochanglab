@@ -403,6 +403,9 @@ test("상담 한도와 캐릭터별 기록은 서버와 캐릭터를 구분하�
   const records=Array.from({length:32},(_,i)=>({question:String(i),answer:"요약",current:metrics,source:"원본",offline:false}));
   const saved=parseSession(JSON.stringify({records,memo:"공이속 138% 유지"}));
   assert.equal(saved.records.length,30);
+  const key="https://www.inven.co.kr/board/lostark/5434/131394";
+  const restored=parseSession(JSON.stringify({records:[{...records[0],sourceKeys:[key,99,null]}]}));
+  assert.deepEqual(restored.records[0].sourceKeys,[key]);
   assert.equal(saved.records[0].question,"2");
   assert.equal(saved.memo,"공이속 138% 유지");
   assert.ok(!JSON.stringify(saved).includes("원본"));
@@ -605,4 +608,28 @@ test("상담에서 명시적으로 요청한 프리셋만 미리본다", () => {
   for (const text of ["연격 지금 셋팅에서 최적화 해줄수있어?", "연격으로 바꾸면 뭐가 좋아?", "연격 말고 창식이랑 비교해줘", "연격으로 바꾸지 마"]) {
     assert.equal(requestedPreset(text), undefined);
   }
+});
+
+test("인벤 후기는 근거 범위와 동일 작성자 정보를 상담에 전달한다",()=>{
+  const payload=consultPayload({...consult,question:"철량추 사거리 카운터 절룡세 스포 유틸"});
+  const notes=JSON.parse(payload.input).notes as {title:string;authorGroup?:string;evidence?:string}[];
+  const a=notes.find(n=>n.title.includes("여유 포인트"));
+  const b=notes.find(n=>n.title.includes("카운터 공백"));
+  assert.ok(a?.evidence && b?.evidence && a.authorGroup && b.authorGroup);
+  assert.notEqual(a.authorGroup,b.authorGroup);
+  assert.match(payload.instructions,/독립 검증으로 세지 않는다/);
+  const docs=material({...consult,style:"절제",question:"절제 232 112 허수 선연열 특성비 아덴 수급표"});
+  const same=docs.filter(x=>x.entry.authorGroup);
+  assert.ok(same.length>=2);
+  assert.equal(new Set(same.map(x=>x.entry.authorGroup)).size,1);
+});
+test("연격 회복 사례와 각인 조언을 해당 맥락에서만 찾는다",()=>{
+  const has=(q:string,id:number)=>material({...consult,question:q}).some(x=>x.entry.url?.endsWith("/"+id));
+  assert.ok(has("회선창 후 아덴 부족하면 질풍참으로 복구해?",131407));
+  assert.ok(has("돌대 원한 슬롯 교환",131438));
+  for(const question of ["절제 222 회선창","창식이 333 사거리","적기 122 아덴"]) {
+    const notes=material({...consult,question,history:["연격 철량추 사거리 카운터"]});
+    assert.ok(!notes.some(x=>x.entry.chain));
+  }
+  assert.ok(!material({...consult,question:"절정 연격",history:["절제 232 허수"]}).some(x=>x.entry.style==="절제"));
 });

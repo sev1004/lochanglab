@@ -68,7 +68,8 @@ export function GlavierConsult({initialPlan,starterPreview,bookPreferences,profi
     try {
       const saved=parseSession(localStorage.getItem(key));
       setMemo(saved.memo); setSummary(saved.summary);
-      update(saved.records.map(t=>({...t,sources:[],cards:[]})));
+      update(saved.records.map(t=>({...t,cards:[],sources:knowledge.flatMap((entry,i)=>
+        t.sourceKeys?.includes(entry.url ?? entry.title) ? [i] : [])})));
     } catch {storageFailed(true);}
     loaded(true);
   },[key]);
@@ -76,6 +77,7 @@ export function GlavierConsult({initialPlan,starterPreview,bookPreferences,profi
     if(!ready)return;
     const records:RecordTurn[]=turns.map(t=>({
       question:t.question,answer:t.answer,offline:t.offline,calculated:t.calculated,current:t.current,
+      sourceKeys:t.sources.map(i=>knowledge[i].url ?? knowledge[i].title),
       recap:description(t),
     }));
     try {
@@ -399,6 +401,7 @@ export function GlavierConsult({initialPlan,starterPreview,bookPreferences,profi
                 return (
                   <details key={id}>
                     <summary>{note.kind} · {note.title}</summary>
+                    {note.evidence && <small>근거 · {note.evidence} · 작성자 그룹 {note.authorGroup}</small>}
                     <p>{note.note}</p>
                     {note.url && <a target="_blank" rel="noopener noreferrer" href={note.url}>원문 확인 ↗</a>}
                   </details>

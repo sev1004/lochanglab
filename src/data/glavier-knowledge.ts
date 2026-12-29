@@ -3,14 +3,38 @@ import { pinnacleSuggestions, presetTradeoffs } from "./pinnacle-suggestions.ts"
 const board = "https://www.inven.co.kr/board/lostark/5434/";
 type Entry = {
   title:string; tags:string; note:string; kind:"계산 규칙"|"게임 툴팁"|"유저 경험"|"공식 공지";
-  url?:string; chain?:boolean; chang?:boolean; guardian?:boolean; style?:"절정"|"절제";
+  evidence?:string; authorGroup?:string; url?:string; chain?:boolean; chang?:boolean; guardian?:boolean; style?:"절정"|"절제";
 };
-function post(id:number,title:string,tags:string,note:string):Entry {
-  return {kind:"유저 경험",url:board+id,title,tags,note,style:title.includes("절제")?"절제":"절정"};
+// Group by public byline within this review only. Multiple posts can share one experiment.
+const reviewed = {
+  131404:["A","측정 조건 명시 · 절제, 특화 0에 한정"],
+  131367:["A","조건부 계산 · 허수와 실제 쿨 활용률 구분"],
+  131395:["A","조건부 계산 · 같은 절제 계산기의 업데이트"],
+  124573:["A","운용 가이드 · 패치 전 내용이 섞일 수 있음"],
+  131412:["A","5분 허수 사례 · 운용도 달라 코어 단독 비교 불가"],
+  131386:["B","개인 운용 · 철량추 13레벨 사례"],
+  125259:["C","이관 후 일부 미확인 · 기존 운용 참고만"],
+  131360:["D","트리시온 사례 · 실전 적중 보장 없음"],
+  131373:["E","개인 시연 · 진입 순서 참고"],
+  131415:["F","개인 시험 · 배율 일반화 불가"],
+  131420:["G","조건부 계산 · 치적 시너지에 따라 재계산"],
+  131408:["H","조합 비교 후기 · 사거리 제약은 다른 작성자도 언급"],
+  131394:["G","타 작성자와 일치 · 스킬 포인트 여유와 짧은 사거리만"],
+  131388:["E","타 작성자와 일치 · 여유 포인트와 카운터 제약만"],
+  131431:["E","개인 체감 · 접근 편의성에 한정"],
+  131407:["I","개인 운용 · 보조 수급량 미측정"],
+  131383:["J","개인 레이드 사례 · 파티 구성과 보스가 고정됨"],
+  131438:["G","방향만 확인 · 슬롯 순위와 이속 경계는 직접 계산"],
+} as const;
+function post(id:keyof typeof reviewed,title:string,tags:string,note:string):Entry {
+  const [authorGroup,evidence]=reviewed[id];
+  const style=title.includes("절제")?"절제":"절정";
+  return {kind:"유저 경험",url:board+id,title,tags,note,style,authorGroup,evidence,
+    chain:style==="절정" && id!==131438};
 }
 
 // Review notes only. Community opinions never supply multipliers to the damage engine.
-export const knowledgeVersion = "2026-12-28.7";
+export const knowledgeVersion = "2026-12-29.1";
 export const knowledge:Entry[] = [
   {kind:"공식 공지",title:"2부 전투 개편",url:"https://lostark.game.onstove.com/News/Notice/Views/13623",
     tags:"2부 백어택 백치적 초각성 도약",note:"백어택 기본 피해 보너스 5%는 적용하고 예전 백 치적 10%p는 더하지 않는다. 초각성 스킬 개편 피해와 구 도약을 중복 적용하지 않는다."},
@@ -77,6 +101,21 @@ export const knowledge:Entry[] = [
     note:"기본형은 모션이 간결하고 아덴 수급이 좋지만 선풍참혼과 질풍참 모두 경직 면역이 없어 끊기기 쉽다. 철량추+선풍은 철량추를 매번 써서 남는 트포를 보조 아덴기·절룡세·유틸에 투자할 수 있지만 선풍 끊김은 남는다. 철량추+맹룡은 맹룡열파가 선풍보다 약간 강하고 경직 면역으로 안정적인 대신 아덴이 부족할 수 있다. 4난무는 반월섬과 맹룡열파 모두 딜에 기여하고 청룡진 외에는 피격이상 면역이 있어 긴 모션을 보완한다. 아덴 수급도 무난하다."},
   {chain:true,kind:"유저 경험",style:"절정",title:"연격 222 보석과 보스별 실전 편차",tags:"222 연격 보석 적룡포 가속 피해 투자 실전 보스 패턴 레이드 장단점 저점 고점 적기",
     note:"적룡포 보석을 우선한다. 나머지 보석은 효율 차이가 크지 않아 일률적인 순위를 매기지 않는다. 보스가 얌전해 계속 공격할 수 있으면 연격이 유리하다. 패턴으로 사이클이 자주 끊기면 실전 저점이 크게 낮아지고, 이런 환경에서는 적기 122·113이 저점을 방어하기 쉽다."},
+  // Append only. Saved conversations store source indices.
+  post(131408,"철량추·맹룡과 기본형의 적중 조건","맹룡 철량추 선풍 후딜 사거리 아덴 끊김",
+    "철량추와 맹룡을 묶어 수련장에서 게이지가 이어진 사례도 있지만 철량추 첫 타의 거리가 짧아 보스 이동에 취약하다. 기본형은 범위가 넓어도 선풍 후 전환 입력이 늦어질 수 있다. 한 사이클의 실제 적중과 전환 시점을 구분해 확인한다."),
+  post(131394,"철량추의 여유 포인트 활용","철량추 스포 포인트 절룡세 유틸 사거리 카운터",
+    "철량추를 매 난무에 재사용해 아낀 포인트는 보조 수급기나 절룡세에 투자할 수 있다. 절룡세의 반격 기회는 보스 패턴에 달려 있어 상시 피해로 잡지 않는다."),
+  post(131388,"철량추 반복과 카운터 공백","철량추 카운터 절룡세 사두 스포 유틸",
+    "사두룡격 레벨과 절룡세 투자를 병행한 사례다. 철량추를 게이지용으로 소모하면 돌발 카운터에 늦을 수 있어 다른 카운터 스킬과 현재 스탠스를 확인한다."),
+  post(131431,"선풍 없는 4난무의 접근성","4난무 반맹회청 접근 경면 선풍 끊김",
+    "반월섬·맹룡열파·회선창·청룡진 구성에서 보스에 다시 붙기 편했다는 후기다. 경직 면역과 피격 이상 면역은 스킬별 툴팁을 확인하며 이 후기로 판정하지 않는다."),
+  post(131407,"회선창 이후 게이지 복구 사례","회선창 아덴 부족 수급 복구 질풍참 출수",
+    "반월섬·청룡진과 회선창을 쓰는 변형에서 게이지가 부족할 때 질풍참이나 청룡출수를 보충한 사례다. 해당 스킬 장착과 쿨을 확인하고 기본 4난무 순서에 자동으로 더하지 않는다."),
+  post(131383,"세르카에서 사용한 혼합 난무","세르카 난무 혼합 연격 실전 철량추 선풍",
+    "선풍참혼·철량추와 반월섬·청룡진을 나눠 쓴 아드레날린 채용 사례다. 이 글의 4난무는 계산기 4난무와 구성이 다르다. 작성자도 패치 전후 우열을 확정하지 않았다."),
+  post(131438,"돌대와 원한의 슬롯 교환","슬롯 77111 풀속 풀이속 돌대 돌격대장 원한",
+    "돌격대장 슬롯을 올릴 때의 이득은 실제 이동속도 증가량에 따라 달라진다. 원한과 교환 전후를 같은 버프와 유물 단계에서 계산한다. 게시글의 고정 순위나 이속 기준을 그대로 사용하지 않는다."),
 ];
 
 export function asksGuardianContext(question:string) {
@@ -95,7 +134,7 @@ export function lookupKnowledge(question:string,style:string,grid:string) {
     const opposite=target==="절제"?"절정":"절제";
     const mismatch=(entry.style===opposite || entry.title.includes(opposite)) && !text.includes(opposite);
     const relevant=entry.title.includes(target) || entry.tags.split(" ").includes(grid);
-    return {entry,index,score:mismatch ? 0 : hits*5 + ((entry.chain || entry.chang) && hits ? 6:0) + (relevant ? 1:0) + (hits && entry.kind==="계산 규칙" ? 2:0),hits};
+    return {entry,index,score:mismatch ? 0 : hits*5 + ((entry.chain || entry.chang) && !entry.url && hits ? 6:0) + (relevant ? 1:0) + (hits && entry.kind==="계산 규칙" ? 2:0),hits};
   }).filter(x=>x.score>0 && (x.hits || x.entry.kind!=="유저 경험"));
   return ranked.sort((a,b)=>b.score-a.score).slice(0,8);
 }
