@@ -17,7 +17,15 @@ import {
 import { petCorrection, tooltipCompanion, type calculatePartTwo } from "@/domain/combat/part-two";
 import type { SingleSkillCalculationResult } from "@/domain/combat/combat-engine";
 import { durationAt } from "@/data/guide-motion";
-import { lumeOpening, type MotionSetup } from "@/data/cycle-frames";
+import {
+  cycleFrameData,
+  focusSummary,
+  fourFlurryReference,
+  frameRate,
+  lumeOpening,
+  videoScope,
+  type MotionSetup,
+} from "@/data/cycle-frames";
 import type { Cast } from "@/domain/combat/part-two-cycle";
 import {
   currentTripodName,
@@ -1042,8 +1050,11 @@ function signedDps(value: number) {
 function CastTime({ setup, name }: { setup: MotionSetup; name: string }) {
   const duration = durationAt(setup, name, setup.attackSpeed);
   if (duration) {
+    const hint = duration.label.startsWith("영상")
+      ? "루메루스 영상에서 다음 스킬 시작까지의 간격입니다. 대기와 전환을 포함하며 공속·가속 조건이 달라지면 환산합니다."
+      : "현재 공속과 가속 보석 기준입니다. 쿨타임과 별개이며 DPS 계산에 사용하지 않습니다.";
     return (
-      <p title="현재 공속과 가속 보석 기준입니다. 쿨타임과 별개이며 DPS 계산에 사용하지 않습니다.">
+      <p title={hint}>
         시전 시간 <b>{duration.label}</b>
       </p>
     );
@@ -1366,7 +1377,43 @@ export function ResultRail({
     </aside>
   );
 }
-export function CycleSummary({ dps, seconds, damage }: {
+function CycleTimes({ setup }: { setup: MotionSetup }) {
+  const data = cycleFrameData(setup);
+  if (!data) return null;
+  const focus = focusSummary(setup);
+  const reference = fourFlurryReference(setup);
+  const total = data.projected ?? data.windowMotion;
+  const rows = data.turns.map((turn) => ({
+    label: turn.label,
+    ...(turn.projected ?? turn),
+  }));
+  if (total) rows.push({ label: "구간 전체", ...total });
+  const missing = [...new Set(rows.flatMap((r) => r.missing))];
+  if (!rows.some((r) => r.subtotal > 0)) return null;
+  return (
+    <div className="cycle-cast-times">
+      <h3>스킬 시전 시간</h3>
+      {focus && <p>{focus}</p>}
+      <dl>
+        {rows.map((row) => (
+          <div key={row.label}>
+            <dt>{row.label}{row.missing.length ? " 확인분" : " 합계"}</dt>
+            <dd>{row.subtotal > 0 ? (row.subtotal / frameRate).toFixed(2) + "초" : "—"}</dd>
+          </div>
+        ))}
+      </dl>
+      {reference && <p>{reference}</p>}
+      <small>
+        공속 {Math.min(140, setup.attackSpeed).toFixed(2)}% · 현재 가속 보석 기준.
+        {total && " 구간 전체는 스킬별 사용 횟수를 반영한 합계예요."}
+        {data.hasClips && " " + videoScope}
+        {missing.length > 0 && " " + missing.join("·") + " 미확인분은 제외했어요."}
+      </small>
+    </div>
+  );
+}
+export function CycleSummary({ dps, seconds, damage, motion }: {
+  motion: MotionSetup;
   dps: number | null;
   seconds: number;
   damage: number;
@@ -1398,6 +1445,7 @@ export function CycleSummary({ dps, seconds, damage }: {
             <dd>{eok(damage)}</dd>
           </div>
         </dl>
+        <CycleTimes setup={motion} />
       </section>
     </div>
   );

@@ -1,5 +1,8 @@
 import {
   cycleFrameLines,
+  clipSample,
+  frameRate,
+  focusSummary,
   focusNotes,
   frameRows,
   guideSource,
@@ -92,7 +95,16 @@ function durationChange(ratio: number) {
 }
 
 export function durationAt(setup: MotionSetup, skill: string, speed: number) {
-  const sample = motionSample({ ...setup, attackSpeed: speed }, skill);
+  const current = { ...setup, attackSpeed: speed };
+  const video = clipSample(current, skill);
+  if (video) {
+    return {
+      frames: video.frames,
+      label: (video.converted ? "영상 환산 " : "영상 실측 ") +
+        (video.frames / frameRate).toFixed(2) + "초",
+    };
+  }
+  const sample = motionSample(current, skill);
   const frames = sample?.measured?.frames ?? sample?.estimate;
   if (frames)
     return {
@@ -202,18 +214,34 @@ export function directTiming(question: string, setup?: MotionSetup) {
   const q = question.replace(/\s/g, "");
   const speedAnswer = setup && speedLookup(q, setup);
   if (speedAnswer) return speedAnswer;
+  const omitFinisher = /(?:적필|적룡필살)(?:은|을)?(?:제외|미포함|빼고|없이)/;
+  const omit = omitFinisher.test(q);
+  const normalized = q.replace(omitFinisher, "");
+  if (setup && /^(?:현재|내)?집중(?:스킬|기)?(?:전체|총|합계)?(?:시전시간|모션시간|몇초|시간)(?:알려줘|보여줘|야|이야)?[?？]?$/.test(normalized)) {
+    const total = focusSummary(setup, omit);
+    if (total) return [motionContext(setup), total, focusNotes[0]].join("\n\n");
+  }
   const rotation =
     /^(?:내|현재|연격|222|현재세팅)?(?:(?:공속|공격속도|공이속)(\d{3}(?:\.\d+)?)%?(?:에서|일때|기준)?)?(?:전체)?(?:사이클|한사이클|한턴|한바퀴)(?:당|별)?(?:전체|총)?(?:시전|모션)?(?:(?:몇)?프레임|몇초|시간)(?:값|표|알려줘|보여줘|이야|야|걸려|예요|자세히|상세|스킬별)?[?？]?$/.exec(
-      q,
+      normalized.replace(/^전체시전시간/, "전체사이클시전시간"),
     );
   if (rotation && setup && (!/연격|222/.test(q) || setup.cycle?.paired)) {
     const target = rotation[1] ? Number(rotation[1]) : undefined;
     if (target != null && (target < 100 || target > 140)) return;
     const brief = !/전체|스킬별|상세|자세히|표/.test(q);
-    const lines = cycleFrameLines(
-      target == null ? setup : { ...setup, attackSpeed: target },
-      brief,
-    );
+    const cycle = setup.cycle;
+    const timed = {
+      ...setup,
+      attackSpeed: target ?? setup.attackSpeed,
+      cycle: omit && cycle ? {
+        ...cycle,
+        entries: cycle.entries.filter((e) => e.skillName !== "적룡필살"),
+        uses: cycle.uses?.filter((e) => e.skillName !== "적룡필살"),
+      } : cycle,
+    };
+    const lines = cycleFrameLines(timed, brief, omit);
+    if (omit && lines.length) lines.unshift("적룡필살 제외 · 시전 시간만 비교");
+
     if (target != null && lines.length)
       lines.unshift("요청 공속 " + target + "% · 기존 횟수와 쿨 기준");
     if (brief && lines.length) return lines.join("\n");
@@ -221,7 +249,7 @@ export function directTiming(question: string, setup?: MotionSetup) {
       return [
         motionContext(setup),
         ...lines,
-        ...(setup.cycle?.paired ? [lumeCadence, lumePair, ...focusNotes] : []),
+        ...(setup.cycle?.paired && !omit ? [lumeCadence, lumePair, ...focusNotes] : []),
       ].join("\n");
   }
   const skill =
@@ -310,7 +338,7 @@ export function guideTiming(question: string) {
     return [
       focusNotes[0],
       ...selected,
-      "단독 시전 시간은 미확인이에요. 가속을 다시 적용하지 않아요.",
+      "단독 시전 시간은 영상의 시작 간격으로 표시해요. 가속을 다시 적용하지 않아요.",
     ].join("\n");
   }
   const table =
