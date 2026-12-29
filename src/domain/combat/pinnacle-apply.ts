@@ -21,9 +21,12 @@ export function applyPinnacleBuild(
   const grid = pinnaclePreset(current, code);
   if (!grid) return null;
   const notes = new Set<string>();
+  // Switching through the style selector first can also leave Lv.1 placeholders.
+  const resetRoster = switchingStyle || (current.simulatedStyle === "절정" &&
+    focus.some(name => !current.skills.some(s => s.name === name && s.level >= 7)));
   const manual = code === "222" && mode !== "auto";
   const partner = ironPartnerSetup([...current.skills,{name:"철량추",level:10}])?.partner ?? "반월섬";
-  const pair = !switchingStyle && !manual && code === "222" && current.arkGrid.shorthand === "222" && specialFlurry(current.skills);
+  const pair = !resetRoster && !manual && code === "222" && current.arkGrid.shorthand === "222" && specialFlurry(current.skills);
   const flurry = manual && mode === "iron" ? ["철량추","청룡진",partner] :
     manual && mode === "four" ? ["반월섬","청룡진","맹룡열파","회선창"] :
     pair ? [...new Set(pair.flat())] : code === "222" ? ["반월섬", "청룡진", "선풍참혼", "질풍참"] : ["반월섬", "청룡진", "맹룡열파"];
@@ -35,14 +38,13 @@ export function applyPinnacleBuild(
   const priority = code === "222" ? [...focus, ...flurry] :
     [...dragon, "사두룡격", "반월섬", "청룡진"];
   // A matching 222 loadout is the player's reference, including actual gem assignments.
-  if (pair || !switchingStyle && !manual && code === "222" && priority.every(name => current.skills.some(s => s.name === name && s.level >= 7)) &&
+  if (pair || !resetRoster && !manual && code === "222" && priority.every(name => current.skills.some(s => s.name === name && s.level >= 7)) &&
       current.arkGrid.shorthand === "222") {
     return { preserveRoster:true, profile: {...grid}, gems: inventory.map(g => ({...g})), notes: ["연격 스냅샷 유지"], priority };
   }
   const prepared = withPinnacleSkills(grid, [...priority, "적룡필살"]);
   const known = new Set(prepared.skills.map(s => s.name));
-  // Reassign the current pool only. Unlisted skills can donate levels but
-  // missing skills never create points, and the finisher stays outside it.
+  // Within one style keep the level pool. A new style has no usable focus levels to inherit.
   const levels = new Map(prepared.skills.filter(s => canEquipGem(s.name) &&
     GLAVIER_SKILL_TRIPODS[s.name]?.length === 3).map(s => [s.name, s.level]));
   const fixed = new Map<string,number>();
@@ -54,13 +56,23 @@ export function applyPinnacleBuild(
     fixed.set("반월섬", 12);
   }
   // A seven-skill build has no eighth donor for 질풍참.
-  const rebuildFlurry = code === "222" && (switchingStyle || [...levels.values()].filter(l => l >= 14).length >= 4);
+  const rebuildFlurry = code === "222" && (resetRoster || [...levels.values()].filter(l => l >= 14).length >= 4);
   if (manual || rebuildFlurry) {
     for (const name of flurry) fixed.set(name, name === "질풍참" || name === "회선창" && mode === "four" ? 7 : 10);
     for (const name of focus) fixed.set(name,Math.max(1,levels.get(name) ?? 1));
     // Move points off replaced flurry skills so subsequent auto-detection sees only the new set.
     for (const name of ["철량추","반월섬","청룡진","맹룡열파","회선창","질풍참","선풍참혼","청룡출수"])
       if (levels.has(name) && !priority.includes(name)) fixed.set(name,1);
+  }
+  if (resetRoster) {
+    for (const name of levels.keys()) {
+      if (!priority.includes(name)) fixed.set(name,1);
+      else if (focus.includes(name)) fixed.set(name,14);
+    }
+    if (code !== "222") {
+      fixed.set("맹룡열파",14);
+      fixed.set("청룡진",10);
+    }
   }
   const ranked = priority.filter(name => levels.has(name) && !fixed.has(name));
   const donors = [...levels.keys()].filter(name => !priority.includes(name));
@@ -77,34 +89,36 @@ export function applyPinnacleBuild(
     group.forEach((name,i) => levels.set(name,values[i]));
   }
   for (const [name,level] of fixed) levels.set(name,level);
-  const tips: Record<string, string[]> = { 적룡포: ["반응 속도", "파괴하는 창", "약점 포착"] };
-  tips.유성강천 = code === "222" ? ["약점 포착", "화력 조절", "지면 폭발"] : ["강력한 마무리"];
-  if (code !== "222") {
-    tips.맹룡열파 = ["급소 타격", code === "122" ? "추가 베기" : "우회 베기", "각성"];
-    tips.반월섬 = ["강풍 베기"];
-    tips.사두룡격 = ["재빠른 손놀림"];
-  }
-  if (manual || rebuildFlurry) {
-    tips.철량추 = ["화력 조절"];
-    tips.반월섬 = ["강풍 베기"];
-    tips.맹룡열파 = ["급소 타격","우회 베기","각성"];
-    tips.선풍참혼 = ["화력 조절","신속 전진","통제"];
-    tips.질풍참 = ["빠른 준비","신속 강화"];
-  }
+  // Basic 222 matches the reference armory, including all three rows of each focus skill.
+  const tips: Record<string, string[]> = {
+    적룡포: ["반응 속도","파괴하는 창","약점 포착"],
+    굉열파: ["재빠른 손놀림","파괴하는 창","공파섬"],
+    유성강천: ["약점 포착","화력 조절",code==="222" ? "지면 폭발" : "강력한 마무리"],
+    사두룡격: [code==="222" ? "화력 조절" : "재빠른 손놀림","그림자 찌르기","약점 포착"],
+    청룡진: ["약점 공략","집중 공략","빠른 준비"],
+    반월섬: ["약점 포착","급소 타격","강풍 베기"],
+    맹룡열파: ["급소 타격",code==="122" ? "추가 베기" : "우회 베기","각성"],
+    선풍참혼: ["화력 조절","신속 전진","통제"],
+    질풍참: ["빠른 준비","신속 강화"],
+    철량추: ["화력 조절","강한 올려차기","지면 강타"],
+    회선창: ["탁월한 기동성","강인함","연속 회전"],
+  };
   const skills = prepared.skills.map(s => {
     if (!levels.has(s.name) || (!priority.includes(s.name) && levels.get(s.name) === s.level)) return s;
     const level = levels.get(s.name)!;
     if (priority.includes(s.name) && level < 7) notes.add(s.name + " 레벨 부족");
     const tripods = GLAVIER_SKILL_TRIPODS[s.name].map((tier,i) => {
-      const keepExisting = s.name === "맹룡열파" && i !== 1 && tier.includes(s.tripods[i]?.name);
-      const pick = keepExisting || ((manual || (rebuildFlurry && flurry.includes(s.name))) && tier.includes(s.tripods[i]?.name)) ? undefined : tips[s.name]?.find(t => tier.includes(t));
+      const existing = tier.includes(s.tripods[i]?.name);
+      const force = !manual && (s.name==="적룡포" || (s.name==="유성강천" && (code==="222" || i===2)) ||
+        (code!=="222" && ((s.name==="맹룡열파" && i===1) || (s.name==="반월섬" && i===2) || (s.name==="사두룡격" && i===0))));
+      const pick = priority.includes(s.name) && (resetRoster || force || !existing) ? tips[s.name]?.[i] : undefined;
       const empty = { name: "없음", level: null };
       if (level < [4,7,10][i]) {
         if (pick) notes.add(s.name + " " + pick + " 미개방");
         return empty;
       }
       const prior = s.tripods[i] ?? empty;
-      if (code === "222" && s.name === "유성강천" && i === 2 && prior.name === "강력한 마무리") {
+      if (!resetRoster && code === "222" && s.name === "유성강천" && i === 2 && prior.name === "강력한 마무리") {
         if (pick) notes.add("유성강천 강력한 마무리 유지");
         return prior;
       }
@@ -117,7 +131,7 @@ export function applyPinnacleBuild(
   for (const slot of ["피해","가속"]) {
     const sorted = gems.filter(g => g.slot === slot && g.level && canEquipGem(g.skill))
       .sort((a,b) => b.level! - a.level!);
-    if (manual) {
+    if (manual && !resetRoster) {
       const used = new Set(sorted.filter(g => priority.includes(g.skill!)).map(g => g.skill));
       const empty = [...flurry,...focus].filter(n => !used.has(n));
       for (const g of sorted) {
@@ -128,7 +142,7 @@ export function applyPinnacleBuild(
       }
       continue;
     }
-    const wanted = (slot === "피해" ? damage : haste).filter(n => known.has(n));
+    const wanted = (slot === "피해" ? damage : haste).filter(n => known.has(n) && priority.includes(n));
     const reserved = new Set(gems.filter(g => g.slot === slot && !sorted.includes(g)).map(g => g.skill));
     const targets = [...new Set([...wanted, ...sorted.map(g => g.skill!).filter(n => priority.includes(n)), ...priority, ...sorted.map(g => g.skill!)])].filter(n => !reserved.has(n));
     if (sorted.length < wanted.length) notes.add(slot + " 보석 " + sorted.length + "개만 배치");

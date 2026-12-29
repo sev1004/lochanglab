@@ -135,12 +135,14 @@ test("추천 Worker는 행 번호를 검증하고 난무의 1회 수급과 모�
     assert.equal(data.current.flurry[0].gain,19.8884);
     assert.equal(data.current.flurry[1].seconds,0.6);
     assert.equal(data.current.flurry[1].perSecond,undefined);
-    assert.equal(data.plans[0].flurry[0].motionDeltaMs,1366);
+    assert.equal(data.current.flurry[0].seconds,0.967);
+    assert.match(data.current.flurry[0].condition,/140% · 가속 미장착/);
+    assert.equal(data.plans[0].flurry[0].motionDeltaMs,1267);
     assert.equal(data.plans[0].flurry[0].gain,undefined);
     assert.equal(data.plans[0].flurry[1].motionDeltaMs,undefined);
-    assert.equal(motionChanges([5],[2])[0].deltaMs,-1366);
-    assert.equal(motionChanges([1],[2])[0].deltaMs,-900);
-    assert.equal(motionChanges([1],[5])[0].deltaMs,466);
+    assert.equal(motionChanges([5],[2])[0].deltaMs,-1267);
+    assert.equal(motionChanges([1],[2])[0].deltaMs,-800);
+    assert.equal(motionChanges([1],[5])[0].deltaMs,467);
     assert.deepEqual(motionChanges([3],[5]),[]);
     return Response.json({status:"completed",output:[{type:"message",content:[
       {type:"output_text",text:JSON.stringify(advice)}]}]});
@@ -197,7 +199,7 @@ test("상담은 세팅별 자료와 직전 질문을 참조하고 임의 후보�
   assert.ok(docs.some(x=>x.entry.url?.endsWith("/131415")));
   assert.ok(!material({...consult,style:"절제",question:"222"}).some(x=>x.entry.style==="절정"));
   assert.ok(validConsultation(consult));
-  for(const bad of [{profile:{}},{history:Array(31).fill("질문")},{question:"sk-"+"x".repeat(30)}])
+  for(const bad of [{profile:{}},{history:Array(61).fill("질문")},{question:"sk-"+"x".repeat(30)}])
     assert.ok(!validConsultation({...consult,...bad}));
   const reply={answer:"예시",picks:["c0"],sources:[]};
   assert.ok(validReply(reply,consult));
@@ -401,9 +403,11 @@ import { parseSession, sessionKey, summarize } from "../../src/lib/consult-sessi
 test("상담 한도와 캐릭터별 기록은 서버와 캐릭터를 구분하고 원본·키를 복원하지 않는다",()=>{
   assert.notEqual(sessionKey("A","가"),sessionKey("B","가"));
   assert.notEqual(sessionKey("A","가"),sessionKey("A","나"));
-  const records=Array.from({length:32},(_,i)=>({question:String(i),answer:"요약",current:metrics,source:"원본",offline:false}));
+  const records=Array.from({length:62},(_,i)=>({question:String(i),answer:"요약",current:metrics,source:"원본",offline:false}));
   const saved=parseSession(JSON.stringify({records,memo:"공이속 138% 유지"}));
-  assert.equal(saved.records.length,30);
+  assert.equal(saved.records.length,60);
+  assert.equal(saved.records.at(-1)?.question,"61");
+  assert.equal(parseSession(JSON.stringify({records:records.slice(0,30)})).records.length,30);
   const key="https://www.inven.co.kr/board/lostark/5434/131394";
   const restored=parseSession(JSON.stringify({records:[{...records[0],sourceKeys:[key,99,null]}]}));
   assert.deepEqual(restored.records[0].sourceKeys,[key]);
@@ -412,9 +416,13 @@ test("상담 한도와 캐릭터별 기록은 서버와 캐릭터를 구분하�
   assert.ok(!JSON.stringify(saved).includes("원본"));
   assert.equal(parseSession(JSON.stringify({memo:"sk-"+"a".repeat(32)})).memo,"");
   assert.match(summarize("",records[0]),/0 → 요약/);
-  const max={...consult,question:"가".repeat(3000),history:Array(30).fill("나".repeat(3600))};
+  const max={...consult,question:"가".repeat(3000),history:Array(60).fill("나".repeat(4000))};
   assert.ok(validConsultation(max));
-  assert.ok(new TextEncoder().encode(JSON.stringify(max)).length<CONSULT_BYTES);
+  const fitted=fitConsultation(max);
+  assert.equal(fitted.history.length,60);
+  assert.equal(fitted.history.at(-1),max.history.at(-1));
+  assert.ok(new TextEncoder().encode(JSON.stringify(fitted)).length<=CONSULT_BYTES);
+  assert.ok(validConsultation(fitted));
   assert.ok(!validConsultation({...max,question:max.question+"x"}));
   assert.ok(validReply({answer:"가".repeat(15000),picks:[],sources:[]},max));
   assert.ok(!validReply({answer:"가".repeat(15001),picks:[],sources:[]},max));
@@ -706,4 +714,822 @@ test("OCR 단일 판독과 충돌은 확인이 필요하고 동률은 첫 판독
   assert.deepEqual(reportVote(["11","21","31"]),{value:"",review:true});
   assert.deepEqual(reportVote(["11","21","21"]),{value:"21",review:false});
   assert.deepEqual(reportVote(["","",""]),{value:"",review:false});
+});
+
+import {settingCpmQuestion,settingAlternatives,settingThreshold,settingAnswer} from "../../src/domain/combat/consult-setting-cpm.ts";
+import {compareDragonCpm,onlyCpmQuestion,wantsCpmCheck} from "../../src/domain/combat/consult-cpm.ts";
+
+const simulatedRival = (dps:number)=>({dps,label:"95%",scenarios:[70,75,80].map(n=>n*dps/95)});
+const comparison = {
+  compare:(code:"333"|"113"|"122")=>simulatedRival(({333:582,113:543,122:537})[code]*1e6),
+  simulate:(rate:number)=>({effective:rate,dps:Math.round(rate*100)*1e6}),
+  fractional:true, target:8.5, signal:new AbortController().signal,
+};
+const record = (uses:string,seconds:number)=>({build:"222" as const,seconds,rows:[{name:"적룡포",uses,back:"",cool:""}]});
+
+test("연격은 세 대안 중 최고 DPS와 동률을 넘은 첫 0.01을 찾고 목표를 실측으로 보지 않는다",async()=>{
+  const a=await compareDragonCpm(comparison);
+  assert.match(a.answer,/창식이 333 .*5\.83 CPM/);
+  assert.match(a.answer,/적기 113 .*5\.44 CPM/);
+  assert.match(a.answer,/적기 122 .*5\.38 CPM/);
+  assert.match(a.context,/미확인/);
+  assert.equal(onlyCpmQuestion("최소 cpm 몇이야?"),true);
+  assert.equal(onlyCpmQuestion("창식이 최소 cpm 얼마?"),false);
+  assert.equal(onlyCpmQuestion("연격 최소 CPM과 각인 추천"),false);
+  assert.equal(wantsCpmCheck("얘 어때?",true),true);
+  assert.equal(wantsCpmCheck("아드 vs 예둔",false),false);
+});
+
+test("전분 반영 버튼과 같은 정밀도로 평가하고 한 번 덜 쓰면 뒤집히는 경우를 구분한다",async()=>{
+  const a=await compareDragonCpm({...comparison,report:record("21",386),target:3.26});
+  assert.match(a.answer,/3.26 CPM → 예상 3.260억 .*미달/);
+  const b=await compareDragonCpm({...comparison,report:record("6",60)});
+  assert.match(b.context,/우위 .*한 번 덜/);
+  const c=await compareDragonCpm({...comparison,report:record("7",60)});
+  assert.doesNotMatch(c.context,/우위 소멸/);
+  const d=await compareDragonCpm({...comparison,report:record("582",6000)});
+  assert.match(d.context,/동률/);
+  const e=await compareDragonCpm({...comparison,report:record("11",60)});
+  assert.match(e.context,/미확인/);
+});
+
+test("정수 반복과 비단조 구간을 그대로 재계산하며 비교 불가와 취소를 구분한다",async()=>{
+  const a=await compareDragonCpm({...comparison,fractional:false,
+    simulate:r=>({effective:Math.floor(r),dps:Math.floor(r)*1e8})});
+  assert.match(a.context,/6\.00 CPM/);
+  assert.match(a.answer,/목표 8.50 CPM · 계산 8.00 CPM/);
+  const b=await compareDragonCpm({...comparison,
+    simulate:r=>({effective:r,dps:r===2.33?1e9:1})});
+  assert.match(b.context,/2\.33 CPM/);
+  const c=await compareDragonCpm({...comparison,compare:()=>simulatedRival(1e10)});
+  assert.match(c.context,/추월 불가/);
+  const d=await compareDragonCpm({...comparison,compare:code=>code==="122"?null:simulatedRival(1)});
+  assert.match(d.answer,/계산하지 못.*적기 122/);
+  await assert.rejects(compareDragonCpm({...comparison,signal:AbortSignal.abort()}),{name:"AbortError"});
+});
+
+test("프리셋별 전분은 같은 세팅에만 빈칸을 제외하고 0%까지 적용한다",async()=>{
+  const {cooldownSetting,cooldownValue,restoreCooldowns}=await import("../../src/domain/combat/preset-cooldown.ts");
+  const legacy={allCycleCooldown:false,allCycleCooldownRate:"76",cycleSkillRatioSettings:{"적룡포":{cooldownRate:"71"}}};
+  const saved=restoreCooldowns(legacy,"113");
+  const report={build:"113" as const,seconds:600,rows:[
+    {name:"적룡포",uses:"20",cool:"",back:""},{name:"적룡필살",uses:"0",cool:"0",back:""}]};
+  const changed=cooldownSetting(saved,"113",report);
+  assert.equal(cooldownValue(changed,"적룡필살"),0);
+  assert.equal(cooldownValue(changed,"적룡포"),71);
+  assert.equal(cooldownValue(changed,"굉열파"),76);
+  assert.equal(cooldownValue(cooldownSetting(saved,"122",report),"적룡필살"),95);
+  assert.deepEqual(saved,{"113":{base:"76",skills:{"적룡포":"71"}}});
+  assert.deepEqual(restoreCooldowns({...legacy,presetCooldowns:saved},"333"),saved);
+});
+
+test("연격 전분만 실측 CPM으로 평가하며 쿨 활용률별 역전을 표시한다",async()=>{
+  const a=await compareDragonCpm({...comparison,report:record("47",600)});
+  assert.match(a.context,/75% 창식이 333 .*?우위.*?80% 창식이 333 .*?미달.*달라짐/);
+  const b=await compareDragonCpm({...comparison,report:{...record("47",600),build:"333"}});
+  assert.match(b.context,/미확인/);
+  assert.doesNotMatch(b.answer,/전분 47회/);
+});
+
+test("레이드 기록은 보스, 관문과 세팅을 구분하고 113 자료를 122에 쓰지 않는다",async()=>{
+  const {lookupKnowledge}=await import("../../src/data/glavier-knowledge.ts");
+  const raids=(q:string)=>lookupKnowledge(q,"절정","222").filter(x=>x.entry.raid).map(x=>x.entry);
+  assert.equal(raids("벨가르딘 2관 창식이 쿨 비율")[0]?.url?.endsWith("130157"),true);
+  assert.equal(raids("벨가르딘 1관 에겐포 쿨 비율").length,0);
+  assert.equal(raids("벨가르딘 2관 적기 122 쿨 활용률").length,0);
+  assert.equal(raids("세르카 적기 쿨 비율").length,0);
+  assert.equal(raids("벨가르딘 2관 에겐포 쿨 비율").length,2);
+});
+
+test("교차 청룡진 턴은 첫 공격만 X를 소비하고 두 발 적중과 타수 손실을 구분한다",async()=>{
+  const {asksWait,waitCases,waitQuestion}=await import("../../src/domain/combat/consult-wait.ts");
+  assert.ok(asksWait(waitQuestion));
+  assert.ok(asksWait("교차 사이클 청룡진 턴 일때 유성박고 x 눌렀는데 적룡필살2~3초 면 갈등됨"));
+  assert.ok(!asksWait("적필 쿨 보석 변경해줘"));
+  assert.ok(!asksWait("창식이 x 적필 기다려?"));
+  const rows=waitCases((n,a,x)=>(n==="적룡포"?40:80)*(a?1.1:1)*(x?1.75:1))!;
+  assert.equal(rows.length,7);
+  assert.ok(Math.abs(rows[3].now-165)<1e-6);
+  assert.ok(Math.abs(rows[3].wait-194)<1e-6);
+  assert.ok(Math.abs(rows[1].now-157)<1e-6);
+  assert.ok(Math.abs(rows[1].wait-194)<1e-6);
+  assert.ok(Math.abs(rows[2].wait-180)<1e-6);
+  assert.ok(rows[4].now>rows[4].wait);
+  assert.equal(rows[6].wait,0);
+  assert.equal(waitCases(()=>NaN),null);
+});
+
+import { compareWaitWindow, reorderOpener } from "../../src/domain/combat/consult-wait-cycle.ts";
+import { waitRequest, waitTiming, readWaitTopic } from "../../src/domain/combat/consult-wait-timing.ts";
+import { describeWait, waitQuestion } from "../../src/domain/combat/consult-wait.ts";
+
+test("적필 대기 후속 질문은 같은 레이드 조건만 이어가고 시간과 피해를 재계산한다",async()=>{
+  const { parseSession }=await import("../../src/lib/consult-session.ts");
+  const first=waitRequest("무버프 "+waitQuestion)!;
+  assert.deepEqual(first.cooldown,[2,3]);
+  assert.equal(waitTiming(first),undefined);
+  const saved=parseSession(JSON.stringify({records:[{
+    question:waitQuestion,answer:"저장",current:{dps:1},waitTopic:{...first,meteorLeft:1,afterCpm:8.1},
+  }]})).records[0].waitTopic;
+  assert.deepEqual(saved,{raid:{support:false,meal:false},cooldown:[2,3]});
+  const q="그럼 2초면 기다리고 3초면 바로 써? 내 세팅에서 실전 기준으로 짧게 결론 내줘.";
+  assert.equal(waitRequest(q),undefined);
+  const next=waitRequest(q,saved)!;
+  assert.equal(next.brief,true);
+  assert.deepEqual(next.cooldown,[2,3]);
+  assert.deepEqual(next.raid,saved!.raid);
+  assert.deepEqual(waitRequest("그럼 레이드에서는?",saved)?.raid,{support:true,meal:true});
+  assert.equal(readWaitTopic({raid:saved!.raid,cooldown:[2,-1]}),undefined);
+  assert.equal(readWaitTopic({raid:{support:1,meal:false}}),undefined);
+  for(const different of ["그럼 적필 기다리면 아드 각인은?", "창식이 333에서 바로 써?", "적룡포 시전시간 알려줘", "적기 113 적필 대기", "연가심공 없이 적필 3초 기다려?"])
+    assert.equal(waitRequest(different,saved),undefined,different);
+  const answer=describeWait((skill,_,x)=>(skill==="적룡포"?40:80)*1e8*(x?1.75:1),next,{attackSpeed:138.91},null)!;
+  assert.ok(answer.length<200);
+  assert.match(answer,/남은 쿨만으로/);
+  assert.doesNotMatch(answer,/2초면|3초면|프레임/);
+});
+
+test("유성 잔여와 적룡포 모션에 겹치는 적필 쿨은 한 번만 빼고 다음 적룡포 시작은 따로 본다",()=>{
+  const first=waitRequest(waitQuestion)!;
+  const q=waitRequest("유성 잔여 0.5초, 적룡포 시전시간 1초, 적필 모션 1.4초, 대기 후 8.20 CPM",first)!;
+  assert.equal(q.afterCpm,8.2);
+  assert.equal(waitRequest("유성 끝났고 적필 쿨 2초야",first)?.meteorLeft,0);
+  assert.deepEqual(waitTiming(q),{cooldown:[2,3],waiting:[1.5,2.5],pairDelay:[1,1],dragonShift:[2.9,3.9]});
+  assert.deepEqual(waitTiming({...q,meteorLeft:2.5})?.pairDelay,[0,0.5]);
+  assert.deepEqual(waitTiming({...q,meteorLeft:4})?.waiting,[0,0]);
+  assert.equal(waitTiming({...q,dragonLock:undefined})?.pairDelay,undefined);
+  assert.equal(waitTiming({...q,meteorLeft:undefined}),undefined);
+  assert.equal(waitRequest("대기 후 0 CPM",first)?.afterCpm,undefined);
+  assert.equal(waitRequest("대기 후 120 CPM",first)?.afterCpm,undefined);
+});
+
+test("상담은 읽기 전용 222 조우 순서만 복사한다. 반복 턴, 연가심공 횟수, 편집 원본을 보존한다",()=>{
+  const original=Object.freeze(["청룡진","유성강천","적룡필살","적룡포","굉열파","적룡포"].map((skillName,i)=>
+    Object.freeze({skillName,id:i,section:i===5?"repeat-focus":"encounter",useCount:i===5?0.3:1,
+      yeongaSimGong:i===2||i===5,azureDragon:i<4})));
+  const before=JSON.stringify(original);
+  for(const order of ["now","wait"] as const) for(const blue of [0,1,2] as const){
+    const rows=reorderOpener(original,order,blue)!;
+    assert.equal(rows[2].skillName,order==="now"?"적룡포":"적룡필살");
+    assert.deepEqual(rows.slice(2,4).map(r=>r.yeongaSimGong),[true,false]);
+    assert.deepEqual(rows.slice(2,4).map(r=>r.azureDragon),[blue>=1,blue===2]);
+    assert.deepEqual(rows.slice(4),original.slice(4));
+    assert.ok(rows.every(row=>!original.includes(row)));
+  }
+  assert.equal(JSON.stringify(original),before);
+  assert.equal(reorderOpener(original.slice(1),"now",1),null);
+  assert.equal(reorderOpener([...original,original[2]],"now",1),null);
+  assert.equal(reorderOpener(original.map((r,i)=>i===1?{...r,yeongaSimGong:true}:r),"now",1),null);
+});
+
+test("대기 유리 구간은 실제 사이클을 다시 계산하고 첫 역전에서 멈춘다. 전분 CPM에 임의 차감은 없다",async()=>{
+  const seen:number[]=[];
+  const result=await compareWaitWindow({target:8.5,afterCpm:8.2,signal:new AbortController().signal,fractional:true,
+    simulate:(rate,order,blue)=>{
+      seen.push(rate);
+      const dps=order==="now"?100:rate===8.10?100:rate>8.27||blue===1?110:90;
+      return {dps,count:rate*0.7,seconds:42};
+    }});
+  assert.deepEqual(result?.bands.map(b=>b.lowest),[8.11,8.28]);
+  assert.deepEqual(result?.bands.map(b=>b.after?.dps),[110,90]);
+  assert.equal(Math.min(...seen),8.1);
+  assert.equal(Math.max(...seen),8.5);
+  assert.equal(result?.now.dps,100);
+});
+
+test("정수 횟수에서는 CPM 소수점 경계를 제시하지 않고 손실, 무효 구간, 취소를 구분한다",async()=>{
+  const base={target:8.5,signal:new AbortController().signal,fractional:false};
+  const result=await compareWaitWindow({...base,simulate:(rate,order,blue)=>{
+    const count=Math.floor(rate);
+    return {dps:order==="now"?80:10*count+blue*5,count,seconds:60};
+  }});
+  assert.deepEqual(result?.bands.map(b=>b.minCount),[8,undefined]);
+  const answer=describeWait(()=>1e9,{raid:{support:false,meal:false}},
+    {attackSpeed:124.91,recorded:8.2},result)!;
+  assert.match(answer,/적룡포 8회 유지/);
+  assert.match(answer,/전분은 8.20 CPM/);
+  assert.doesNotMatch(answer,/0.01 CPM|프레임|8.00~8.50/);
+  assert.equal(await compareWaitWindow({...base,simulate:()=>null}),null);
+  assert.equal(await compareWaitWindow({...base,simulate:(rate,order)=>({dps:1,seconds:order==="now"?42:45,count:rate})}),null);
+  const controller=new AbortController();
+  await assert.rejects(compareWaitWindow({...base,signal:controller.signal,simulate:(rate,order)=>{
+    if(order==="wait") controller.abort();
+    return {dps:order==="wait"?2:1,seconds:42,count:rate};
+  }}),{name:"AbortError"});
+});
+
+import {addExposure, positionTrade, practiceHints, practiceAnswer, practiceComparison, practiceQuestion, practiceRequest, type ExposureMap} from "../../src/domain/combat/consult-practice.ts";
+
+test("백어택은 스킬 범위를 유지하고 복합 세팅 질문을 대신 처리하지 않는다",()=>{
+  const ask=(q:string,last="")=>practiceRequest(q,last,["적룡포","청룡진","적룡필살","맹룡열파"],"222");
+  assert.deepEqual(ask("백어택 80%랑 90% 비교")?.rates,[80,90]);
+  assert.equal(ask("그럼 70은?","적룡포 백 80%면?")?.skill,"적룡포");
+  assert.equal(ask("그럼 70은?",practiceQuestion)?.skill,undefined);
+  assert.equal(ask("백어택 80%면?", "적룡포 백 90%")?.skill,undefined);
+  assert.equal(ask("그럼 백 80%면?", "적룡포 백어택")?.skill,"적룡포");
+  assert.equal(ask("적필 한 번 놓치면?")?.skill,"적룡필살");
+  assert.equal(ask("적룡포 청룡진 빠지면?")?.skill,"적룡포");
+  assert.equal(ask("적룡포 백 한 번 놓치면?")?.once,true);
+  assert.equal(ask("청룡진 턴에 연가심공 적필 3초 기다릴까?"),undefined);
+  for(const q of ["기습 백어택 80%면 쓸까?","백 90퍼 적기 113","백어택 70%로 바꿔줘","백어택 105%","적필 맹룡 백 70%","백 90에 쿨 80","특화 16P 백 70%"])
+    assert.equal(ask(q),undefined,q);
+});
+
+test("1회 손실은 실효 횟수로 평균하고 백어택 증감은 전체 시간과 스킬별 설정을 반영한다",()=>{
+  const m:ExposureMap=new Map();
+  addExposure(m,"적룡포",80,1,200,40,20,1);
+  addExposure(m,"적룡포",80,.5,100,20,0,0);
+  addExposure(m,"적룡필살",100,1,400,100,0,0);
+  addExposure(m,"적룡포",80,0,0,0,0,0);
+  const base={seconds:10,dps:70,exposure:[...m.values()]};
+  const answer=(text:string)=>practiceAnswer(base,practiceRequest(text,"",[...m.keys()],"222")!,"222");
+  assert.match(answer(practiceQuestion),/적룡포 · 200 손실/);
+  assert.match(answer(practiceQuestion),/적룡포 · 20 손실/);
+  assert.match(answer("적룡포 백 한번 놓치면?"),/적룡포 · 40 손실/);
+  assert.match(answer("적룡포 백 0%"),/0% → 65 /);
+  assert.match(answer("백어택 0%"),/0% → 55 /);
+  assert.match(answer("백어택 100%"),/100% → 71 /);
+});
+
+test("전분은 강제 백어택을 중복 적용하지 않고 다른 프리셋·비어 있는 행·불가능한 적중률은 제외한다",()=>{
+  const m:ExposureMap=new Map();
+  addExposure(m,"적룡포",100,4,400,60,0,0,1);
+  const base={seconds:10,dps:40,exposure:[...m.values()]};
+  const analyze=(back:string,uses="4",build:"113"|"122"="113")=>practiceComparison(base,"113",{build,seconds:10,rows:[{name:"적룡포",uses,back,cool:""}]})!;
+  assert.ok(Math.abs(analyze("50").delta+4)<1e-10);
+  assert.equal(analyze("25").delta,-6);
+  assert.equal(analyze("0").compared.length,0);
+  assert.equal(analyze("50","4","122").compared.length,0);
+  assert.equal(analyze("50","0").compared.length,0);
+  assert.equal(analyze("").compared.length,0);
+  m.get("적룡포")!.forcedUses=0;
+  assert.equal(analyze("0").delta,-6);
+});
+
+test("GPT 복합 비교의 백어택 설정은 미리보기 전용이며 예전 상담 요청과도 호환된다",()=>{
+  const scenario={indices:[],support:"current" as const,critSynergy:-1,stacks:-1};
+  for(const v of [-1,0,77.25,100])assert.ok(validScenarios({scenarios:[{...scenario,backRate:v}]},0));
+  for(const v of [-2,-.1,101,NaN,Infinity,"80",null])assert.ok(!validScenarios({scenarios:[{...scenario,backRate:v}]},0));
+  assert.ok(validScenarios({scenarios:[scenario]},0));
+  const result=simulationCandidate(allocationProfile(),[],{...scenario,backRate:0})!;
+  assert.equal(result.back,0);
+  assert.equal(result.previewOnly,true);
+  const payload=(setup:string[])=>consultPayload({...consult,setup,catalog:[]}).tools![0].parameters.properties.scenarios.items.required;
+  assert.ok(payload(["전체 백어택 비율 비교 지원"]).includes("backRate"));
+  assert.ok(!payload([]).includes("backRate"));
+});
+
+test("백을 잡다가 빗나갈 손익분기는 강제 백 타격을 뺀 동일 조건의 기대 피해로 계산한다",()=>{
+  const m:ExposureMap=new Map();
+  addExposure(m,"적룡포",50,1,90,20,10,1,0,100);
+  addExposure(m,"적룡포",50,1,300,0,0,0,1,0);
+  const row=m.get("적룡포")!;
+  assert.deepEqual(positionTrade(row),{back:100,side:80,risk:20});
+  const base={seconds:10,dps:39,exposure:[row]};
+  const req=practiceRequest("적룡포 백 잡으러 갈까 옆에서 칠까?","",["적룡포"],"113")!;
+  assert.match(practiceAnswer(base,req,"113"),/백 100 .*옆 80 .*손익분기 20.00%/);
+  assert.match(practiceHints(base)[0],/백 이동 실패 손익분기 20.00%/);
+  assert.equal(positionTrade({...row,forcedUses:2}),undefined);
+});
+
+test("프레임 원표 확장과 가속 조건, 집중 영상 간격을 구분한다",async()=>{
+  const {guideMotion,guideTiming,directTiming}=await import("../../src/data/guide-motion.ts");
+  assert.equal(guideMotion.length,31);
+  assert.equal(new Set(guideMotion.map(([n])=>n)).size,12);
+  const all=directTiming("난무 스킬별 프레임 알려줘")!;
+  assert.equal(all.split("\n- ").length-1,31);
+  assert.match(all,/회선창.*1\.350초/);
+  assert.doesNotMatch(all,/\d프레임/);
+  const dragon=directTiming("맹룡열파 60fps 기준 몇 프레임이야?")!;
+  assert.match(dragon,/0\.967초/);
+  assert.match(dragon,/0\.867초/);
+  assert.match(dragon,/환산/);
+  assert.match(directTiming("철량추 시전 시간")!,/2타.*미확인/);
+  for(const q of ["맹룡난무 프레임","적필 쿨 2초 기다릴까"]) assert.equal(guideTiming(q),undefined);
+  assert.match(directTiming("적룡필살 프레임")!,/가속 없음.*적룡포.*1\.51초/);
+  assert.match(directTiming("적룡포 시전시간")!,/가속 10.*굉열파.*0\.96초/);
+  assert.match(directTiming("집중 스킬별 프레임")!,/6\.31초.*조우/);
+  assert.equal(directTiming("반월섬 모션 때문에 교체할까?"),undefined);
+  const note=JSON.parse(consultPayload({...consult,question:"반월섬 강풍베기 모션 시간 비교"}).input).notes[0];
+  assert.match(note.note,/0\.683초/);
+  assert.match(note.note,/0\.600초/);
+  assert.doesNotMatch(note.note,/맹룡열파/);
+});
+test("가이드 운용은 연격 정정본과 절제 표식을 구분하고 인벤 중복 출처를 묶는다",async()=>{
+  const {knowledge,guideWaitUrl}=await import("../../src/data/glavier-knowledge.ts");
+  const notes=(question:string,grid="222",style="절정")=>material({...consult,question,grid,style}).map(x=>x.entry);
+  const correction=notes("연격 교차 선풍 맹룡 난무 순서").find(x=>x.url?.includes("791s"));
+  assert.match(correction!.note,/심공 → 맹룡열파 → 선풍참혼/);
+  assert.equal(correction!.authorGroup,knowledge.find(x=>x.url?.endsWith("/125259"))!.authorGroup);
+  assert.ok(notes("연격 적필 대기").some(x=>x.url===guideWaitUrl));
+  assert.ok(!notes("창식이 적필 대기","333").some(x=>x.url===guideWaitUrl));
+  assert.ok(notes("절제 232 표식 순환","232","절제").some(x=>x.url?.includes("QyrcDB9J2X4") && x.note.includes("연가비기")));
+  assert.ok(!notes("연격 표식").some(x=>x.url?.endsWith("347s")));
+  assert.ok(notes("운명 발동 남은 쿨").some(x=>x.url?.endsWith("318s")));
+});
+
+test("프레임 상담은 설정 공속과 스킬별 가속 보석 효과를 분리하고 제보 시간을 보정하지 않는다",async()=>{
+  const {directTiming,motionContext}=await import("../../src/data/guide-motion.ts");
+  const setup={attackSpeed:124.91,gems:[{skill:"청룡진",level:10,castSpeed:10},{skill:"반월섬",level:null}]};
+  const equipped=directTiming("청룡진 60fps 기준 몇 프레임이야?",setup)!;
+  assert.match(equipped,/공속 124\.91%.*가속 보석 청룡진 Lv\.10.*시전 속도 \+10%/);
+  assert.doesNotMatch(equipped,/반월섬|138\.91|24%/);
+  assert.match(equipped,/공속 140%·가속 보석 미장착/);
+  assert.match(equipped,/0\.600초/);
+  const absent=directTiming("청룡진 60fps 기준 몇 프레임이야?",{attackSpeed:140,gems:[]})!;
+  assert.match(absent,/공속 140%.*청룡진 미장착/);
+  assert.match(absent,/가속 착용 공속 140% 0\.600초/);
+  assert.doesNotMatch(absent,/미장착 0\.600초/);
+  assert.match(motionContext(setup,"반월섬"),/시전 속도 미확인/);
+  const payload=consultPayload({...consult,question:"청룡진 가속 보석을 빼면 몇 프레임?",setup:[motionContext(setup)]});
+  assert.match(payload.instructions,/측정 공속이나 가속 보석 조건/);
+  assert.match(payload.input,/공속 124\.91%/);
+});
+
+test("회선창 연속 회전 완주와 1회 중단을 구분하고 가속 추정치를 차단한다",async()=>{
+  const {directTiming,guideTiming}=await import("../../src/data/guide-motion.ts");
+  const result=directTiming("회선창 연속 회전 2회 기준이야?")!;
+  assert.match(result,/2회 기준/);
+  assert.match(result,/1회에서 끊은 시간은 미확인/);
+  assert.match(result,/10레벨 미만/);
+  const setup={attackSpeed:140,gems:[{skill:"회선창",level:9}],spin:{level:7,combo:false}};
+  const single=directTiming("회선창 프레임",setup)!;
+  assert.match(single,/가속 보석 회선창 Lv.9.*7레벨 기본 1회/);
+  assert.doesNotMatch(single,/81프레임|1\.350|0\.675/);
+  assert.match(directTiming("회선창 7렙 몇바퀴?")!,/기본 1회/);
+  assert.match(guideTiming("7레벨 회선창 가속 모션")!,/기본 1회/);
+  assert.match(directTiming("회선창 프레임",{...setup,spin:{level:10,combo:true}})!,/2회 기준/);
+  assert.match(result,/1\.350초/);
+  assert.doesNotMatch(result,/0\.675|1\.200/);
+  assert.match(guideTiming("회선창 1번만 돌릴 수 있잖아")!,/1회에서 끊은/);
+  assert.match(guideTiming("반월섬 프레임")!,/공속 140% 0\.600초 \/ 130% 0\.667초/);
+  assert.match(guideTiming("맹룡열파 프레임")!,/공속 140% 0\.867초 \/ 130% 0\.933초/);
+});
+
+test("연격 루메루스 4난무 영상은 기본 프리셋과 구분하고 회선창 연속 회전으로 해석하지 않는다",async()=>{
+  const {skillCost}=await import("../../src/domain/combat/skill-budget.ts");
+  const known=[14,14,14,14,10,10,10,7,4].reduce((n,level)=>n+skillCost({name:"일반 스킬",level}),0);
+  assert.equal(known,456);
+  assert.ok(known+skillCost({name:"회선창",level:7})<=480);
+  assert.ok(known+skillCost({name:"회선창",level:8})>480);
+  const sources=(question:string,grid="222")=>material({...consult,question,grid}).map(x=>x.entry);
+  const example=sources("루메 연격 4난무 회선창 가속").find(x=>x.url?.includes("0czXd3Um_RY"));
+  assert.match(example!.note,/회선창 가속 9.*최대 7레벨.*기본 1회 회전.*1회 중단/);
+  assert.ok(sources("4난무").some(x=>x.note.includes("반월섬+청룡진 / 맹룡열파+회선창")));
+  assert.ok(!sources("창식이 루메","333").some(x=>x.url===example!.url));
+});
+
+test("모션 표본은 실제 공속·트포·가속을 모두 확인하고 청룡진에 가속을 다시 곱하지 않는다",async()=>{
+  const {matchFrames,frameRows}=await import("../../src/data/cycle-frames.ts");
+  const skills=[
+    {name:"청룡진",level:10,tripods:[{name:"약점 공략"},{name:"집중 공략"},{name:"빠른 준비"}]},
+    {name:"맹룡열파",level:10,tripods:[{name:"빠른 준비"},{name:"우회 베기"},{name:"각성"}]},
+    {name:"반월섬",level:10,tripods:[{name:"약점 포착"},{name:"급소 타격"},{name:"강풍 베기"}]},
+  ];
+  const setup={attackSpeed:140,skills,gems:skills.map(({name})=>({skill:name,level:10,castSpeed:10}))};
+  assert.equal(new Set(frameRows.map(r=>r[0])).size,frameRows.length);
+  assert.deepEqual(skills.map(s=>matchFrames(setup,s.name)?.frames),[36,52,36]);
+  assert.deepEqual(skills.map(s=>matchFrames({...setup,attackSpeed:130},s.name)?.frames),[undefined,56,40]);
+  assert.deepEqual(skills.map(s=>matchFrames({...setup,gems:[]},s.name)?.frames),[undefined,58,41]);
+  assert.equal(matchFrames({...setup,attackSpeed:139.9},"맹룡열파"),undefined);
+  assert.equal(matchFrames({...setup,gems:[{skill:"청룡진",level:9}]},"청룡진"),undefined);
+  assert.equal(matchFrames({...setup,skills:skills.map(s=>({...s,level:7}))},"반월섬"),undefined);
+  assert.equal(matchFrames({...setup,skills:skills.map(s=>({...s,rune:"질풍"}))},"맹룡열파"),undefined);
+});
+
+test("연격 조우와 교차 두 턴, 소수 횟수 및 미확인 모션을 GPT 자료까지 추적",async()=>{
+  const {cycleFrameData,lumeTurns,lumeFocus,lumePair,frameBudget}=await import("../../src/data/cycle-frames.ts");
+  const {directTiming,consultFrames}=await import("../../src/data/guide-motion.ts");
+  const {createJeoljeong222SectionedEntries}=await import("../../src/domain/combat/flurry-cycle.ts");
+  const skills=[
+    {name:"반월섬",level:10,tripods:[{name:"강풍 베기"}]},
+    {name:"청룡진",level:10,tripods:[{name:"빠른 준비"}]},
+    {name:"질풍참",level:10,tripods:[{name:"신속 강화"},{name:"빠른 준비"}]},
+    {name:"선풍참혼",level:10,tripods:[{name:"통제"},{name:"신속 전진"},{name:"빠른 준비"}]},
+  ];
+  const entries=createJeoljeong222SectionedEntries(skills);
+  const setup={attackSpeed:140,skills,gems:[{skill:"청룡진",level:10,castSpeed:10}],
+    cycle:{entries,seconds:42,paired:true,target:8.5,dragonCount:5,
+      uses:[{skillName:"청룡진",count:2.5},{skillName:"적룡포",count:5}]}};
+  const result=cycleFrameData(setup)!;
+  assert.equal(result.windowFrames,2520);
+  assert.deepEqual(result.windowMotion,{missing:["적룡포"],subtotal:90,total:null});
+  assert.deepEqual(result.turns.map(t=>[t.label,t.subtotal,t.total]),[["조우",77,null],["반복 2",80,null],["반복 1",77,null]]);
+  assert.equal(result.turns.filter(t=>t.missing.includes("적룡필살")).length,1);
+  assert.equal(frameBudget(0),undefined);
+  assert.equal(frameBudget(result.effective!),"8.40초");
+  assert.equal(lumeFocus.frames,379);
+  assert.deepEqual(lumeTurns.map(t=>t.frames),[387,387,387]);
+  assert.match(lumePair,/12\.89초/);
+  const lines=consultFrames("연격 222 CPM이랑 한 사이클 시간 비교",setup);
+  assert.match(lines.join(" "),/8\.5 CPM.*7\.06초.*8\.40초/);
+  assert.deepEqual(consultFrames("각인 알려줘",setup),[]);
+  const req={...consult,style:"절정",grid:"222",question:"연격 222 CPM이랑 한 사이클 시간 비교",setup:lines};
+  assert.ok(validConsultation(req));
+  const payload=consultPayload(req);
+  assert.match(payload.input,/전체 미확정/);
+  assert.match(payload.input,/9\.31 CPM/);
+  assert.match(payload.input,/6\.31초/);
+  assert.match(payload.instructions,/가속을 재적용/);
+  assert.match(directTiming("한 사이클 몇 프레임이야?",setup)!,/반복 2.*1\.333초/);
+  const regular={...setup,cycle:{...setup.cycle,paired:false,target:undefined}};
+  assert.doesNotMatch(directTiming("사이클 프레임",regular)!,/CPM|반복 2|루메루스/);
+  assert.equal(directTiming("연격 사이클 프레임",regular),undefined);
+  assert.equal(cycleFrameData({...setup,cycle:{...setup.cycle,seconds:0}}),undefined);
+});
+
+test("전분 적룡포 간격은 반올림 전 기록, 첫 추월은 정수 횟수를 반영한 결과를 쓴다",async()=>{
+  const a=await compareDragonCpm({...comparison,report:record("21",386),fractional:false,
+    simulate:r=>({effective:Math.floor(r),dps:Math.floor(r)*1e8})});
+  assert.match(a.budget!,/7\.50초.*10\.00초.*18\.38초/);
+  assert.match(a.answer,/8\.38초 길어요/);
+  assert.doesNotMatch((await compareDragonCpm({...comparison,report:record("0",300)})).answer,/Infinity|undefined|NaN/);
+});
+
+test("상담 결과와 저장 답변의 모션 시간은 초 단위로만 표시한다",async()=>{
+  const {secondsOnly}=await import("../../src/lib/consult-time.ts");
+  const {normalizeReply}=await import("../../src/lib/glavier-consult.ts");
+  assert.equal(secondsOnly("60fps 기준 36F, 1.51초 (약 91프레임), 58F (약 0.96초)"),"0.600초, 1.51초, 약 0.96초");
+  assert.equal(secondsOnly("120~180프레임, 8.50 CPM, 140%, F1"),"2.000초~3.000초, 8.50 CPM, 140%, F1");
+  assert.equal(secondsOnly("30fps 기준 30F"),"1.000초");
+  assert.equal(normalizeReply({answer:"36프레임이에요.",picks:[],sources:[]},consult)?.answer,"0.600초예요.");
+  assert.match(consultPayload(consult).instructions,/초 단위로만/);
+});
+test("공속과 가속을 각각 환산하고 실측이나 CPM 합계로 사용하지 않는다",async()=>{
+  const {directTiming}=await import("../../src/data/guide-motion.ts");
+  const {motionSample,cycleFrameData,cycleFrameLines}=await import("../../src/data/cycle-frames.ts");
+  const setup={attackSpeed:140,gems:[],skills:[
+    {name:"청룡진",level:10,tripods:[{name:"빠른 준비"}]},
+    {name:"반월섬",level:10,tripods:[{name:"강풍 베기"}]},
+    {name:"질풍참",level:10,tripods:[{name:"신속 강화"},{name:"빠른 준비"}]},
+  ],cycle:{entries:[{skillName:"청룡진",section:"repeat-flurry"}],seconds:60,dragonCount:0,paired:false}};
+  const answer=directTiming("청룡진 가속 보석을 빼면 몇 초야?",setup)!;
+  assert.match(answer,/가속 착용 공속 140% 0\.600초.*미장착 140% 환산 약 0\.660초/);
+  assert.doesNotMatch(answer,/\d\s*(?:F|프레임|fps)/i);
+  assert.equal(cycleFrameData(setup)!.turns[0].total,null);
+  assert.match(cycleFrameLines(setup).join(" "),/환산 참고.*청룡진 약 0\.660초/);
+  const fast={...setup,gems:["질풍참","반월섬"].map(skill=>({skill,level:10,castSpeed:10}))};
+  assert.equal(motionSample(fast,"반월섬")!.estimate,undefined);
+  assert.equal(motionSample(fast,"반월섬")!.measured?.frames,36);
+  assert.equal(motionSample(fast,"질풍참")!.estimate,27/1.1);
+  const middle=motionSample({...fast,attackSpeed:138.91},"질풍참")!;
+  assert.equal(middle.measured,undefined);
+  assert.ok(Math.abs(middle.estimate!-27*140/138.91/1.1)<1e-9);
+  assert.equal(motionSample({...fast,gems:[{skill:"질풍참",level:10}]},"질풍참"),undefined);
+  assert.doesNotMatch(directTiming("적필 몇 초")!,/환산 약|미장착 140%|\dF/);
+});
+test("상담의 공속 100~140% 환산은 동일 조건 실측을 우선하고 시전속도 보석을 한 번만 사용한다",async()=>{
+  const {motionSample,motionTimeRatio,matchFrames}=await import("../../src/data/cycle-frames.ts");
+  const {directTiming,motionDelta}=await import("../../src/data/guide-motion.ts");
+  const skills=[
+    {name:"청룡진",level:10,tripods:[{name:"약점 공략"},{name:"집중 공략"},{name:"빠른 준비"}]},
+    {name:"반월섬",level:10,tripods:[{name:"약점 포착"},{name:"급소 타격"},{name:"강풍 베기"}]},
+  ];
+  const setup={attackSpeed:124.91,skills,gems:skills.map(s=>({skill:s.name,level:10,castSpeed:10}))};
+  const before=JSON.stringify(setup);
+  const sample=(attackSpeed:number,name="청룡진")=>motionSample({...setup,attackSpeed},name);
+  assert.equal(sample(140)?.measured?.frames,36);
+  assert.equal(sample(130,"반월섬")?.measured?.frames,40);
+  assert.equal(sample(140,"반월섬")?.measured?.frames,36);
+  assert.equal(sample(140,"반월섬")?.estimate,undefined);
+  assert.equal(sample(142)?.measured?.frames,36);
+  assert.equal(sample(99),undefined);
+  assert.equal(sample(NaN),undefined);
+  assert.equal(sample(125,"적룡포"),undefined);
+  assert.equal(matchFrames(setup,"청룡진"),undefined);
+  for (let i=100;i<140;i++){
+    assert.ok(Math.abs(sample(i)!.estimate!-36*140/i)<1e-8);
+    const value=(n:number)=>{const s=sample(n,"반월섬")!;return s.measured?.frames??s.estimate!;};
+    assert.ok(value(i)>value(i+1));
+  }
+  assert.equal(motionTimeRatio(100,140),1/1.4);
+  assert.equal(motionTimeRatio(140,100),1.4);
+  assert.equal(motionTimeRatio(140,150),1);
+  assert.equal(motionTimeRatio(0,100),undefined);
+  assert.match(motionDelta(138.91,128.91)!,/7\.76% 증가/);
+  assert.equal(motionDelta(138.91,138.91),undefined);
+  assert.match(directTiming("공속 100에서 140일 때 청룡진 모션",setup)!,/환산 약 0\.840초[\s\S]*실측 0\.600초[\s\S]*28\.57% 단축/);
+  assert.match(directTiming("청룡진 가속 보석을 빼면 몇 초야?",setup)!,/미장착 환산 약 0\.740초 .*가속 \+10% 환산 약 0\.672초/);
+  assert.match(directTiming("공속 130%에서 140%로 가면 반월섬 시전 시간은?",setup)!,/실측 0\.667초[\s\S]*실측 0\.600초[\s\S]*10\.00% 단축/);
+  assert.equal(directTiming("질증을 끼고 공속 130일 때 모션이랑 딜은?",setup),undefined);
+  assert.equal(JSON.stringify(setup),before);
+});
+test("상담용 환산 합계는 단독 모션 미확인 스킬을 표시하고 원래 사이클, CPM, 실측 합계를 보존한다",async()=>{
+  const {cycleFrameData,cycleFrameLines}=await import("../../src/data/cycle-frames.ts");
+  const {consultFrames}=await import("../../src/data/guide-motion.ts");
+  const setup={attackSpeed:100,gems:[{skill:"청룡진",level:10,castSpeed:10}],skills:[
+    {name:"청룡진",level:10,tripods:[{name:"빠른 준비"}]},
+  ],cycle:{entries:[{skillName:"청룡진",section:"repeat-flurry"},{skillName:"적룡포",section:"repeat-focus"}],
+    seconds:60,dragonCount:8.5,target:8.5,paired:true,
+    uses:[{skillName:"청룡진",count:2.5},{skillName:"적룡포",count:8.5}]}};
+  const before=structuredClone(setup);
+  const data=cycleFrameData(setup)!;
+  assert.deepEqual(data.windowMotion,{missing:["청룡진","적룡포"],subtotal:0,total:null});
+  assert.deepEqual(data.projected,{subtotal:126,missing:["적룡포"]});
+  assert.equal(data.effective,8.5);
+  assert.equal(data.windowFrames,3600);
+  assert.match(cycleFrameLines(setup).join("\n"),/일부 소계 약 2\.100초 · 미확인 적룡포/);
+  const raid=consultFrames("저받을 질량 증가로 바꾸면?",setup,138.91).join("\n");
+  assert.match(raid,/상담 기준 공속 138\.91%/);
+  assert.match(raid,/청룡진 약 0\.605초/);
+  assert.match(raid,/8\.50 CPM/);
+  const {directTiming}=await import("../../src/data/guide-motion.ts");
+  assert.match(directTiming("한 사이클 몇 초야?",setup)!,/환산 포함 일부 소계 약 2\.100초/);
+  assert.match(directTiming("공속 140%에서 한 사이클 시전 시간",setup)!,/요청 공속 140%[\s\S]*확인분 1\.500초/);
+  assert.deepEqual(setup,before);
+});
+
+test("세팅 진단은 특화 16P를 지키고 222와 333의 속도 목표 및 각인 대안을 분리한다",async()=>{
+  const {adviceBuild,consultChanges,buildShortlist}=await import("../../src/domain/combat/consult-build.ts");
+  const {rankFreeChanges}=await import("../../src/domain/combat/free-optimizer.ts");
+  assert.equal(adviceBuild("절정","222","연격 지금 셋팅에서 최적화 해줄수있어?"),"222");
+  assert.equal(adviceBuild("절정","222","창식이 세팅 추천"),undefined);
+  assert.equal(adviceBuild("절정","222","신속 고정 추천"),undefined);
+  assert.equal(adviceBuild("절정","222","보석 추천"),undefined);
+  for (const grid of ["222","333","113","122"]) {
+    const instruction=consultPayload({...consult,grid,question:"내 세팅 최적화"}).instructions;
+    assert.match(instruction,grid==="222"?/최소 신속/:grid==="333"?/청맹적/:grid==="113"?/우회 베기/:/추가 베기/);
+  }
+  const profile=mapCharacterResponse({apiVersion:11,
+    profile:{Stats:[{Type:"특화",Value:"1835"},{Type:"신속",Value:"577"},{Type:"기량",Value:"1179"}]},
+    arkPassive:{Stats:[{Name:"특화",Point:16},{Name:"신속",Point:5},{Name:"기량",Point:11}]},
+    engravings:{Effects:[{Name:"마나 효율 증가",Grade:"유물",Level:4,EnhanceLevel:1}]}});
+  const all=freeChanges(profile,new Set(),"절정",new Set(),{아드레날린:4});
+  assert.ok(all.some(c=>c.from==="특화"));
+  const changes=consultChanges(all,profile,"222","세팅 최적화");
+  assert.ok(!changes.some(c=>c.from==="특화"));
+  const inspect=(p:typeof profile)=>{
+    const swift=p.arkPassive.stats!.find(x=>x.name==="신속")!.level!;
+    const ad=p.engravingDetails.some(e=>e.name==="아드레날린");
+    return {attackSpeed:134+swift,moveSpeed:135+swift,dps:1000+(ad?50:0)-10*Math.abs(swift-5)};
+  };
+  const signal=new AbortController().signal;
+  const ranked=await rankFreeChanges(profile,1000,changes,p=>inspect(p).dps,signal);
+  const out=await buildShortlist("222",profile,inspect(profile),ranked.plans,ranked.singles,inspect,signal);
+  assert.equal(out.best?.dps,1050);
+  assert.equal(out.speed?.dps,1040);
+  assert.equal(out.speed?.changes.length,2);
+  assert.equal(out.book?.profile.engravingDetails[0].enhanceLevel,1);
+  assert.equal(out.hasSpeed,false);
+  assert.equal((await buildShortlist("333",profile,inspect(profile),[],[],inspect,signal)).hasSpeed,true);
+  assert.equal((await buildShortlist("122",profile,inspect(profile),[],ranked.singles,inspect,signal)).book,undefined);
+});
+
+import { checkReply } from "../../src/lib/glavier-consult.ts";
+import { fitConsultation, simulatedRequest } from "../../src/lib/consult-request.ts";
+import { fixedBookComparison } from "../../src/domain/combat/consult-allocation.ts";
+import { bookLevels, compareOpportunity, followup, statTransfer } from "../../src/domain/combat/consult-opportunity.ts";
+
+const context={
+  configured:{attackSpeed:124.91,moveSpeed:124.91},raidAssumption:"서폿 9% + 만찬 5%",
+  timing:["청룡진 가속 착용"],practice:[],candidates:["c0 속도 목표 충족"],preferences:"특화 유지",earlier:"예전 공속 120%",
+};
+const exchange={
+  ...consult,context,question:"공이속 140%를 채운 안의 딜 차이와 청룡진 가속 보석을 빼면 시전 시간은 얼마나 달라져?",
+  current:{...metrics,dps:2647771376,attackSpeed:138.91,moveSpeed:138.91,crit:2.72},
+  options:[
+    {...metrics,id:"c0",change:"아드 교체 + 신속 1P",dps:2677505494,attackSpeed:140.63,moveSpeed:140.63,crit:22.72},
+    {...metrics,id:"c1",change:"아드 교체",dps:2715679256,attackSpeed:138.91,moveSpeed:138.91,crit:22.72},
+  ],
+};
+test("상담 수치는 레이드, 실제 설정, 속도 목표, 영상 조건과 후보별 손익을 구분한다",()=>{
+  const check=(answer:string,picks=["c0","c1"])=>checkReply({answer,picks,sources:[]},exchange);
+  for(const s of [
+    "공속 140%·빠른 준비 트포 기준입니다.", "공이속 140% 세팅과 비교해요.",
+    "설정값 공속 124.91%, 현재 공이속 138.91%", "두 안의 차이는 0.382억입니다.",
+    "기존 대비 0.297억 더 높습니다.", "현재 치적 2.72% → 22.72%",
+  ])assert.ok(check(s).reply,s);
+  const result=check("현재 DPS {{current.dps}}, {{c0.dps}} ({{c0.gain}}), 공속 {{c0.attackSpeed}}. 두 안의 차이는 {{c0-c1.gap}}입니다.").reply;
+  assert.equal(result?.answer,"현재 DPS 26.478억, 26.775억 (+1.12%), 공속 140.63%. 두 안의 차이는 0.382억입니다.");
+  assert.ok(validReply(result,exchange));
+  for(const s of ["현재 공속 140%입니다.","현재 공이속 140% 세팅입니다.", "현재 치적 22.72%", "공속 140%·빠른 준비 트포 기준입니다. 현재 공속 140%입니다.",
+    "현재 DPS {{c0.dps}}","차이는 0.381억","공속 120%","현재 공속 124.91%","공속 138.91% → 147%","치적 2.72% → 99.99%",
+    "26.775억 (+2.56%)","26.775억, 공속 138.91%","DPS 0.297억"])
+    assert.equal(check(s).error,"metrics",s);
+  for(const s of ["{{c1.dps}}","{{c0-c1.gap}}","{{c0.other}}","{{current.dps}}억"])
+    assert.equal(check(s,["c0"]).error,"reference",s);
+  assert.equal(check("두 안의 차이는 0.382억",["c0"]).error,"metrics");
+  assert.equal(check("현재 DPS 26.478억").reply?.answer,"현재 DPS 26.478억");
+});
+
+test("긴 상담은 이전 기록만 줄이고 계산 재요청 시 새 후보와 근거로 교체한다",()=>{
+  const history=Array.from({length:60},(_,i)=>(i+"번")+"가".repeat(3900));
+  const setup=Array.from({length:77},(_,i)=>i+" 보석 및 스킬 DPS");
+  const req={...exchange,history,setup,catalog:Array(240).fill("목".repeat(300)),
+    context:{...context,earlier:"예전 대화".repeat(1100)}};
+  assert.ok(Buffer.byteLength(JSON.stringify(req))>CONSULT_BYTES);
+  const fitted=fitConsultation(req);
+  assert.ok(validConsultation(fitted));
+  assert.ok(Buffer.byteLength(JSON.stringify(fitted))<=CONSULT_BYTES);
+  assert.equal(fitted.history.length,60);
+  assert.match(fitted.history[0],/^0번/);
+  assert.equal(fitted.setup.at(-1),setup.at(-1));
+  assert.deepEqual(fitted.options,req.options);
+  assert.equal(fitted.history.at(-1),history.at(-1));
+  assert.equal(req.history[0].length,3902);
+  assert.equal(req.context.earlier.length,5500);
+  const again=simulatedRequest(fitted,[exchange.options[0]],["계산 도구 결과 c0"]);
+  assert.ok(validConsultation(again));
+  assert.equal(again.catalog,undefined);
+  assert.deepEqual(again.context?.candidates,["계산 도구 결과 c0"]);
+  assert.deepEqual(again.context?.timing,context.timing);
+  assert.equal(again.context?.preferences,context.preferences);
+  assert.equal(again.simulated,1);
+  for(const x of [{other:"x"},{preferences:"Bearer "+"x".repeat(25)},{retry:"other"},{configured:{attackSpeed:NaN,moveSpeed:5}}])
+    assert.ok(!validConsultation({...exchange,context:{...context,...x}}));
+});
+
+test("서버는 검증 실패 원인을 분리하고 계산기에서 문장에 넣은 수치를 다시 검증한다",async()=>{
+  const send=(answer:string,turns=60)=>handle(new Request("http://localhost/v1/glavier-consult",{
+    headers,method:"POST",body:JSON.stringify({...exchange,history:Array(turns).fill("지난 대화")})}),env,async(_,init)=>{
+      const payload=JSON.parse(String(init?.body));
+      assert.deepEqual(JSON.parse(payload.input).context,context);
+      assert.equal(JSON.parse(payload.input).history.length,60);
+      const text=JSON.stringify({answer,picks:["c0"],sources:[]});
+      return Response.json({status:"completed",output:[{type:"message",content:[{type:"output_text",text}]}]});
+    });
+  assert.equal((await send("한도 초과",61)).status,400);
+  const r=await send("현재 DPS {{current.dps}} · 변경 후 {{c0.dps}}");
+  assert.equal(r.status,200);
+  assert.equal((await r.json()).answer,"현재 DPS 26.478억 · 변경 후 26.775억");
+  for(const [s,error] of [["현재 DPS 1억","metrics"],["{{c8.dps}}","reference"],["가".repeat(15001),"answer_size"]]){
+    const bad=await send(s);
+    assert.equal(bad.status,502);
+    assert.equal((await bad.json()).error,error);
+  }
+  assert.match(consultPayload({...exchange,context:{...context,retry:"metrics"}}).instructions,/앞 답변의 계산 수치/);
+});
+
+const manaProfile=mapCharacterResponse({apiVersion:11,
+  profile:{Stats:[{Type:"기량",Value:"1179"},{Type:"치명",Value:"76"}]},
+  arkPassive:{Stats:[{Name:"기량",Point:11},{Name:"치명",Point:0}]},
+  engravings:{Effects:[{Name:"마나 효율 증가",Grade:"유물",Level:4,EnhanceLevel:7},
+    {Name:"원한",Grade:"유물",Level:4,EnhanceLevel:1}]}});
+const getChoices=(level:number)=>freeChanges(manaProfile,new Set(),"절정",new Set(),{아드레날린:level});
+test("같은 슬롯의 마효증과 아드는 장착 각인의 배치 탐색과 분리한다",()=>{
+  const q="마효증과 아드를 같은 슬롯으로 비교해 줘";
+  assert.equal(allocationScope(q),null);
+  assert.equal(allocationScope("아드랑 마효증 슬롯 비교",["마나 효율 증가","원한"]),null);
+  assert.deepEqual(allocationScope("슬롯 배치 추천",["마나 효율 증가","원한"]),[]);
+  const changes=getChoices(1);
+  const swap=fixedBookComparison(q,manaProfile,changes)!;
+  assert.equal(swap.changes.length,1);
+  assert.match(swap.changes[0].text,/마나 효율 증가 → 아드레날린 · 유물 1단계 \/ 슬롯 \+7/);
+  const edited=swap.changes[0].apply(manaProfile);
+  assert.equal(edited.engravingDetails[0].enhanceLevel,7);
+  assert.equal(edited.engravingDetails[1],manaProfile.engravingDetails[1]);
+  assert.equal(fixedBookComparison(q+" 슬롯 +1",manaProfile,changes)?.changes.length,0);
+  assert.equal(manaProfile.engravingDetails[0].name,"마나 효율 증가");
+});
+
+test("상담은 요청한 특성 이동을 먼저 계산하고 아드 5장 후속 질문에는 같은 슬롯을 재계산한다",()=>{
+  const q="원돌기저마 기량 1P를 치명으로 옮기면 얼마나 올라?";
+  const raid={meal:false,support:false};
+  const plans=(level:number,dps:number)=>getChoices(level)
+    .filter(c=>c.group==="특성" || c.book)
+    .map(c=>({changes:[c],profile:c.apply(manaProfile),dps:c.book?dps:c.points===1?101:100}))
+    .sort((a,b)=>b.dps-a.dps);
+  const result=compareOpportunity(q,manaProfile,"222",raid,plans(4,103),100,{})!;
+  assert.deepEqual(result.choices.map(c=>c.plan.dps),[101,103]);
+  assert.equal(result.choices[1].plan.changes[0].from,"마나 효율 증가");
+  const saved=parseSession(JSON.stringify({records:[{question:q,answer:"유물 4단계 가정",offline:false,current:metrics,comparison:result.topic}]}));
+  const topic=saved.records[0].comparison;
+  assert.deepEqual(topic?.raid,raid);
+  assert.equal(followup("이번엔 보석 추천해줘",topic),undefined);
+  for(const next of ["나 아드 유각 1칸 활성화인데도 그래?", "아드 5장 읽었는데?", "아드레날린 유물 1단계야", "그럼 5장 활성화인데도?", "아드 유각 한 칸이야"]){
+    const prior=followup(next,topic);
+    assert.deepEqual(prior,topic,next);
+    const levels=bookLevels(next,prior);
+    assert.deepEqual(levels,{아드레날린:1},next);
+    const again=compareOpportunity(next,manaProfile,"222",raid,plans(levels.아드레날린,99),100,levels,prior)!;
+    assert.deepEqual(again.choices.map(c=>c.plan.dps),[101,99]);
+    assert.equal(again.topic?.level,1);
+    assert.match(again.choices[1].plan.changes[0].text,/유물 1단계 \/ 슬롯 \+7/);
+    assert.match(again.notes.join(" "),/우위가 없다/);
+  }
+  assert.deepEqual(bookLevels("마효증 유물 4단계, 아드 10장 읽었어"),{"마나 효율 증가":4,아드레날린:2});
+  for(const next of ["아드 슬롯 +1","아드 1중첩","아드 5장 살까","아드 유각 5장 구매","아드 5장 가지고 있어","아드 5장 더 읽으면?","아드 유각 5장당 얼마야?"])
+    assert.deepEqual(bookLevels(next,topic),{},next);
+  for(const [question,value] of [[q+" 각인은 고정",103],[q+" 특성만",103],[q,100],[q,101]] as const){
+    const answer=compareOpportunity(question,manaProfile,"222",raid,plans(4,value),100,{});
+    assert.equal(answer?.choices.length,1,question);
+  }
+  assert.deepEqual(statTransfer("기량 2포 빼서 치명에 주면?"),{from:"기량",to:"치명",points:2});
+  assert.deepEqual(statTransfer("치명으로 기량 1P 옮기면?"),{from:"기량",to:"치명",points:1});
+  assert.equal(statTransfer("기량을 치명으로 1~3P 옮기면?"),undefined);
+  assert.equal(manaProfile.engravingDetails[0].name,"마나 효율 증가");
+});
+
+test("스킬별 DPS와 후보별 증감은 해당 스킬 이름과 부호로 검증한다",()=>{
+  const req={...exchange,setup:["적룡포 DPS 1159234567 · 사용 6.08회 · 백어택 설정 100%"],
+    context:{...context,candidates:["c1 스킬 DPS 증감 상위 2개 유성강천 +49,000,555 · 적룡포 -19,893,541"]}};
+  const check=(answer:string,picks=["c1"])=>validReply({answer,picks,sources:[]},req);
+  for (const text of ["적룡포 DPS는 11.592억","적룡포 DPS 1,159,234,567","유성강천 +0.490억","적룡포 -19,893,541"])
+    assert.ok(check(text),text);
+  for (const text of ["현재 DPS 11.592억","유성강천 DPS 1,159,234,567","적룡포 +0.490억","적룡포 +19,893,541"])
+    assert.ok(!check(text),text);
+  assert.ok(!check("유성강천 +49,000,555",["c0"]));
+});
+
+test("각인 및 특성의 CPM 질문은 타 프리셋 추월표와 구분하고 짧은 후속 질문도 이어간다",()=>{
+  const first="저받 대신 질증이면 최소 CPM이 몇부터야?";
+  assert.equal(onlyCpmQuestion(first),false);
+  assert.equal(wantsCpmCheck(first,true),false);
+  assert.equal(wantsCpmCheck("기량 대신 신속, 실전에서는 어때?",false),false);
+  assert.equal(wantsCpmCheck("창식이와 적기 대비 최소 CPM",false),true);
+  assert.equal(settingCpmQuestion("창식이와 적기를 넘는 최소 CPM?",first),undefined);
+  assert.equal(settingCpmQuestion("저받이랑 질증 딜 차이"),undefined);
+  assert.equal(settingCpmQuestion("그럼 8.3이면?"),undefined);
+  assert.equal(settingCpmQuestion("그럼 8.3이면?",first)?.after,8.3);
+  assert.equal(settingCpmQuestion("그럼 8.3이면?",first)?.context,first);
+  assert.equal(settingCpmQuestion("저받 대신 질증 11 CPM")?.invalid,true);
+  assert.equal(settingCpmQuestion("저받 대신 질증 -1 CPM")?.invalid,true);
+  assert.equal(settingCpmQuestion("저받 대신 질증 CPM 8.355")?.invalid,true);
+  assert.equal(settingCpmQuestion("저받 대신 질증 CPM 8.35")?.after,8.35);
+  assert.equal(settingCpmQuestion("마효증 대신 아드 유물 1단계면 최소 CPM?")?.after,undefined);
+  assert.equal(settingCpmQuestion("저받 대신 질증, 아드 3중첩일 때 최소 CPM?"),undefined);
+  const stat=settingCpmQuestion("기량 1P를 신속으로 옮기면 CPM이 8.5에서 8.7로 올라도 손해야?")!;
+  assert.deepEqual(stat.transfer,{from:"기량",to:"신속",points:1});
+  assert.deepEqual([stat.before,stat.after],[8.5,8.7]);
+  const restored=parseSession(JSON.stringify({records:[{question:"그럼 8.3이면?",cpmQuestion:first,answer:"기존 유지",current:metrics}]}));
+  assert.equal(restored.records[0].cpmQuestion,first);
+});
+test("유각·슬롯 숫자는 CPM에서 제외하고 후속 비교에서도 명시한 기존 CPM을 유지한다",()=>{
+  const changes=getChoices(1);
+  const book="마효증 대신 아드 유각 1이면 최소 CPM?";
+  assert.equal(settingCpmQuestion(book)?.after,undefined);
+  const slot=settingCpmQuestion("마효증 대신 아드 슬롯 +7이면 CPM 손익분기?")!;
+  assert.equal(slot.after,undefined);
+  assert.equal(settingAlternatives(slot,changes,manaProfile).length,1);
+  assert.equal(settingAlternatives({...slot,slotLevel:1},changes,manaProfile).length,0);
+  const previous="저받 대신 질증, 적룡포 CPM이 8.2에서 8.0으로 떨어지면?";
+  const next=settingCpmQuestion("그럼 8.3이면?",previous)!;
+  assert.deepEqual([next.before,next.after],[8.2,8.3]);
+  assert.equal(settingCpmQuestion("그럼 8.3이면?","저받 대신 질증 아드 3중첩일 때 최소 CPM?"),undefined);
+});
+test("CPM 변경안은 기존 슬롯과 각인서 단계를 보존하고 다른 교체를 끼워 넣지 않는다",()=>{
+  const changes=getChoices(1);
+  const swap=settingCpmQuestion("마효증 대신 아드 유물 1단계면 최소 CPM?")!;
+  const [steps]=settingAlternatives(swap,changes);
+  assert.equal(steps.length,1);
+  assert.equal(steps[0].from,"마나 효율 증가");
+  assert.match(steps[0].text,/유물 1단계 \/ 슬롯 \+7/);
+  assert.equal(settingAlternatives(swap,changes.filter(c=>c.from!=="마나 효율 증가")).length,0);
+  const both=settingCpmQuestion("마효증 대신 아드로 바꾸고 기량 1P 치명으로 옮기면 몇 CPM부터 이득?")!;
+  const plans=settingAlternatives(both,changes);
+  assert.deepEqual(plans.map(items=>items.map(c=>c.group)),[["특성","각인"]]);
+  assert.equal(settingAlternatives(both,changes.filter(c=>!c.book)).length,0);
+  const stat=settingCpmQuestion("기량 2P 치명으로 옮기면 최소 CPM?")!;
+  assert.equal(settingAlternatives(stat,changes)[0][0].points,2);
+});
+test("변경안의 첫 추월은 동률을 넘긴 0.01 CPM 단위로 찾고, 질증 8.30은 별도로 다시 계산한다",async()=>{
+  const signal=new AbortController().signal;
+  const base={target:8.5,fractional:true,simulate:(rate:number)=>({effective:rate,dps:rate===8.5?2715679256:1})};
+  const run={...base,simulate:(rate:number)=>({effective:rate,dps:rate===8.3?2702600000:rate<=8.34?2715679256:2716000000})};
+  const query=settingCpmQuestion("저받 대신 질증, 8.5에서 8.3 CPM이면?")!;
+  const output=await settingAnswer(query,base,[{label:"질증",run}],signal);
+  assert.match(output,/8\.30 CPM.*기존 세팅이 유리/);
+  assert.match(output,/27\.026억 \(-0\.48%\).*첫 추월 8\.35 CPM/);
+  assert.match(output,/8\.50 CPM → 27\.157억/);
+  assert.doesNotMatch(output,/창식이|적기 113/);
+  assert.equal(base.target,8.5);
+  const jump={...base,simulate:(rate:number)=>({effective:rate,dps:rate===4.32?101:99})};
+  assert.deepEqual(await settingThreshold(jump,100,signal),{first:4.32,effective:4.32,dip:true,label:"첫 추월 4.32 CPM · 이후 다시 동률 또는 하락하는 구간 있음"});
+  assert.equal((await settingThreshold(jump,102,signal))?.first,undefined);
+  assert.equal(await settingThreshold({...jump,simulate:()=>null},100,signal),undefined);
+  await assert.rejects(settingThreshold(run,100,AbortSignal.abort()),{name:"AbortError"});
+});
+test("정수 횟수 모드에서 변경안별 쿨타임을 반영한 실제 CPM을 목표와 함께 표시한다",async()=>{
+  const signal=new AbortController().signal;
+  const run={target:8.5,fractional:false,simulate:(rate:number)=>({effective:Math.floor(rate/2)*2,dps:Math.floor(rate/2)*1e8})};
+  const original={...run,simulate:(rate:number)=>({effective:rate,dps:3.99e8})};
+  const query=settingCpmQuestion("저받 대신 질증 8.3 CPM이면?")!;
+  const text=await settingAnswer(query,original,[{label:"질량 증가",run:{...run,simulate:(rate)=>rate<2 ? {effective:2,dps:1e8}:run.simulate(rate)}}],signal);
+  assert.match(text,/8\.30 CPM \(적용 8\.00\)/);
+  assert.match(text,/첫 추월 8\.00 CPM/);
+  assert.match(text,/완료한 반복만/);
+});
+test("아드 보너스와 최종 치적을 구분하고 극소 손익의 자릿수를 카드와 맞춘다",()=>{
+  const input={...exchange,current:{...exchange.options[1]},setup:["각인 저주받은 인형 유물4 슬롯+7, 아드레날린 유물4 슬롯+1"],
+    options:[{...exchange.options[0],id:"c0",dps:2715808328,crit:2.72,change:"아드레날린 → 질량 증가"}]};
+  const check=(answer:string)=>checkReply({answer,picks:["c0"],sources:[]},input);
+  assert.ok(check("아드는 6중첩에 도달해야 치적 20% 보너스가 활성화돼요.").reply);
+  assert.equal(check("아드 6중첩 치적 19% 보너스").error,"metrics");
+  assert.equal(check("현재 치적 20%").error,"metrics");
+  assert.equal(check("아드 6중첩 최종 치적 20%").error,"metrics");
+  assert.equal(check("치적 20% 보너스").error,"metrics");
+  assert.equal(check("질증 교체 {{c0.gain}}").reply?.answer,"질증 교체 +0.005%");
+  const level1={...input,setup:["각인 아드레날린 유물1 슬롯+1"]};
+  assert.equal(checkReply({answer:"아드 최대 중첩 치적 20% 보너스",picks:[],sources:[]},level1).error,"metrics");
+  assert.ok(checkReply({answer:"아드 최대 중첩 치적 15.5% 보너스",picks:[],sources:[]},level1).reply);
+});
+test("한 사이클 질문은 현재 조건의 초 단위 결론을 먼저 제시하고 다른 영상과 분리한다", async()=>{
+  const {directTiming}=await import("../../src/data/guide-motion.ts");
+  const setup={attackSpeed:124.91,gems:[],cycle:{seconds:42.93,target:8.5,dragonCount:6.08175,paired:true,
+    uses:[{skillName:"적룡포",count:6.08175}],entries:[{skillName:"적룡포",section:"repeat-focus"}]}};
+  const answer=directTiming("한 사이클 몇 초야?",setup)!;
+  assert.match(answer,/^\*\*적룡포 한 턴 평균 7\.06초/);
+  assert.match(answer,/전체 구간 42\.93초/);
+  assert.doesNotMatch(answer,/루메루스|프레임|9\.31 CPM/);
+  assert.match(directTiming("한 사이클 시간 자세히",setup)!,/루메루스/);
 });

@@ -1,4 +1,5 @@
 "use client";
+import {siteName} from "../../lib/site";
 
 import {useEffect,useRef,useState} from "react";
 import {phases,comboKinds,buildKinds,type BuildRow,type Phase} from "../../lib/build-usage";
@@ -110,7 +111,7 @@ export default function Dashboard(){
         form.reset();
         void load(token);
       }}>
-        <small>창술사 DPS 계산기</small>
+        <small>{siteName}</small>
         <h1>운영 통계</h1>
         {mobile && (
           <section className="pair-device">
@@ -156,7 +157,7 @@ export default function Dashboard(){
     <main className="usage-admin">
       <header>
         <div>
-          <small>창술사 DPS 계산기</small>
+          <small>{siteName}</small>
           <h1>운영 통계</h1>
         </div>
         <div>

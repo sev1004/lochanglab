@@ -1,15 +1,22 @@
 import {useEffect,useRef,useState} from "react";
 import {GLAVIER_SKILL_TRIPODS} from "../data/generated/glavier-skill-data";
 import {hyperTripods} from "../domain/skill/glavier-skill-catalog";
-import {cpm,reportSeconds,validReport,type ReportData,type ReportLine} from "../lib/combat-report";
+import {cooldownKey,reportCooldowns,type Rival} from "../domain/combat/preset-cooldown";
+import {presetNames} from "../lib/consult-preset";
+import {cpm,reportSeconds,validReport,type ReportBuild,type ReportData,type ReportLine} from "../lib/combat-report";
 
 const names=[...new Set([...Object.keys(GLAVIER_SKILL_TRIPODS),...Object.keys(hyperTripods),"연가창식: 은하비섬창","연가창식: 은하유성탄","연가창식: 적룡질풍격","연가창식: 마룡합일섬"])];
 export type ConsultDraft={
   question?:string;
-  report?:{rows:ReportLine[];time:string;review:number[];open:boolean;status:string};
+  report?:{build:ReportBuild;rows:ReportLine[];time:string;review:number[];open:boolean;status:string};
 };
 export type ReportControl={
   draft:ConsultDraft;
+  build:ReportBuild;
+  applyCooldowns:(code:Rival,skills:Record<string,string>)=>void;
+  checkTurn?:import("../domain/combat/consult-wait").TurnCheck;
+  sampleSettingCpm?:import("../domain/combat/consult-setting-cpm").SettingSampler;
+  checkDragonCpm?:import("../domain/combat/consult-cpm").CpmCheck;
   effective?:number;
   data?:ReportData;
   attach:(data?:ReportData)=>void;
@@ -19,9 +26,9 @@ export type ReportControl={
 export function CombatReport({control,disabled}:{control:ReportControl;disabled:boolean}){
   const draft=control.draft;
   const [form,setForm]=useState(()=>draft.report??{
-    rows:control.data?.rows??[],time:control.data?.seconds.toString()??"",review:[] as number[],open:false,status:"",
+    build:control.data?.build??control.build,rows:control.data?.rows??[],time:control.data?.seconds.toString()??"",review:[] as number[],open:false,status:"",
   });
-  const {rows,time,review,status}=form;
+  const {build,rows,time,review,status}=form;
   const [loading,load]=useState(false);
   const task=useRef<AbortController|null>(null);
   useEffect(()=>()=>task.current?.abort(),[]);
@@ -31,7 +38,10 @@ export function CombatReport({control,disabled}:{control:ReportControl;disabled:
   const dragon=rows.find(r=>r.name==="적룡포");
   const canApply=!!dragon && validReport([dragon],names) &&
     rows.filter(row=>row.name==="적룡포").length===1 && !review.includes(rows.indexOf(dragon));
-  const rate=dragon ? cpm(dragon.uses,seconds) : null;
+  const rate=dragon && build==="222" ? cpm(dragon.uses,seconds) : null;
+  const code=cooldownKey(build);
+  const rates=reportCooldowns({seconds,rows,build},code);
+  const size=Object.keys(rates).length;
   function updateForm(patch:Partial<typeof form>){
     const next={...(draft.report??form),...patch};
     draft.report=next;
@@ -68,11 +78,19 @@ export function CombatReport({control,disabled}:{control:ReportControl;disabled:
           if(file)void scan(file);
         }}/>
         <small role="status">{loading?"기기에서 표를 읽고 있어요. 처음에는 인식 자료를 내려받습니다.":status}</small>
+        <label>전분 세팅
+          <select aria-label="전분 세팅" value={build} onChange={e=>change({build:e.target.value as ReportBuild})}>
+            {(["222","333","113","122","절제","기타"] as const).map(key=>(
+              <option key={key} value={key}>{key==="절제"||key==="기타"?key:presetNames[key]}</option>
+            ))}
+          </select>
+        </label>
+        {build!==control.build && <small>현재 세팅과 다른 기록이에요. 선택한 세팅에만 연결돼요.</small>}
         <label>전투 시간
           <input placeholder="분:초 또는 초" value={time} onChange={e=>change({time:e.target.value})}/>
         </label>
         {rows.length>0 && (
-          <div className="log-table" data-ui-width-group="전분 기록">
+          <div className="log-table" data-ui-width-group={rows.length>1 ? "전분 기록" : undefined}>
             <div className="log-head"><span>스킬</span><span>횟수</span><span>백 %</span><span>쿨 %</span><span>CPM</span><span/></div>
             {rows.map((row,i)=>{
               function update(key:keyof ReportLine,value:string){
@@ -128,13 +146,24 @@ export function CombatReport({control,disabled}:{control:ReportControl;disabled:
               {control.current===rate?"현재 목표":rate<1||rate>10?"적용 범위 1~10 초과":"사이클에 반영"} · {rate} CPM
             </button>
           )}
+          {code!=="other" && size>0 && (
+            <button type="button" disabled={!ok} onClick={()=>{
+              updateForm({status:presetNames[code]+"에 "+size+"개 스킬 쿨 활용률을 적용했어요."});
+              control.applyCooldowns(code,rates);
+            }}>
+              {presetNames[code]} 쿨 적용 · {size}개
+            </button>
+          )}
           <button type="button" disabled={!ok} onClick={()=>{
             updateForm({status:""});
-            control.attach(control.data?undefined:{seconds,rows});
+            control.attach(control.data?undefined:{build,seconds,rows});
           }}>
             {control.data?"상담 첨부 해제":"확인 후 상담에 첨부"}
           </button>
         </div>
+        {code!=="other" && (
+          <small>상담에 첨부하면 해당 세팅의 쿨 %를 우선 사용해요. 빈칸은 기존 값을 유지해요. 쿨 적용을 누르면 계산기에도 저장돼요.</small>
+        )}
         {control.data && <small>다음 질문부터 첨부됩니다. 첨부만으로 계산기 설정이 바뀌지 않습니다.</small>}
       </fieldset>
     </details>

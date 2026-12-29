@@ -106,7 +106,7 @@ export function FreeOptimizer({ report,consultOnly,openConsult,starterPreview,pr
         inspect={inspect}
         ranking={ranking}
         constraints={JSON.stringify([books,[...owned],limitSwiftness,base])}
-        candidates={() => freeChanges(profile,activeNames,style,owned,books)}
+        candidates={levels => freeChanges(profile,activeNames,style,owned,{...books,...levels})}
         apply={preview}
         undo={last?.after === profile ? () => {apply(last.before);setLast(undefined);} : undefined}
       /> : <>

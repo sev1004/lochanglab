@@ -3347,6 +3347,40 @@ test("절제에서 전환하며 생성한 222 코어는 기존 연격 스냅샷�
   assert.ok(result.priority.includes("적룡포"));
 });
 
+test("절제 조회본에 집중 스킬이 없어도 절정 프리셋의 레벨과 열린 트포를 모두 채운다",async()=>{
+  const {applyPinnacleBuild}=await import("../../src/domain/combat/pinnacle-apply.ts");
+  const {changeCombatStyle}=await import("../../src/domain/combat/part-two-style.ts");
+  const {GLAVIER_SKILL_TRIPODS}=await import("../../src/data/generated/glavier-skill-data.ts");
+  const p=pinnacleFixture();
+  p.skills=mapCharacterResponse({apiVersion:11,skills:["반월섬","맹룡열파","청룡진","회선창","선풍참혼","철량추"]
+    .map(Name=>({Name,Level:14}))}).skills;
+  const input=changeCombatStyle(changeCombatStyle(p,"절제"),"절정");
+  const before=structuredClone(input);
+  for(const code of ["222","333","113","122"] as const) {
+    for(const mode of (code==="222"?["auto","basic","four","iron"] as const:["auto"] as const)){
+      const plan=applyPinnacleBuild(input,p.gems,code,()=>true,undefined,mode,true)!;
+      const active=plan.profile.skills.filter(s=>plan.priority.includes(s.name));
+      assert.equal(active.length,plan.priority.length);
+      assert.equal(spentPoints(active),code==="222"?(mode==="iron"?432:452):468);
+      for(const skill of active){
+        assert.equal(skill.level,code==="222"
+          ? ["적룡포","사두룡격","유성강천","굉열파"].includes(skill.name)?14:["회선창","질풍참"].includes(skill.name)?7:10
+          : skill.name==="반월섬"?12:skill.name==="청룡진"?10:14);
+        GLAVIER_SKILL_TRIPODS[skill.name].forEach((tier,i)=>{
+          const t=skill.tripods[i].name;
+          if(skill.level>=[4,7,10][i])assert.ok(tier.includes(t),skill.name+" "+t);
+          else assert.equal(t,"없음");
+        });
+      }
+      assert.deepEqual(active.find(s=>s.name==="굉열파")?.tripods.map(t=>t.name),["재빠른 손놀림","파괴하는 창","공파섬"]);
+      assert.deepEqual(plan.profile.skills.find(s=>s.name==="적룡필살")?.tripods.map(t=>t.name),["관통 필살"]);
+      assert.deepEqual(input,before);
+    }
+  }
+  const direct=applyPinnacleBuild(input,p.gems,"222",()=>true)!;
+  assert.equal(spentPoints(direct.profile.skills.filter(s=>direct.priority.includes(s.name))),452);
+});
+
 test("연격 세부 프리셋은 장비와 특성, 보석 수량을 유지하고 구성을 교체한다", async () => {
   const {applyPinnacleBuild} = await import("../../src/domain/combat/pinnacle-apply.ts");
   const original = pinnacleFixture();

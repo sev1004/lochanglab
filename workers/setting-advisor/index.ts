@@ -1,7 +1,7 @@
 import { usageRoute, type UsageEnv } from "./usage.ts";
 export { UsageStats } from "./usage.ts";
-import { ADVISOR_MODEL, CONSULT_BYTES, validScenarios, consultPayload, validConsultation, normalizeReply } from "../../src/lib/glavier-consult.ts";
-import { flurryRows, gaugeReferenceRow, motionChanges } from "../../src/data/flurry-gauge.ts";
+import { ADVISOR_MODEL, CONSULT_BYTES, validScenarios, consultPayload, validConsultation, checkReply } from "../../src/lib/glavier-consult.ts";
+import { flurryRows, gaugeReferenceRow, motionChanges, motionReference } from "../../src/data/flurry-gauge.ts";
 import {
   validRequest, validAdvice, questions, cautions, evidence, type AdviceRequest,
 } from "../../src/lib/setting-advisor.ts";
@@ -56,7 +56,7 @@ const instructions = [
   "reasons는 한두 문장 배열이다. 한 문장당 한글과 띄어쓰기, 마침표, 쉼표만 쓰고 숫자, 기호, 순위, 링크, 마크다운은 쓰지 않는다. 각 문장 백 자 이하.",
   "dps는 기대 DPS, crit는 치적, critDamage는 치피, seconds는 주기, skillDelta는 해당 스킬의 기존 대비 DPS 차이다.",
   "noSupport는 서포터 해제시, noStacks는 아드레날린 중첩 제거시 재계산한 DPS다. null이면 해당 조건을 언급하지 않는다.",
-  "flurry의 seconds는 참고표 기준 일 회 모션 시간이다. gain이 있으면 절제 보너스를 제거하고 특화를 반영한 일 회 게이지 회복 퍼센트다. 게이지 비교는 일 회 수급량만 사용한다. 초당 수급이나 반복 사용 횟수로 환산하지 않는다.",
+  "flurry의 seconds는 참고표 기준 일 회 모션 시간이다. condition은 참고표 측정 조건이다. 현재 세팅의 프레임이나 실전 시간 차이로 환산하지 않는다. gain이 있으면 절제 보너스를 제거하고 특화를 반영한 일 회 게이지 회복 퍼센트다. 게이지 비교는 일 회 수급량만 사용한다. 초당 수급이나 반복 사용 횟수로 환산하지 않는다.",
   "motionDeltaMs가 있으면 추천 이유에 반영한다. 양수는 긴 모션 탓에 이동하는 보스에게 전타를 맞히기 어려워 비추천할 조건을, 음수는 간결한 모션으로 적중과 후속 행동이 쉬워지는 장점을 설명한다. 시간 차이는 화면에 별도 표시된다.",
   "맹룡열파의 추가 베기, 우회 베기, 정교한 베기는 입력 시점부터 같은 쿨타임이 돈다. 모션 차이로 쿨타임, 사용 횟수, 사이클 주기, DPS, 순위가 변한다고 해석하지 않는다. 표에 없는 조건과 게이지 충족 여부를 추측하지 않는다.",
   "모든 각인 교체는 기존 슬롯 강화 레벨을 유지한다. 슬롯 수나 강화 단계가 변했다는 서술은 금지한다. skillDelta는 점유율이 아닌 절대 피해 변화다.",
@@ -68,10 +68,11 @@ function withGauge({ gauge, ...plan }: AdviceRequest["current"], before: number[
   if (!gauge) return plan;
   const changes = motionChanges(before, gauge.rows);
   const flurry = gauge.rows.map(i => {
-    const [skill, tripods, , seconds] = flurryRows[i];
+    const [skill, tripods] = flurryRows[i];
+    const {seconds,condition}=motionReference(i);
     const motionDeltaMs = changes.find(m => m.skill === skill)?.deltaMs;
     const gain = gauge.bonus == null ? undefined : +gaugeReferenceRow(i, gauge.bonus).gain.toFixed(4);
-    return {skill, tripods, seconds, gain, motionDeltaMs};
+    return {skill, tripods, seconds:+seconds.toFixed(3), condition, gain, motionDeltaMs};
   });
   return {...plan, flurry};
 }
@@ -235,8 +236,8 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
     if (result.status !== "completed" || !part?.text) return fail(502,"invalid");
     const advice: unknown = JSON.parse(part.text);
     if(chat && validConsultation(data)){
-      const reply=normalizeReply(advice,data);
-      return reply ? Response.json(reply,{headers}) : fail(502,"invalid");
+      const checked=checkReply(advice,data);
+      return checked.reply ? Response.json(checked.reply,{headers}) : fail(502,data.context ? checked.error : "invalid");
     }
     const accepted = !chat && validRequest(data) && validAdvice(advice,data);
     return accepted ? Response.json(advice,{headers}) : fail(502,"invalid");
