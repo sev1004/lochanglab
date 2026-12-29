@@ -4,7 +4,8 @@ import {consultCellDelta, consultDeltas, consultTableAt} from "../lib/consult-ta
 import {secondsOnly} from "../lib/consult-time";
 import {CombatReport,type ReportControl} from "./combat-report";
 import {reportLines} from "../lib/combat-report";
-import {requestedPreset,presetNames} from "../lib/consult-preset";
+import {isControlPreset} from "../domain/combat/part-two-grid";
+import {controlPresetContext,requestedPreset,presetNames} from "../lib/consult-preset";
 import {flurryLabels,type FlurryMode} from "../domain/combat/flurry-cycle";
 import type {StarterCode} from "../domain/combat/pinnacle-apply";
 import { trackUsage } from "../lib/usage";
@@ -169,6 +170,7 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
         support ? "연결 "+support.job+" "+Object.entries(support.enabled).filter(([,on])=>on).map(([key])=>
           key+" "+(support.uptime?.[key as keyof typeof support.enabled]??100)+"%").join(", ") : "서포터 미연결",
         ...profile.skills.filter(s=>activeNames.has(s.name)).map(s=>s.name+" Lv."+s.level+" "+s.tripods.map(t=>t.name).join(" / ")),
+        ...controlPresetContext(text,style,base.grid),
         ...(base.context??[]),
       ];
       return setup.flatMap(s=>redact(s.trim()).match(/[\s\S]{1,350}/gu)??[]);
@@ -182,8 +184,8 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
       // planner edit cannot encode that split. Keep the question for the explanation.
       const split=statOptions(text);
       const transferScope=/신속/.test(text) && /치명(?!타)/.test(text) ? "explicit" : undefined;
-      const explicitPreset=requestedPreset(prompt);
-      if(!split && shortcut===undefined && explicitPreset?.code!=="232" && host && style){
+      const explicitPreset=requestedPreset(prompt,style);
+      if(!split && shortcut===undefined && !(explicitPreset && isControlPreset(explicitPreset.code)) && host && style){
         status("질문과 앞선 대화를 읽고 필요한 계산을 확인하고 있어요…");
         const seed=inspect(profile);
         if(seed?.dps){
@@ -211,13 +213,15 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
       const consumables=split ? undefined : foodRequest(text,analysis);
       const local=!analysis && !scenarios;
       const action=analysis?.action;
-      const preset=analysis?.preset ? {
+      // The server's numbered preset actions currently describe 절정 builds only.
+      const pinnacleAction=(!text.includes("절제") && style!=="절제") || /연격|창식|절정|적기/.test(text);
+      const preset=pinnacleAction && analysis?.preset ? {
         code:analysis.preset.slice(0,3) as StarterCode,
         mode:(analysis.preset.split("-")[1]??"auto") as FlurryMode,
       }:local?explicitPreset:undefined;
       if(!split && preset && !consumables){
         const {code,mode}=preset;
-        offer({title:presetNames[code]+(mode==="auto"?"":" · "+flurryLabels[mode]),target:code==="232"?"절제":"절정",
+        offer({title:presetNames[code]+(mode==="auto"?"":" · "+flurryLabels[mode]),target:isControlPreset(code)?"절제":"절정",
           preview:starterPreview(code,mode),source:profile});
         edit("");
         return;

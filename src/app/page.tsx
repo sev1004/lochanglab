@@ -29,7 +29,7 @@ import { resolveSetting } from "@/lib/share-setting";
 import { pointMoves, gemUpgrades } from "@/domain/combat/upgrade-options";
 import { applyPinnacleBuild, type StarterCode } from "@/domain/combat/pinnacle-apply";
 import { applyControlBuild } from "@/domain/combat/control-apply";
-import { combatPresets } from "@/domain/combat/part-two-grid";
+import { combatPresets, controlPresets, isControlPreset, starterForGrid } from "@/domain/combat/part-two-grid";
 import { FreeOptimizer } from "./free-optimizer";
 import { SettingComparison } from "./setting-comparison";
 import { railKey, BattleEditor, GrowthEditor, ResultRail, PinnaclePicker, CycleReport, CycleSummary } from "./battle-editor";
@@ -445,7 +445,14 @@ const manaJeoljeongSectionedEntries = createJeoljeongSections(
   manaJeoljeongFocusRound,
 );
 
-const jeolje222CountCycleEntries = [
+const control333Entries = Object.entries({
+  연가비기: 12, 맹룡난무: 4, 반월섬: 12, 선풍참혼: 23,
+  맹룡열파: 11, 연환섬: 23, 이연격: 12, 공의연무: 12,
+}).map(([skillName, useCount]) => ({
+  skillName, useCount, azureDragon: false, yeongaSimGong: false,
+}));
+
+const controlCountCycleEntries = [
   {
     skillName: "연가비기",
     azureDragon: false,
@@ -504,10 +511,10 @@ function createCyclePresets(
   availableSkills: readonly SkillProfile[] = [],
 ): CyclePreset[] {
   if (classEngraving === "절제") {
-    return ["222", "232"].map((presetShorthand) => ({
+    return controlPresets.map(({grid: presetShorthand}) => ({
       id: `jeolje-${presetShorthand}-count`,
       label: `절제 ${presetShorthand} 기본 사이클 (횟수 방식)`,
-      entries: jeolje222CountCycleEntries,
+      entries: presetShorthand === "333" ? control333Entries : controlCountCycleEntries,
       guidanceSeconds: 123,
       builderMode: "count" as const,
     }));
@@ -2574,7 +2581,8 @@ export default function Home() {
     return raidNote;
   }
   function scoreControlPreset(candidate: CharacterProfile, inventory: GemProfile[], roster: SkillProfile[]) {
-    const preset = createCyclePresets("절제","232",false,false).find(p => p.id === "jeolje-232-count");
+    const grid = candidate.arkGrid.shorthand;
+    const preset = createCyclePresets("절제",grid,false,false).find(p => p.id === `jeolje-${grid}-count`);
     if (!preset?.guidanceSeconds) return null;
     const snapshot = buildUnifiedCombatSnapshot(
       candidate, avatarGrades, stoneEffects, inventory, supportRageBuff,
@@ -3406,8 +3414,8 @@ export default function Home() {
     // Consecutive previews share one inventory. A manual edit starts a new series.
     const source = appliedStarter?.after === character && appliedStarter.afterGems === gems
       ? appliedStarter.source : before;
-    if (code === "232") {
-      const result = applyControlBuild(source.character, source.gems);
+    if (isControlPreset(code)) {
+      const result = applyControlBuild(source.character, source.gems, code);
       if (!result) return;
       const active = result.profile.skills.filter(s => result.priority.includes(s.name));
       return { before, source, result, active };
@@ -3557,10 +3565,10 @@ export default function Home() {
     setCharacter(result.profile);
     setGems(result.gems);
     setVisibleSkillIds(active.map(s => s.id));
-    selectName(code === "232" ? "반월섬" : "적룡포");
-    if (code !== "232") trackUsage(code);
+    selectName(isControlPreset(code) ? "반월섬" : "적룡포");
+    if (!isControlPreset(code)) trackUsage(code);
     setAppliedStarter({ before, source, after: result.profile, afterGems: result.gems,
-      report: [(mode === "auto" ? code : flurryLabels[mode].split(" · ")[0]) + " 적용됨", ...result.notes].join(" · ") });
+      report: [(mode === "auto" ? presetNames[code] : flurryLabels[mode].split(" · ")[0]) + " 적용됨", ...result.notes].join(" · ") });
   }
   function preview(p: CharacterProfile, inventory = gems) {
     return inspectFreeSetting(p,inventory)?.dps ?? null;
@@ -3574,15 +3582,15 @@ export default function Home() {
       label, dps: preview(character,inventory), apply: () => setGems(inventory),
     }));
     const rows: OptionRow[] = [];
-    for (const {code,label} of combatPresets) {
+    for (const {code} of combatPresets) {
       await new Promise(resolve => setTimeout(resolve,0));
       const plan = prepareStarter(code);
       const valid = plan && spentPoints(plan.active) <= MAX_SKILL_POINTS;
       rows.push({
         notes:presetTradeoffs[code],
         label: code==="222" ? "연격 222 · 목표 "+target222.toFixed(2)+" CPM" :
-          label + " " + code,
-        dps: !valid ? null : code === "232" ? scoreControlPreset(plan.result.profile,plan.result.gems,plan.active) :
+          presetNames[code],
+        dps: !valid ? null : isControlPreset(code) ? scoreControlPreset(plan.result.profile,plan.result.gems,plan.active) :
           scorePinnaclePreset(plan.result.profile,plan.result.gems,plan.active)?.dps ?? null,
         apply: () => chooseStarter(code),
       });
@@ -4076,8 +4084,7 @@ export default function Home() {
                       {classEngraving && (
                         <PinnaclePicker
                           profile={character}
-                          starter={classEngraving === "절제" ? (arkGridShorthand === "232" ? "232" : null) :
-                            (arkGridShorthand === "232" ? null : arkGridShorthand)}
+                          starter={starterForGrid(classEngraving,arkGridShorthand)}
                           chooseStarter={chooseStarter}
                           compare={() => toolRef.current?.("프리셋 비교")}
                           applied={appliedStarter?.after === character && appliedStarter.afterGems === gems ? {
@@ -4162,7 +4169,7 @@ export default function Home() {
                             return {
                               skills:active.filter(s=>s.level>=7 || FIXED_LEVEL_ONE_SKILLS.has(s.name)).map(s=>s.name+" "+s.level).join(" · "),
                               gems:result.gems.length,
-                              notes:[...result.notes],
+                              notes:[...(isControlPreset(code) ? [presetTradeoffs[code][0]] : []),...result.notes],
                               apply:()=>{chooseStarter(code,mode);setScreen("전투 세팅");},
                             };
                           }}

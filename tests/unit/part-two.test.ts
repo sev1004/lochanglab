@@ -2819,6 +2819,50 @@ test("절제 232는 공유본의 스킬과 트포를 채우고 보유 자원만 
   assert.equal(applyControlBuild({...current,arkGrid:{...current.arkGrid,cores:[]}},inventory),null);
 });
 
+test("절제 112와 맹난 최판·출수 작열 222는 절정 프리셋과 구분된다",async()=>{
+  const {applyControlBuild}=await import("../../src/domain/combat/control-apply.ts");
+  const {starterForGrid,controlPresets}=await import("../../src/domain/combat/part-two-grid.ts");
+  assert.deepEqual(controlPresets.map(p=>p.grid).sort(),["112","222","232","333"]);
+  assert.equal(starterForGrid("절제","333"),"절제333");
+  assert.equal(starterForGrid("절정","333"),"333");
+  assert.equal(starterForGrid("절정","222"),"222");
+  assert.equal(starterForGrid("절제","222"),"절제222");
+  const current=pinnacleFixture();
+  current.skills=[];
+  const inventory=["적룡포","굉열파","청룡진","유성강천","반월섬"]
+    .reduce((gems,name)=>selectGem(gems,name,"가속",10),selectGem([],"적룡포","피해",11));
+  for(const code of ["112","절제222"] as const){
+    const plan=applyControlBuild(current,inventory,code)!;
+    const p=plan.profile;
+    const is112=code==="112";
+    assert.equal(p.arkGrid.shorthand,is112?"112":"222");
+    assert.deepEqual(gridSlots(p.arkGrid).slice(0,3).map(c=>c?.name),is112?
+      ["질풍연격","맹룡의 기운","환영"]:["연가일섬","비기승화","환영"]);
+    const active=p.skills.filter(s=>plan.priority.includes(s.name));
+    assert.equal(spentPoints(active),480);
+    const tripod=(name:string,tier:number)=>active.find(s=>s.name===name)?.tripods[tier-1]?.name;
+    assert.equal(tripod("맹룡난무",1),is112?"강인한 타격":"최후의 판단");
+    assert.equal(tripod("열공참",3),is112?"초극회전":"단극회전");
+    assert.equal(tripod("철량추",1),is112?"탁월한 기동성":"화력 조절");
+    assert.deepEqual(plan.gems.filter(g=>g.slot==="가속").map(g=>g.skill).sort(),
+      ["연환섬","반월섬","선풍참혼","맹룡열파",is112?"열공참":"청룡출수"].sort());
+    assert.equal(plan.gems.find(g=>g.level===11)?.skill,"반월섬");
+  }
+});
+
+test("절제 333의 맹룡오격과 이연격·공의연무를 적용한다",async()=>{
+  const {applyControlBuild}=await import("../../src/domain/combat/control-apply.ts");
+  const current=pinnacleFixture();
+  current.skills=[];
+  const plan=applyControlBuild(current,selectGem([],"적룡포","피해",11),"절제333")!;
+  assert.deepEqual(gridSlots(plan.profile.arkGrid).slice(0,3).map(c=>c?.name),["맹룡오격","연환 타격","연격 난무"]);
+  const active=plan.profile.skills.filter(s=>plan.priority.includes(s.name));
+  assert.equal(spentPoints(active),480);
+  for(const name of ["공의연무","이연격"]) assert.equal(active.find(s=>s.name===name)?.level,14);
+  assert.equal(active.find(s=>s.name==="맹룡열파")?.tripods[1]?.name,"추가 베기");
+  assert.equal(plan.gems[0].skill,"반월섬");
+});
+
 function pinnacleFixture() {
   return [0, 1, 2].reduce((p, slot) => setGridCore(p, slot, {grade: "고대"}), bossFixture());
 }
