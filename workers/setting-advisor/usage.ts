@@ -16,6 +16,7 @@ export class UsageStats {
   constructor(state:{storage:Storage}){
     this.storage=state.storage;
     const sql=state.storage.sql;
+    sql.exec("CREATE TABLE IF NOT EXISTS devices (digest TEXT PRIMARY KEY,code TEXT UNIQUE,expires INTEGER NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS seen (day TEXT,id TEXT,repeat INTEGER,search INTEGER,chat INTEGER,seconds INTEGER,p222 INTEGER,p333 INTEGER,p113 INTEGER,p122 INTEGER,PRIMARY KEY(day,id))");
     sql.exec("CREATE VIEW IF NOT EXISTS totals AS SELECT day,count(*) visitors,sum(repeat) returningUsers,sum(search) searches,sum(chat) chats,sum(chat>0) chatUsers,sum(seconds) seconds,sum(p222) p222,sum(p333) p333,sum(p113) p113,sum(p122) p122 FROM seen GROUP BY day");
     sql.exec("CREATE TABLE IF NOT EXISTS history AS SELECT * FROM totals WHERE 0");
@@ -24,16 +25,44 @@ export class UsageStats {
   async alarm(){
     const sql=this.storage.sql;
     const today=day(Date.now());
+    sql.exec("DELETE FROM devices WHERE expires<=?",Date.now());
     sql.exec("INSERT OR REPLACE INTO history SELECT * FROM totals WHERE day < ?",today);
     sql.exec("DELETE FROM seen WHERE day < ?",today);
     sql.exec("DELETE FROM history WHERE day < ?",day(Date.now()-90*86400000));
-    if([...sql.exec("SELECT 1 FROM seen LIMIT 1")].length)await this.schedule();
+    if([...sql.exec("SELECT 1 FROM seen UNION ALL SELECT 1 FROM devices LIMIT 1")].length)await this.schedule();
   }
   async schedule(){
     await this.storage.setAlarm(Date.parse(day(Date.now())+"T00:00:00+09:00")+86460000);
   }
   async fetch(request:Request){
     const sql=this.storage.sql;
+    const path=new URL(request.url).pathname;
+    const digest=request.headers.get("digest")??"";
+    const now=Date.now();
+    if(path==="/pair"){
+      if(await this.storage.getAlarm()===null)await this.schedule();
+      const code=crypto.randomUUID().slice(0,8).toUpperCase();
+      const expires=now+600000;
+      sql.exec("INSERT INTO devices VALUES(?,?,?)",digest,code,expires);
+      return Response.json({code,expires});
+    }
+    if(path==="/approve"){
+      const ok=[...sql.exec("UPDATE devices SET code=NULL, expires=? WHERE code=? AND expires>? RETURNING expires",
+        now+30*86400000,request.headers.get("code")??"",now)].length;
+      return new Response(null,{status:ok?204:404});
+    }
+    if(path==="/logout"){
+      sql.exec("DELETE FROM devices WHERE digest=?",digest);
+      return new Response(null,{status:204});
+    }
+    if(path==="/revoke"){
+      sql.exec("DELETE FROM devices");
+      return new Response(null,{status:204});
+    }
+    if(path==="/device"){
+      const [d]=[...sql.exec("SELECT code FROM devices WHERE digest=? AND expires>?",digest,now)] as {code:string|null}[];
+      if(!d || d.code!==null)return new Response(null,{status:d?425:403});
+    }
     if(request.method==="GET"){
       const rows=[...sql.exec("SELECT * FROM history UNION ALL SELECT * FROM totals ORDER BY day DESC LIMIT 31")];
       return Response.json(rows,{headers:{"Cache-Control":"no-store"}});
@@ -59,8 +88,32 @@ export async function usageRoute(req:Request,env:UsageEnv,report:boolean){
   if(!(await env.USAGE_RATE.limit({key:req.headers.get("CF-Connecting-IP")??"unknown"})).success)return fail(429);
   const store=env.USAGE.get(env.USAGE.idFromName("daily"));
   if(report){
-    if(req.method!=="GET" || !env.USAGE_TOKEN || req.headers.get("Authorization")!=="Bearer "+env.USAGE_TOKEN)return fail(403);
-    return store.fetch(new Request("https://internal/report"));
+    if(!env.USAGE_TOKEN)return fail(403);
+    const auth=req.headers.get("Authorization");
+    const admin=auth==="Bearer "+env.USAGE_TOKEN;
+    const url=new URL(req.url);
+    const action=url.searchParams.get("action");
+    const post=req.method==="POST";
+    if(admin && post && (action==="approve" || action==="revoke")){
+      const code=req.headers.get("X-Pair-Code")??"";
+      if(action==="approve" && !/^[A-F0-9]{8}$/.test(code))return fail(400);
+      return store.fetch(new Request("https://internal/"+action,{method:"POST",headers:{code}}));
+    }
+    if(admin && req.method==="GET")return store.fetch(new Request("https://internal/report"));
+    if(req.headers.get("Origin")!=="https://lochanglab.pages.dev")return fail(403);
+    const pair=post && action==="pair";
+    const token=pair?"mobile."+crypto.randomUUID()+crypto.randomUUID():auth?.match(/^Bearer (mobile\.[a-f0-9-]{72})$/)?.[1];
+    if(!token)return fail(403);
+    const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(token));
+    const digest=btoa(String.fromCharCode(...new Uint8Array(bytes)));
+    if(pair){
+      const res=await store.fetch(new Request("https://internal/pair",{method:"POST",headers:{digest}}));
+      if(!res.ok)return fail(503);
+      return Response.json({...await res.json() as object,token});
+    }
+    if(post && action==="logout")return store.fetch(new Request("https://internal/logout",{method:"POST",headers:{digest}}));
+    if(req.method!=="GET")return fail(403);
+    return store.fetch(new Request("https://internal/device",{headers:{digest}}));
   }
   if(req.method!=="POST")return fail(405);
   const size=Number(req.headers.get("Content-Length"));

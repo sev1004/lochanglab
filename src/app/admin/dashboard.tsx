@@ -1,6 +1,6 @@
 "use client";
 
-import {useRef,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {koreanDay} from "../../lib/usage";
 
 type Row={day:string;visitors:number;returningUsers:number;searches:number;chats:number;chatUsers:number;
@@ -11,7 +11,56 @@ const fmt=(n:number)=>n.toLocaleString("ko-KR");
 const dayMs=86400000;
 const endpoint="https://lochanglab-setting-advisor.sev1004.workers.dev/internal/usage?dashboard=1";
 
+const storageKey="lochanglab:admin-device";
+type Device={token:string;code?:string;expires?:number};
+function deviceAction(action:"pair"|"logout",token?:string){
+  return fetch(endpoint.split("?")[0]+"?action="+action,{
+    method:"POST",headers:token?{Authorization:"Bearer "+token}:{},
+    cache:"no-store",redirect:"error",referrerPolicy:"no-referrer"
+  });
+}
+
 export default function Dashboard(){
+  const [mobile,enableMobile]=useState(false);
+  const [device,setDevice]=useState<Device|null>(null);
+  useEffect(()=>{
+    if(location.origin!=="https://lochanglab.pages.dev")return;
+    enableMobile(true);
+    try{
+      const saved=JSON.parse(localStorage.getItem(storageKey)??"null");
+      if(saved?.token?.startsWith("mobile.")){
+        setDevice(saved);
+        void load(saved.token);
+      }
+    }catch{enableMobile(false);}
+  },[]);
+  async function pair(){
+    setBusy(true);
+    setError("");
+    try{
+      const res=await deviceAction("pair");
+      if(!res.ok)throw Error();
+      const data:Device=await res.json();
+      localStorage.setItem(storageKey,JSON.stringify(data));
+      setDevice(data);
+    }catch{setError("인증번호를 만들 수 없어요. 브라우저 저장 설정과 연결을 확인해 주세요.");}
+    finally{setBusy(false);}
+  }
+  async function logout(){
+    setBusy(true);
+    try{
+      if(key.current.startsWith("mobile.")){
+        const res=await deviceAction("logout",key.current);
+        if(!res.ok)throw Error();
+        localStorage.removeItem(storageKey);
+        setDevice(null);
+      }
+      key.current="";
+      setReport(null);
+      setError("");
+    }catch{setError("기기 연결 해제에 실패했어요. 다시 시도해 주세요.");}
+    finally{setBusy(false);}
+  }
   const key=useRef("");
   const [report,setReport]=useState<Report|null>(null);
   const [error,setError]=useState("");
@@ -23,14 +72,28 @@ export default function Dashboard(){
     setError("");
     try{
       const res=await fetch(endpoint,{headers:{Authorization:"Bearer "+token},cache:"no-store",redirect:"error",referrerPolicy:"no-referrer"});
+      if(res.status===425){
+        setError("아직 승인 대기 중이에요. 승인 후 다시 확인해 주세요.");
+        return;
+      }
       if(res.status===403){
         key.current="";
         setReport(null);
+        if(token.startsWith("mobile.")){
+          setDevice(null);
+          localStorage.removeItem(storageKey);
+          setError("기기 인증이 만료됐어요. 새 번호를 발급받으세요.");
+          return;
+        }
         setError("관리자 인증키를 확인해 주세요.");
         return;
       }
       if(!res.ok)throw Error();
       const body=await res.json() as Report;
+      if(token.startsWith("mobile.")){
+        localStorage.setItem(storageKey,JSON.stringify({token}));
+        setDevice({token});
+      }
       key.current=token;
       setReport(body);
       select(koreanDay(body.now));
@@ -48,6 +111,26 @@ export default function Dashboard(){
       }}>
         <small>창술사 DPS 계산기</small>
         <h1>운영 통계</h1>
+        {mobile && (
+          <section className="pair-device">
+            <h2>이 기기로 간편 로그인</h2>
+            {device?.code ? (
+              <>
+                <strong>{device.code}</strong>
+                <small>이 번호를 계산봇 대화에 보내세요. 본인이 발급한 번호만 승인하세요.</small>
+                <p>{new Date(device.expires!).toLocaleTimeString("ko-KR")}까지 유효</p>
+                <button type="button" disabled={busy} onClick={()=>void load(device.token)}>승인 확인</button>
+              </>
+            ) : device ? (
+              <button type="button" disabled={busy} onClick={()=>void load(device.token)}>다시 연결</button>
+            ) : (
+              <>
+                <small>승인 후 30일 동안 로그인 상태를 유지해요. 개인 기기에서만 사용하세요.</small>
+                <button type="button" disabled={busy} onClick={()=>void pair()}>인증번호 받기</button>
+              </>
+            )}
+          </section>
+        )}
         <label htmlFor="admin-token">관리자 인증키</label>
         <input type="password" id="admin-token" autoComplete="current-password" required />
         <button disabled={busy}>{busy?"확인 중…":"통계 열기"}</button>
@@ -77,7 +160,7 @@ export default function Dashboard(){
         </div>
         <div>
           <button disabled={busy} onClick={()=>void load(key.current)}>{busy?"갱신 중":"새로고침"}</button>
-          <button disabled={busy} onClick={()=>{key.current="";setReport(null);setError("");}}>로그아웃</button>
+          <button disabled={busy} onClick={()=>void logout()}>로그아웃</button>
         </div>
       </header>
       {error && <p role="alert">{error}</p>}

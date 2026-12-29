@@ -530,6 +530,22 @@ test("KST usage counts daily browsers, successful actions and archives only tota
   await add({...data,id:crypto.randomUUID(),returning:true});
   const rows=await (await read("test")).json();
   assert.deepEqual(rows,[{day:data.day,visitors:2,returningUsers:1,searches:1,chats:2,chatUsers:1,seconds:32,p222:1,p333:1,p113:1,p122:1}]);
+  const mobile=(action:string,token="",code="")=>usageRoute(new Request("https://host/internal/usage?action="+action,{
+    method:action?"POST":"GET",headers:{Origin:"https://lochanglab.pages.dev",Authorization:"Bearer "+token,"X-Pair-Code":code}
+  }),env,true);
+  const {token,code}=await (await mobile("pair")).json();
+  assert.equal((await mobile("",token)).status,425);
+  assert.equal((await mobile("",code)).status,403);
+  assert.equal((await mobile("approve",token,code)).status,403);
+  assert.equal((await mobile("approve","test",code)).status,204);
+  assert.equal((await mobile("approve","test",code)).status,404);
+  assert.equal((await mobile("",token)).status,200);
+  assert.equal((await mobile("logout",token)).status,204);
+  assert.equal((await mobile("",token)).status,403);
+  const expired=await (await mobile("pair")).json();
+  db.exec("UPDATE devices SET expires=0");
+  assert.equal((await mobile("approve","test",expired.code)).status,404);
+  assert.equal((await mobile("",expired.token)).status,403);
   await stats.alarm();
   assert.equal(db.prepare("SELECT * FROM seen").all().length,0);
   db.close();
