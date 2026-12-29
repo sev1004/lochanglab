@@ -1,0 +1,33 @@
+.usage-admin {
+  width:min(1060px,100%); margin:auto; padding:clamp(14px,3vw,34px);
+  color:#e7edf7; font:15px/1.5 system-ui,sans-serif; font-variant-numeric:tabular-nums;
+  word-break:keep-all; box-sizing:border-box;
+}
+.usage-admin.login {display:grid;place-items:center;min-height:92dvh}
+.usage-admin :is(form,section) {padding:clamp(14px,2vw,24px);border:1px solid #323c51;background:#191e2b;border-radius:16px;min-width:0}
+.usage-admin form {width:min(390px,100%);box-sizing:border-box}
+.usage-admin :is(input,select,button) {font:inherit;color:inherit;border:1px solid #435069;background:#111723;border-radius:9px;box-sizing:border-box;height:42px;padding:0 12px}
+.usage-admin form :is(input,button) {display:block;width:100%;margin-top:12px;font-size:16px}
+.usage-admin :is(form button,button[aria-pressed=true]) {background:#ffd592;color:#171821;font-weight:650}
+.usage-admin button:hover {border-color:#ffd592}
+.usage-admin button+button {margin-left:6px}
+.usage-admin header {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:18px}
+.usage-admin h1 {font-size:28px;margin:0 0 8px}
+.usage-admin h2 {font-size:18px;margin:0}
+.usage-admin small {font-size:13px;color:#aebcd1}
+.usage-admin [role=alert] {color:#ffa39e}
+.usage-admin strong {display:block;font-size:clamp(23px,3vw,32px);color:#ffda9e;margin:6px 0}
+.usage-metrics,.usage-charts {display:grid;gap:12px;grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:12px}
+.usage-charts {grid-template-columns:repeat(2,minmax(0,1fr))}
+.usage-bar {display:flex;align-items:center;gap:10px;font-size:14px;margin:17px 0}
+.usage-bar meter {flex:1;min-width:0;height:15px;appearance:none;background:none}
+.usage-bar meter::-webkit-meter-bar {background:#303a50;border:none}
+.usage-bar meter::-webkit-meter-optimum-value {background:#5cd9c3}
+.usage-bar meter::-moz-meter-bar {background:#5cd9c3}
+.usage-bar b {min-width:34px;text-align:right}
+@media(max-width:740px) {
+  .usage-metrics {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .usage-charts {grid-template-columns:minmax(0,1fr)}
+  .usage-admin {font-size:14px}
+  .usage-admin button {padding:0 9px}
+}

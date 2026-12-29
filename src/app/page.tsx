@@ -9,6 +9,7 @@ import type {
   SavedSetting, SavedSettingComparisonSummary, SavedSettingSnapshot, StoneEffect,
 } from "./setting-types";
 import { raidSpeedBonus, type RaidSpeedPolicy } from "../domain/combat/consult-speed";
+import { startUsage, trackUsage, usageDisabled, setUsageDisabled } from "../lib/usage";
 import { meets222SpeedFloor } from "../domain/combat/free-optimizer";
 import { createJeoljeong222SectionedEntries, type FlurryMode, flurryLabels } from "@/domain/combat/flurry-cycle";
 import { presetTradeoffs } from "@/data/pinnacle-suggestions";
@@ -1251,6 +1252,8 @@ function BugReportPage() {
 }
 
 export default function Home() {
+  const [noUsage,disableUsage]=useState(false);
+  useEffect(()=>{disableUsage(usageDisabled());return startUsage();},[]);
   const [shared,setShared] = useState(false);
   const priorSetting = useRef<{snapshot:SavedSettingSnapshot; baseline:SavedSettingSnapshot|null; id:string; shared:boolean} | null>(null);
   const [legacySupportRage, setLegacySupportRage] = useState(true);
@@ -2698,6 +2701,7 @@ export default function Home() {
       priorSetting.current = null;
       setShared(false);
       applyProfile(profile);
+      trackUsage("search");
       setMessage("최신 정보 조회 완료" +
         " · " + new Date(result.savedAt).toLocaleString("ko-KR") +
         (result.persistent ? "" : " · 브라우저 저장 실패, 현재 탭에서만 유지됩니다."));
@@ -3288,6 +3292,7 @@ export default function Home() {
     setGems(result.gems);
     setVisibleSkillIds(active.map(s => s.id));
     selectName("적룡포");
+    trackUsage(code);
     setAppliedStarter({ before, source, after: result.profile, afterGems: result.gems,
       report: [(mode === "auto" ? code : flurryLabels[mode].split(" · ")[0]) + " 적용됨", ...result.notes].join(" · ") });
   }
@@ -4357,6 +4362,14 @@ export default function Home() {
       <footer className="site-attribution" aria-label="서비스 출처 안내">
         <p>This site is not associated with Smilegate RPG &amp; Smilegate Stove.</p>
         <p>Data based on Lostark Open API.</p>
+        <details>
+          <summary>이용 통계 설정</summary>
+          <p>방문·재방문, 화면 표시 시간, 검색·프리셋 적용·GPT 상담 횟수를 집계합니다. 브라우저에 방문 날짜와 매일 바뀌는 임의 번호를 저장합니다. 통계에 캐릭터명이나 질문은 보내지 않습니다.</p>
+          <label>
+            <input type="checkbox" checked={noUsage} onChange={e=>disableUsage(setUsageDisabled(e.target.checked))} />
+            이 브라우저에서 통계 수집 끄기
+          </label>
+        </details>
       </footer>
     </main>
   );

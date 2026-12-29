@@ -1,3 +1,4 @@
+import { trackUsage } from "../lib/usage";
 import { useEffect, useRef, useState } from "react";
 import type { CharacterProfile } from "../domain/character/character-mapper";
 import { rankFreeChanges, requestedPlans, type Change, type Plan } from "../domain/combat/free-optimizer";
@@ -258,6 +259,7 @@ export function GlavierConsult({profile,style,activeNames,inspect,ranking,constr
           result=await request(JSON.stringify(req));
         }
         if(!validReply(result,req)) throw Error("invalid");
+        trackUsage("chat");
         next={question:text,answer:result.answer,sources:result.sources,current:req.current,source:profile,
           constraints,cards:[...new Set([...result.picks.map(id=>list[Number(id.slice(1))]),...toolCards])],offline:false};
       }catch(e){

@@ -1,3 +1,5 @@
+import { usageRoute, type UsageEnv } from "./usage.ts";
+export { UsageStats } from "./usage.ts";
 import { CONSULT_BYTES, validScenarios, consultPayload, validConsultation, validReply } from "../../src/lib/glavier-consult.ts";
 import { flurryRows, gaugeReferenceRow, motionChanges } from "../../src/data/flurry-gauge.ts";
 import {
@@ -17,6 +19,11 @@ export class DailyBudget {
     const limit=Number(request.headers.get("limit"));
     if(!Number.isSafeInteger(limit) || limit<=0) return new Response(null,{status:503});
     const day=Math.floor(Date.now()/86400000);
+    if(new URL(request.url).pathname==="/status"){
+      const used=await this.storage.transaction(async tx=>
+        (await tx.get("day"))===day ? (await tx.get("count")??0) : 0);
+      return Response.json({limit,used});
+    }
     const ok=await this.storage.transaction(async tx=>{
       const count=(await tx.get("day"))===day ? (await tx.get("count")??0) : 0;
       if(count>=limit) return false;
@@ -27,7 +34,7 @@ export class DailyBudget {
     return new Response(null,{status:ok?204:429});
   }
 }
-type Env = {
+type Env = UsageEnv & {
   DAILY_REQUEST_LIMIT?:string;
   BUDGET?:{idFromName:(name:string)=>unknown;get:(id:unknown)=>{fetch:(request:Request)=>Promise<Response>}};
   SETTINGS?: {
@@ -94,6 +101,29 @@ function payload(request: AdviceRequest) {
 }
 
 export async function handle(request: Request, env: Env, call: typeof fetch = fetch) {
+  const route=new URL(request.url).pathname;
+  if(route==="/internal/usage"){
+    const source=request.headers.get("Origin");
+    if(source && !env.ALLOWED_ORIGINS?.split(",").map(x=>x.trim()).includes(source))
+      return new Response(null,{status:403});
+    const headers=new Headers({"Cache-Control":"no-store","Vary":"Origin","Content-Type":"application/json"});
+    if(source){
+      headers.set("Access-Control-Allow-Origin",source);
+      headers.set("Access-Control-Allow-Headers","Authorization");
+      headers.set("Access-Control-Allow-Methods","GET");
+    }
+    if(request.method==="OPTIONS")return new Response(null,{headers,status:204});
+    const response=await usageRoute(request,env,true);
+    if(!response.ok || !new URL(request.url).searchParams.has("dashboard"))
+      return new Response(response.body,{status:response.status,headers});
+    let budget=null;
+    if(env.BUDGET){
+      const counter=env.BUDGET.get(env.BUDGET.idFromName("all-advice"));
+      const result=await counter.fetch(new Request("https://internal/status",{headers:{limit:env.DAILY_REQUEST_LIMIT??"0"}}));
+      if(result.ok)budget=await result.json();
+    }
+    return Response.json({rows:await response.json(),budget,now:Date.now()},{headers});
+  }
   const origin = request.headers.get("origin");
   if (!origin || !env.ALLOWED_ORIGINS?.split(",").map(x=>x.trim()).includes(origin))
     return new Response(null, { status:403 });
@@ -133,6 +163,10 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
       await env.SETTINGS.put(key,token,{expirationTtl:30*86400});
       return Response.json({id:key},{headers});
     } catch { return fail(503,"unavailable"); }
+  }
+  if(path==="/v1/usage"){
+    const res=await usageRoute(request,env,false);
+    return new Response(null,{status:res.status,headers});
   }
   const chat = path === "/v1/glavier-consult";
   if (!chat && path !== "/v1/setting-explanations") return fail(404,"path");

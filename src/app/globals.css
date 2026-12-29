@@ -2028,6 +2028,8 @@ footer span {
   line-height: 1.6;
   padding: calc(24 * var(--ui-px)) 0 calc(20 * var(--ui-px));
 }
+.site-attribution details { margin-top: 8px; font-size: 12px; }
+.site-attribution summary { cursor: pointer; }
 .site-attribution p {
   margin: 0;
 }
