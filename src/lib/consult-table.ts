@@ -66,6 +66,27 @@ type DpsSource = { current: number; options: number[] };
 
 // Keep parsing and validation of the original answer separate from presentation.
 const clean = (s: string) => s.replace(/\*\*|\s/g, "");
+
+// These cells already contain the calculator's signed change. Leave any CPM
+// target after the slash uncolored and never recompute from rounded numbers.
+export function consultCellDelta(header: string, cell: string) {
+  const key = clean(header);
+  const cpm = /^\d+(?:\.\d+)?CPM$/i.test(key);
+  const duration = key === "모션시간";
+  if (!cpm && !duration && !/^(?:DPS)?증감(?:률)?$/i.test(key)) return;
+  const slash = cell.indexOf("/");
+  if (cpm !== (slash >= 0)) return;
+  const value = cpm ? cell.slice(0, slash).trimEnd() : cell;
+  const suffix = cell.slice(value.length);
+  if (cpm && !/^\s*\/\s*(?:\d+(?:\.\d+)?|추월 없음)$/.test(suffix)) return;
+  const n = clean(value).replace("−", "-");
+  if (n === "—" || n === "-" || /^0(?:\.0+)?%$/.test(n))
+    return { text: value, suffix, tone: "same" };
+  if (!/^[+-]\d+(?:\.\d+)?%$/.test(n)) return;
+  const change = Number(n.slice(0, -1)) * (duration ? -1 : 1);
+  return { text: value, suffix, tone: change === 0 ? "same" : change > 0 ? "gain" : "loss" };
+}
+
 function quantity(cell: string) {
   const m = clean(cell).match(/^((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(억|만|%|초|P|CPM|회)?$/i);
   if (!m) return;

@@ -1,6 +1,6 @@
 import {bookLevels, compareOpportunity, followup, type ComparisonTopic} from "../domain/combat/consult-opportunity";
 import {adviceBuild, currentBuild, buildShortlist, chainSpeedConcern, consultChanges, massIntent, optimizeBookSlots} from "../domain/combat/consult-build";
-import {consultDeltas, consultTableAt} from "../lib/consult-table";
+import {consultCellDelta, consultDeltas, consultTableAt} from "../lib/consult-table";
 import {secondsOnly} from "../lib/consult-time";
 import {CombatReport,type ReportControl} from "./combat-report";
 import {reportLines} from "../lib/combat-report";
@@ -900,6 +900,17 @@ function emphasis(text:string) {
   );
 }
 
+function answerCell(header:string, cell:string) {
+  const delta=consultCellDelta(header,cell);
+  if(!delta)return emphasis(cell);
+  return (
+    <>
+      <span data-tone={delta.tone}>{emphasis(delta.text)}</span>
+      {delta.suffix}
+    </>
+  );
+}
+
 function AnswerTable({headers,rows,turn}:{headers:string[];rows:string[][];turn:Turn}) {
   const deltas=consultDeltas(headers,rows,{
     current:turn.current.dps,options:turn.cards.map(c=>c.stats.dps),
@@ -923,7 +934,7 @@ function AnswerTable({headers,rows,turn}:{headers:string[];rows:string[][];turn:
                 <th scope="row">{emphasis(label)}</th>
                 {values.map((cell,j)=>(
                   <td key={j} data-tone={j===values.length-1 ? change?.tone : undefined}>
-                    {emphasis(cell)}
+                    {answerCell(headers[j+1],cell)}
                     {change && j===values.length-1 && (
                       <span className="consult-delta-inline" aria-label={deltas?.header}>
                         {change.text}
