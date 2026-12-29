@@ -16,10 +16,7 @@ const groupedBuilds = `SELECT b.day,b.phase,b.grid,
   json_extract(j.value,'$[0]') kind,json_extract(j.value,'$[1]') label,
   COUNT(*) n,SUM(json_extract(j.value,'$[2]')) total
   FROM builds b,json_each(b.items) j GROUP BY b.day,b.phase,b.grid,kind,label
-  UNION ALL SELECT day,phase,grid,'전체','전체',count(*),0 FROM builds GROUP BY day,phase,grid
-  UNION ALL SELECT b.day,b.phase,b.grid,'코어 전환',a.grid||' → '||b.grid,count(*),0
-  FROM builds b JOIN builds a ON a.day=b.day AND a.hash=b.hash AND a.phase='검색'
-  WHERE b.phase!='검색' GROUP BY b.day,b.phase,b.grid,a.grid`;
+  UNION ALL SELECT day,phase,grid,'전체','전체',count(*),0 FROM builds GROUP BY day,phase,grid`;
 export class UsageStats {
   storage:Storage;
   constructor(state:{storage:Storage}){
@@ -90,7 +87,10 @@ export class UsageStats {
       const b=await request.json();
       if(!validBuild(b,day(Date.now())))return new Response(null,{status:400});
       if(await this.storage.getAlarm()===null)await this.schedule();
-      sql.exec("INSERT OR REPLACE INTO builds VALUES(?,?,?,?,?)",b.day,b.phase,b.hash,b.grid,JSON.stringify(withCombos(b.items)));
+      const items=withCombos(b.items);
+      // Pair with the source of this edit, even if somebody else searches later.
+      if(b.sourceGrid)items.push(["코어 전환",b.sourceGrid+" → "+b.grid,0]);
+      sql.exec("INSERT OR REPLACE INTO builds VALUES(?,?,?,?,?)",b.day,b.phase,b.hash,b.grid,JSON.stringify(items));
       return new Response(null,{status:204});
     }
     const e=await request.json() as Event;

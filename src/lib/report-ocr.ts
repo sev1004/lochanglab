@@ -1,4 +1,4 @@
-import type {ReportLine} from "./combat-report.ts";
+import {reportVote,type ReportLine} from "./combat-report.ts";
 
 // Use the attack-info table width as the scale. Only text columns enter OCR.
 export async function readCombatTable(file:File,names:string[],signal:AbortSignal){
@@ -31,7 +31,7 @@ export async function readCombatTable(file:File,names:string[],signal:AbortSigna
     for(let j=y;j<y+14;j++)for(let x=62;x<120;x++)if(bright(x,j))left++;
     return left>25;
   }).slice(0,32);
-  if(!starts.length)return [];
+  if(!starts.length)return {rows:[] as ReportLine[],review:[] as number[]};
   const {createWorker,PSM}=await import("tesseract.js");
   signal.throwIfAborted();
   const root=new URL((process.env.__NEXT_ROUTER_BASEPATH||"")+"/ocr/",location.origin).href;
@@ -79,21 +79,26 @@ export async function readCombatTable(file:File,names:string[],signal:AbortSigna
       });
       return candidates.find(n=>n.replace(/\s/g,"")===text)??(candidates.length===1?candidates[0]:"");
     }
-    function vote(values:string[]){
-      const hits=values.filter(Boolean);
-      return hits.find(v=>hits.filter(x=>x===v).length>=2)??hits[0]??"";
-    }
+    const review:number[]=[];
     const rows:ReportLine[]=[];
     starts.forEach((_,i)=>{
+      let uncertain=false;
+      function vote(values:string[]){
+        const result=reportVote(values);
+        uncertain ||= result.review;
+        return result.value;
+      }
       const name=vote(passes.map(p=>match(p.labels[i])));
+      if(name&&!passes.some(p=>p.labels[i]===name.replace(/\s/g,"")))uncertain=true;
       const counts=passes.map(p=>p.uses[i]).filter(s=>/^\d{1,4}$/.test(s));
       const uses=vote(counts);
-      if(!name&&!uses)return;
+      if(!name&&!uses&&!uncertain)return;
       function percent(field:"cool"|"back"){
         return vote(passes.map(p=>p[field][i]).filter(s=>/^\d{1,3}\.\d{2}%?$/.test(s)&&parseFloat(s)<=100).map(s=>s.replace("%","")));
       }
       rows.push({name,uses,back:percent("back"),cool:percent("cool")});
+      if(uncertain||!name||!uses)review.push(rows.length-1);
     });
-    return rows;
+    return {rows,review};
   }finally{await worker.terminate();}
 }

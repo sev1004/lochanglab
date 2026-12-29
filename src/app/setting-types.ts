@@ -83,6 +83,7 @@ export type SavedSettingSnapshot = {
   cycleDurationMode: CycleDurationMode;
   manualCycleSeconds: string;
   manualCycleCpm?: string;
+  custom222?: boolean;
   fractionalCasts?: boolean;
   cycleSkillRatioSettings: CycleSkillRatioSettings;
   allCycleBackAttack: boolean;

@@ -96,7 +96,7 @@ test("GPT Worker는 모델 설정을 고정하고 검증된 해설만 반환한�
     const body=JSON.parse(String(init?.body));
     assert.equal(body.store,false);
     assert.equal(body.text.format.strict,true);
-    assert.equal(body.model,"gpt-6-luna");
+    assert.equal(body.model,"gpt-6.3-astra");
     assert.equal(body.tools,undefined);
     assert.ok(!body.input.includes("test-token"));
     return response(advice);
@@ -384,6 +384,7 @@ test("GPT 상담은 출력 한도 중단과 미완성 응답을 구별하고 부
   for(const reason of ["max_output_tokens","unknown"]){
     const res=await handle(new Request("http://localhost/v1/glavier-consult",{
       headers,method:"POST",body:JSON.stringify(consult)}),env,async(_,init)=>{
+        assert.equal(JSON.parse(String(init?.body)).model,"gpt-6.3-astra");
         assert.equal(JSON.parse(String(init?.body)).max_output_tokens,32768);
         return Response.json({status:"incomplete",incomplete_details:{reason},output:[]});
       });
@@ -648,10 +649,10 @@ test("검색·편집·저장은 캐릭터별 당일 마지막 값만 남기고 �
     const data=JSON.stringify(x);
     return usageRoute(new Request("https://host/v1/usage",{method:"POST",headers:{"Content-Length":String(Buffer.byteLength(data))},body:data}),env,false);
   };
-  for(const bad of [{name:"노출"},{items:[["스킬","임의 이름",1]]},{items:[["특성","신속",17]]},{items:[body.items[0],body.items[0]]}]){
+  for(const bad of [{sourceGrid:"절정 222"},{phase:"편집",sourceGrid:"알 수 없음"},{name:"노출"},{items:[["스킬","임의 이름",1]]},{items:[["특성","신속",17]]},{items:[body.items[0],body.items[0]]}]){
     assert.equal((await post({...body,...bad})).status,400);
   }
-  for(const extra of [{},{},{phase:"저장"},{phase:"편집"},{phase:"편집",grid:"절정 333"},{hash:"b".repeat(64)}]){
+  for(const extra of [{},{},{phase:"저장"},{phase:"편집"},{phase:"편집",grid:"절정 333",sourceGrid:"절정 222"},{grid:"절정 122"},{grid:"절정 122",hash:"b".repeat(64)}]){
     assert.equal((await post({...body,...extra})).status,204);
   }
   const read=async (date:string)=>usageRoute(new Request("https://host/internal/usage?builds="+date,{headers:{Authorization:"Bearer test"}}),env,true);
@@ -660,7 +661,8 @@ test("검색·편집·저장은 캐릭터별 당일 마지막 값만 남기고 �
   assert.equal(rows.find(x=>x.phase==="검색"&&x.kind==="전체")?.n,2);
   assert.equal(rows.find(x=>x.phase==="편집")?.grid,"절정 333");
   assert.equal(rows.filter(x=>x.kind==="전체").length,3);
-  assert.ok(rows.some(x=>x.kind==="코어 전환" && x.grid==="절정 333" && x.n===1));
+  assert.ok(rows.some(x=>x.kind==="코어 전환" && x.grid==="절정 333" && x.n===1 && "label" in x && x.label==="절정 222 → 절정 333"));
+  assert.equal(rows.filter(x=>x.kind==="코어 전환").length,1);
   assert.ok(!JSON.stringify(rows).includes(body.hash));
   const old=koreanDay(Date.now()-86400000);
   db.prepare("UPDATE builds SET day=?").run(old);
@@ -696,4 +698,12 @@ test("전투 세팅 집계는 장비와 캐릭터 이름 없이 트포·보석·
   const tuples=withCombos(data.items);
   for(const label of ["각인 조합","슬롯 조합","특성 배분","트포","피해 보석","난무 구성"])assert.ok(tuples.some(t=>t[0]===label),label);
   assert.ok(!JSON.stringify(tuples).match(/식별정보|개인정보|equipment/));
+});
+
+test("OCR 단일 판독과 충돌은 확인이 필요하고 동률은 첫 판독으로 확정하지 않는다",async()=>{
+  const {reportVote}=await import("../../src/lib/combat-report.ts");
+  assert.deepEqual(reportVote(["","21",""]),{value:"21",review:true});
+  assert.deepEqual(reportVote(["11","21","31"]),{value:"",review:true});
+  assert.deepEqual(reportVote(["11","21","21"]),{value:"21",review:false});
+  assert.deepEqual(reportVote(["","",""]),{value:"",review:false});
 });

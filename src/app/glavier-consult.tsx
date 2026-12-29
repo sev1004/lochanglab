@@ -55,7 +55,11 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
   apply:(p:CharacterProfile)=>void; undo?:()=>void;
 }) {
   const planText=initialPlan?.changes.map(c=>c.text).join(" / ");
-  const [question,edit] = useState(()=>planText?"무료 추천안 "+planText+"의 DPS가 오르는 이유와 실전 단점을 알려줘.":"");
+  const [question,setQuestion] = useState(()=>report.draft.question || (planText?"무료 추천안 "+planText+"의 DPS가 오르는 이유와 실전 단점을 알려줘.":""));
+  function edit(value:string){
+    report.draft.question=value;
+    setQuestion(value);
+  }
   const [starter,offer]=useState<{title:string;preview:ReturnType<StarterPreview>;source:CharacterProfile}>();
   const starterBox=useRef<HTMLDivElement>(null);
   useEffect(()=>{if(starter)starterBox.current?.scrollIntoView({block:"center"});},[starter]);
@@ -211,7 +215,7 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
       const stats=profile.arkPassive.stats ?? [];
       const support=profile.support;
       const setup=[
-        ...(report.current!=null?["계산기 연격 사이클 "+report.current+" CPM"]:[]),
+        ...(report.current!=null?["계산기 연격 목표 "+report.current+" CPM · 횟수 처리 후 적룡포 "+(report.effective==null?"계산 불가":report.effective+" CPM")]:[]),
         ...(report.data?reportLines(report.data):[]),
         ...(focusPlan && list[0]?.label===planText ? ["사용자가 선택한 무료 추천은 c0이다. 이 안을 우선 설명하고 picks에 포함한다."] : []),
         ...(base.raidNote ? [base.raidNote+" · current와 options 모두 반영 완료. 만찬 주스탯과 서폿 공증은 설정값 그대로."] : []),

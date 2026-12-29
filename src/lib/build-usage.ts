@@ -6,7 +6,7 @@ import {hyperTripods} from "../domain/skill/glavier-skill-catalog.ts";
 
 export const phases=["검색","편집","저장"] as const;
 export type Phase=typeof phases[number];
-export type Build={grid:string; items:[string,string,number][]};
+export type Build={grid:string; sourceGrid?:string; items:[string,string,number][]};
 export type BuildEvent=Build & {phase:Phase; day:string; hash:string};
 const categories=new Map<string,Set<string>>();
 function allow(kind:string,names:string[]){categories.set(kind,new Set(names))}
@@ -71,9 +71,12 @@ export function buildSummary(p:CharacterProfile,style:string|null,grid:string|nu
 }
 export function validBuild(x:unknown,day:string):x is BuildEvent{
   const b=x as BuildEvent;
-  return !!b && Object.keys(b).length===5 && b.day===day && phases.includes(b.phase) &&
+  const validGrid=(v:unknown)=>typeof v==="string" && /^(절정|절제) ([1-3]{3}|미정)$/.test(v);
+  return !!b && Object.keys(b).every(k=>["grid","items","day","hash","phase","sourceGrid"].includes(k)) &&
+    b.day===day && phases.includes(b.phase) &&
+    (!("sourceGrid" in b) || (b.phase!=="검색" && validGrid(b.sourceGrid))) &&
     typeof b.hash==="string" && /^[a-f0-9]{64}$/.test(b.hash) &&
-    typeof b.grid==="string" && /^(절정|절제) ([1-3]{3}|미정)$/.test(b.grid) &&
+    validGrid(b.grid) &&
     Array.isArray(b.items)&&b.items.length>0&&b.items.length<=100&&
     b.items.every(t=>Array.isArray(t)&&t.length===3&&validItem(t)) &&
     new Set(b.items.map(([k,l])=>k+l)).size===b.items.length;

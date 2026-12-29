@@ -1,6 +1,6 @@
 import { usageRoute, type UsageEnv } from "./usage.ts";
 export { UsageStats } from "./usage.ts";
-import { CONSULT_BYTES, validScenarios, consultPayload, validConsultation, normalizeReply } from "../../src/lib/glavier-consult.ts";
+import { ADVISOR_MODEL, CONSULT_BYTES, validScenarios, consultPayload, validConsultation, normalizeReply } from "../../src/lib/glavier-consult.ts";
 import { flurryRows, gaugeReferenceRow, motionChanges } from "../../src/data/flurry-gauge.ts";
 import {
   validRequest, validAdvice, questions, cautions, evidence, type AdviceRequest,
@@ -79,7 +79,7 @@ function withGauge({ gauge, ...plan }: AdviceRequest["current"], before: number[
 function payload(request: AdviceRequest) {
   const list = (items: object) => ({type:"array", items});
   return {
-    model: "gpt-6-luna",
+    model: ADVISOR_MODEL,
     store: false,
     max_output_tokens: 8192,
     instructions,

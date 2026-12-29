@@ -19,3 +19,10 @@ export function reportLines({seconds,rows}:ReportData){
     ...rows.map(r=>r.name+" "+r.uses+"회 · "+cpm(r.uses,seconds)+" CPM"+
     (r.cool?" · 쿨타임 비율 "+r.cool+"%":"")+(r.back?" · 백어택 "+r.back+"%":""))];
 }
+
+// Preserve one legible reading for review. Never resolve a tie by pass order.
+export function reportVote(values:string[]){
+  const hits=values.filter(Boolean);
+  const majority=hits.find(v=>hits.filter(x=>x===v).length>=2);
+  return {value:majority??(hits.length===1?hits[0]:""), review:hits.length>0&&!majority};
+}

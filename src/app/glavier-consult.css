@@ -82,11 +82,33 @@
 .free-opt .report-import input[type=file] {padding:6px}
 .free-opt .report-import button:disabled {opacity:.55}
 .free-opt .report-import button:enabled:hover {border-color:#70cdff}
-.log-table>div {display:grid;grid-template-columns:minmax(85px,2fr) repeat(3,minmax(42px,1fr)) 50px 32px;gap:5px;align-items:center;font-size:12px;margin:4px 0}
-.log-table b {color:#76e2c5;text-align:center}
-.free-opt .log-table :is(input,select,button) {width:100%;padding:0 2px;text-align:center}
+.report-import {container-type:inline-size}
+.log-summary,.log-review {display:flex;align-items:center;flex-wrap:wrap;gap:8px;background:#112436;padding:10px;border-radius:8px}
+.log-summary strong,.log-table b {color:#76e2c5}
+.log-summary small,.log-review small {flex-basis:100%}
+.log-review p {color:#ffd58a;margin:0}
+.log-table>div {display:grid;grid-template-columns:minmax(165px,2fr) repeat(3,minmax(66px,1fr)) 74px 36px;gap:6px;align-items:center;font-size:13px;margin:4px 0}
+.log-table b,.log-head {text-align:center;font-variant-numeric:tabular-nums}
+.log-row[data-review=true]{outline:1px solid #f4bb61;border-radius:6px;background:#382b20}
+.free-opt .report-import .log-table .log-row :is(input,select,button) {width:100%;padding:0 2px;text-align:center}
+.free-opt .report-import .log-table .log-row label {display:grid;grid-template-columns:minmax(0,1fr);width:100%;min-width:0;gap:3px;text-align:center;color:#c7d5e8}
+.log-table label span {display:none}
+@container (max-width:555px){
+  .log-table .log-head {display:none}
+  .log-table .log-row {grid-template-columns:repeat(3,minmax(0,1fr)) minmax(55px,.9fr);gap:6px;margin:8px 0;padding:8px 1px;border-bottom:1px solid #37465d}
+  .log-row select {grid-column:1/4;grid-row:1}
+  .log-row button {grid-column:4;grid-row:1}
+  .log-row label span,.log-row b:before {display:block;font-weight:400;color:#becce1;font-size:12px;line-height:18px}
+  .log-row b:before {content:"CPM";margin-bottom:3px}
+  .log-row b {line-height:36px;overflow-wrap:anywhere}
+  .free-opt .report-import .log-table .log-row :is(input,select) {font-size:14px}
+  .log-actions button {flex:1 1 auto}
+}
+@container (max-width:255px){
+  .log-table .log-row {grid-template-columns:minmax(34px,.7fr) repeat(2,minmax(54px,1fr)) 44px;gap:3px}
+  .free-opt .report-import .log-table .log-row :is(input,select) {font-size:13px;padding:0}
+  .free-opt .report-import .log-table label span {text-align:center}
+}
 @media(max-width:580px){
   .report-import{padding:7px}
-  .log-table>div{grid-template-columns: minmax(52px,1.6fr) .78fr 1fr 1fr 34px 24px;gap:2px;font-size:11px}
-  .free-opt .log-table :is(input,select,button){font-size:11px;padding:0}
 }
