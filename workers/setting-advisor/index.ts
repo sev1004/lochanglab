@@ -110,11 +110,11 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
     if(source){
       headers.set("Access-Control-Allow-Origin",source);
       headers.set("Access-Control-Allow-Headers","Authorization");
-      headers.set("Access-Control-Allow-Methods","GET");
+      headers.set("Access-Control-Allow-Methods","GET, POST");
     }
     if(request.method==="OPTIONS")return new Response(null,{headers,status:204});
     const response=await usageRoute(request,env,true);
-    if(!response.ok || !new URL(request.url).searchParams.has("dashboard"))
+    if(request.method!=="GET" || !response.ok || !new URL(request.url).searchParams.has("dashboard"))
       return new Response(response.body,{status:response.status,headers});
     let budget=null;
     if(env.BUDGET){
