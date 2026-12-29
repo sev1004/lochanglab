@@ -633,3 +633,67 @@ test("연격 회복 사례와 각인 조언을 해당 맥락에서만 찾는다"
   }
   assert.ok(!material({...consult,question:"절정 연격",history:["절제 232 허수"]}).some(x=>x.entry.style==="절제"));
 });
+
+test("검색·편집·저장은 캐릭터별 당일 마지막 값만 남기고 날짜 변경 후 식별값을 폐기한다",async()=>{
+  const {DatabaseSync}=await import("node:sqlite");
+  const {UsageStats,usageRoute}=await import("../../workers/setting-advisor/usage.ts");
+  const {koreanDay}=await import("../../src/lib/usage.ts");
+  const db=new DatabaseSync(":memory:");
+  const stats=new UsageStats({storage:{sql:{exec:(s,...args)=>db.prepare(s).all(...args)},
+    getAlarm:async()=>null,setAlarm:async()=>{}}});
+  const env={USAGE:{get:()=>stats,idFromName:String},USAGE_TOKEN:"test",USAGE_RATE:{limit:async()=>({success:true})}};
+  const day=koreanDay(Date.now());
+  const body={day,phase:"검색",hash:"a".repeat(64),grid:"절정 222",items:[["스킬","적룡포",14],["슬롯 +7","원한",7]]};
+  const post=(x:object)=>{
+    const data=JSON.stringify(x);
+    return usageRoute(new Request("https://host/v1/usage",{method:"POST",headers:{"Content-Length":String(Buffer.byteLength(data))},body:data}),env,false);
+  };
+  for(const bad of [{name:"노출"},{items:[["스킬","임의 이름",1]]},{items:[["특성","신속",17]]},{items:[body.items[0],body.items[0]]}]){
+    assert.equal((await post({...body,...bad})).status,400);
+  }
+  for(const extra of [{},{},{phase:"저장"},{phase:"편집"},{phase:"편집",grid:"절정 333"},{hash:"b".repeat(64)}]){
+    assert.equal((await post({...body,...extra})).status,204);
+  }
+  const read=async (date:string)=>usageRoute(new Request("https://host/internal/usage?builds="+date,{headers:{Authorization:"Bearer test"}}),env,true);
+  const rows=await (await read(day)).json() as {phase:string;kind:string;grid:string;n:number;total:number}[];
+  assert.equal(rows.find(x=>x.phase==="검색"&&x.kind==="스킬")?.total,28);
+  assert.equal(rows.find(x=>x.phase==="검색"&&x.kind==="전체")?.n,2);
+  assert.equal(rows.find(x=>x.phase==="편집")?.grid,"절정 333");
+  assert.equal(rows.filter(x=>x.kind==="전체").length,3);
+  assert.ok(rows.some(x=>x.kind==="코어 전환" && x.grid==="절정 333" && x.n===1));
+  assert.ok(!JSON.stringify(rows).includes(body.hash));
+  const old=koreanDay(Date.now()-86400000);
+  db.prepare("UPDATE builds SET day=?").run(old);
+  await stats.alarm();
+  assert.equal(db.prepare("SELECT * FROM builds").all().length,0);
+  assert.equal((await (await read(old)).json()).length,rows.length);
+  db.close();
+});
+test("전분은 전투 시간과 사용 횟수로만 CPM을 계산하고 임의 텍스트를 거른다",async()=>{
+  const {reportSeconds,cpm,validReport,reportLines}=await import("../../src/lib/combat-report.ts");
+  assert.equal(reportSeconds("6:25"),385);
+  assert.equal(reportSeconds("1:00:03"),3603);
+  assert.equal(reportSeconds("6:60"),0);
+  const r={name:"적룡포",uses:"21",cool:"57.62",back:"94.73"};
+  assert.equal(cpm(r.uses,385),3.27);
+  assert.equal(cpm(r.uses,0),null);
+  assert.ok(validReport([r],["적룡포"]));
+  for(const rows of [[r,r],[{...r,back:"101"}],[{...r,name:"기타"}],[{...r,uses:"12.3"}]]){
+    assert.ok(!validReport(rows,["적룡포"]));
+  }
+  assert.match(reportLines({rows:[r],seconds:385})[1],/3.27 CPM/);
+});
+
+test("전투 세팅 집계는 장비와 캐릭터 이름 없이 트포·보석·특성 배분·각인 조합을 구분한다",async()=>{
+  const {buildSummary,withCombos}=await import("../../src/lib/build-usage.ts");
+  const p=mapCharacterResponse({apiVersion:11,profile:{CharacterName:"식별정보",CharacterClassName:"창술사"},
+    skills:[{Name:"적룡포",Level:14},{Name:"철량추",Level:10},{Name:"맹룡열파",Level:10}]});
+  p.arkPassive.stats=["치명","특화","신속","기량"].map((name,i)=>({id:name,name,level:[0,16,5,11][i],grade:null,description:null,icon:null}));
+  p.skills[0].tripods=[{name:"파괴하는 창",level:1}];
+  p.engravingDetails=["저주받은 인형","아드레날린","기습의 대가","원한","돌격대장"].map((name,i)=>({name,grade:"유물",level:4,enhanceLevel:i<2?7:1,abilityStoneLevel:0,icon:null}));
+  p.gems=[{id:"개인정보",name:"성휘",type:"성휘",grade:"고대",icon:null,effect:null,slot:"피해",skill:"적룡포",level:12}];
+  const data=buildSummary(p,"절정","222")!;
+  const tuples=withCombos(data.items);
+  for(const label of ["각인 조합","슬롯 조합","특성 배분","트포","피해 보석","난무 구성"])assert.ok(tuples.some(t=>t[0]===label),label);
+  assert.ok(!JSON.stringify(tuples).match(/식별정보|개인정보|equipment/));
+});

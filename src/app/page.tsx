@@ -9,7 +9,8 @@ import type {
   SavedSetting, SavedSettingComparisonSummary, SavedSettingSnapshot, StoneEffect,
 } from "./setting-types";
 import { raidSpeedBonus, type RaidSpeedPolicy } from "../domain/combat/consult-speed";
-import { startUsage, trackUsage, usageDisabled, setUsageDisabled } from "../lib/usage";
+import { buildSummary } from "../lib/build-usage";
+import { trackBuild, startUsage, trackUsage, usageDisabled, setUsageDisabled } from "../lib/usage";
 import { meets222SpeedFloor } from "../domain/combat/free-optimizer";
 import { createJeoljeong222SectionedEntries, type FlurryMode, flurryLabels } from "@/domain/combat/flurry-cycle";
 import { presetTradeoffs } from "@/data/pinnacle-suggestions";
@@ -1285,6 +1286,7 @@ export default function Home() {
     report: string;
   }>();
   const [characterName, setCharacterName] = useState("");
+  const [combatLog,attachLog]=useState<import("../lib/combat-report").ReportData>();
   const [character, setCharacter] = useState<CharacterProfile | null>(null);
   const [restoringProfile, setRestoringProfile] = useState(true);
   const skipStartupRestore = useRef(false);
@@ -1493,7 +1495,8 @@ export default function Home() {
     }
   }, [character?.name, character?.partTwo]);
 
-  function applyProfile(profile: CharacterProfile) {
+  const buildStart=useRef<{id:string;summary:string}|null>(null);
+  function applyProfile(profile: CharacterProfile, searched=false) {
     resetRateSession(n => n + 1);
     alternateStyle.current = undefined;
     setComparisonSettingId("");
@@ -1553,6 +1556,7 @@ export default function Home() {
         azenaMode: "auto",
       };
     }
+    attachLog(undefined);
     setCharacter(cleanProfile);
     setFractionalCasts(true);
     setCharacterName(cleanProfile.name);
@@ -1561,14 +1565,19 @@ export default function Home() {
     setGems(cleanProfile.gems);
     setCycleSkillRatioSettings({});
     const initialStyle = glavierClassEngraving(cleanProfile);
-    setVisibleSkillIds(
-      cleanProfile.skills
+    const initialSkills=cleanProfile.skills
         .filter(skill => !cleanProfile.partTwo || supportsStyleSkill(skill.name, initialStyle))
         .filter(
           (skill) => skill.level >= 2 || alwaysVisibleSkills.has(skill.name) || skill.name === "연가비기",
-        )
-        .map((skill) => skill.id),
-    );
+        );
+    setVisibleSkillIds(initialSkills.map(skill=>skill.id));
+    buildStart.current=null;
+    if(searched){
+      const id=JSON.stringify([cleanProfile.server,cleanProfile.name]);
+      const summary=buildSummary(cleanProfile,initialStyle,deriveGridShorthand(cleanProfile.arkGrid.cores,initialStyle),cleanProfile.gems,initialSkills);
+      buildStart.current={id,summary:JSON.stringify(summary)};
+      trackBuild("검색",id,summary);
+    }
     setStoneEffects(cleanProfile.partTwo ? [] : initialStoneEffects(cleanProfile));
     setAvatarGrades(initialAvatarGrades(cleanProfile));
     setGemMessage("");
@@ -1663,6 +1672,22 @@ export default function Home() {
     return spentPoints(styleSkills.filter(s => visibleSkillIds.includes(s.id) || names.has(s.name))) <= MAX_SKILL_POINTS;
   }
   const cycleSkills = visibleSkills;
+  const buildId=character&&!shared ? JSON.stringify([character.server,character.name]) : "";
+  const buildText=JSON.stringify(character && buildId && !noUsage
+    ? buildSummary(character,classEngraving,arkGridShorthand,gems,visibleSkills) : null);
+  useEffect(()=>{
+    if(!buildId || buildText==="null"){buildStart.current=null;return;}
+    if(buildStart.current?.id!==buildId){
+      buildStart.current={id:buildId,summary:buildText};
+      return;
+    }
+    if(buildStart.current.summary===buildText)return;
+    const timer=setTimeout(()=>{
+      buildStart.current={id:buildId,summary:buildText};
+      trackBuild("편집",buildId,JSON.parse(buildText));
+    },1500);
+    return ()=>clearTimeout(timer);
+  },[buildId,buildText]);
   const cycleSkillCards = cycle.reduce<SkillProfile[]>((skills, entry) => {
     const skill = visibleSkills.find(
       (candidate) => candidate.name === entry.skillName,
@@ -2700,7 +2725,7 @@ export default function Home() {
       if (/^#(setting|s)=/.test(location.hash)) history.replaceState(history.state,"",location.pathname + location.search);
       priorSetting.current = null;
       setShared(false);
-      applyProfile(profile);
+      applyProfile(profile,true);
       trackUsage("search");
       setMessage("최신 정보 조회 완료" +
         " · " + new Date(result.savedAt).toLocaleString("ko-KR") +
@@ -3039,6 +3064,7 @@ export default function Home() {
         )
       : [...current, setting];
     if (!await storePlans(next)) return;
+    if(buildId)trackBuild("저장",buildId,JSON.parse(buildText));
     setSaveDialogOpen(false);
     setMessage(`'${name}' 세팅을 ${isOverwriting ? "덮어써서" : "새로"} 저장했습니다.`);
   }
@@ -3072,6 +3098,7 @@ export default function Home() {
     restoreSnapshot(snapshot,setting.name);
   }
   function restoreSnapshot(snapshot:SavedSettingSnapshot,name="기준") {
+    attachLog(undefined);
     resetRateSession(n => n + 1);
     restoreSavedCycleRef.current = true;
     manualCycleEditRef.current = true;
@@ -3856,6 +3883,12 @@ export default function Home() {
                       >
                         <FreeOptimizer
                           consultOnly={screen==="AI 상담"}
+                          report={{data:combatLog,attach:attachLog,
+                            current:isJeoljeong222 ? (cycleDurationMode==="manual"?Number(manualCycleCpm):8.5):undefined,
+                            apply:isJeoljeong222 ? value=>{
+                              setManualCycleCpm(String(value));
+                              setCycleDurationMode("manual");
+                            }:undefined}}
                           openConsult={()=>{
                             setScreen("AI 상담");
                             requestAnimationFrame(()=>document.getElementById("consult-question")?.scrollIntoView({block:"center"}));
@@ -4096,7 +4129,7 @@ export default function Home() {
                               disabled={guidelineCycleSeconds === null}
                               onChange={() => setCycleDurationMode("guideline")}
                             />
-                              <span>{isJeoljeong222 ? "예상 CPM" : "예상 사이클 시간"}</span>
+                              <span>{isJeoljeong222 ? "기본 CPM" : "예상 사이클 시간"}</span>
                               <strong>
                               {isJeoljeong222
                                 ? `${guidelineCycleCpm?.toFixed(2) ?? "-"} CPM`
@@ -4380,7 +4413,7 @@ export default function Home() {
         <p>Data based on Lostark Open API.</p>
         <details>
           <summary>이용 통계 설정</summary>
-          <p>방문·재방문, 화면 표시 시간, 검색·프리셋 적용·GPT 상담 횟수를 집계합니다. 브라우저에 방문 날짜와 매일 바뀌는 임의 번호를 저장합니다. 통계에 캐릭터명이나 질문은 보내지 않습니다.</p>
+          <p>방문·재방문, 화면 표시 시간, 검색·프리셋 적용·GPT 상담 횟수를 집계합니다. 브라우저에 방문 날짜와 매일 바뀌는 임의 번호를 저장합니다. 검색·편집·저장 시 코어, 보석, 스킬·트포, 각인·슬롯, 특성 분포도 집계합니다. 중복 제거를 위해 서버와 캐릭터명을 일별 해시로 변환해 전송합니다. 다음 날 집계 후 해시를 지우고 분포는 30일간 보관합니다. 이름 원문·장비·전분·상담 내용은 통계에 보내지 않습니다.</p>
           <label>
             <input type="checkbox" checked={noUsage} onChange={e=>disableUsage(setUsageDisabled(e.target.checked))} />
             이 브라우저에서 통계 수집 끄기

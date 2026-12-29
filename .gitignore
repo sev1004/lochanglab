@@ -15,3 +15,5 @@ coverage/
 분석데이터/
 workers/lostark-api/node_modules/
 workers/lostark-api/.dev.vars
+
+/public/ocr/

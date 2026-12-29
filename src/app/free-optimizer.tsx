@@ -24,7 +24,8 @@ const relative = (value: number, base: number) =>
 const billions = (n: number) => (n / 1e8).toFixed(3) + "억";
 type Ranking = Awaited<ReturnType<typeof rankFreeChanges>>;
 
-export function FreeOptimizer({ consultOnly,openConsult,starterPreview,profile, base, style, activeNames, score, inspect, apply, limitSwiftness }: {
+export function FreeOptimizer({ report,consultOnly,openConsult,starterPreview,profile, base, style, activeNames, score, inspect, apply, limitSwiftness }: {
+  report:import("./combat-report").ReportControl;
   consultOnly:boolean;
   openConsult:()=>void;
   starterPreview:StarterPreview;
@@ -93,6 +94,7 @@ export function FreeOptimizer({ consultOnly,openConsult,starterPreview,profile, 
   return (
     <section className="free-opt" data-ui-width-group={consultOnly ? undefined : "무료 최적화"}>
       {consultOnly ? <GlavierConsult
+        report={report}
         starterPreview={starterPreview}
         initialPlan={discussion==null?undefined:ranking?.plans[discussion]}
 

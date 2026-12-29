@@ -1,3 +1,4 @@
+import {validBuild,withCombos} from "../../src/lib/build-usage.ts";
 const actions=["visit","time","search","chat","222","333","113","122"] as const;
 type Event={action:typeof actions[number];day:string;id:string;returning:boolean;seconds:number};
 const day=(now:number)=>new Date(now+32400000).toISOString().slice(0,10);
@@ -11,11 +12,21 @@ export function validEvent(input:unknown,now:number):input is Event{
 }
 type Storage={sql:{exec:(sql:string,...args:(string|number)[])=>Iterable<unknown>};
   getAlarm():Promise<number|null>;setAlarm(time:number):Promise<void>};
+const groupedBuilds = `SELECT b.day,b.phase,b.grid,
+  json_extract(j.value,'$[0]') kind,json_extract(j.value,'$[1]') label,
+  COUNT(*) n,SUM(json_extract(j.value,'$[2]')) total
+  FROM builds b,json_each(b.items) j GROUP BY b.day,b.phase,b.grid,kind,label
+  UNION ALL SELECT day,phase,grid,'전체','전체',count(*),0 FROM builds GROUP BY day,phase,grid
+  UNION ALL SELECT b.day,b.phase,b.grid,'코어 전환',a.grid||' → '||b.grid,count(*),0
+  FROM builds b JOIN builds a ON a.day=b.day AND a.hash=b.hash AND a.phase='검색'
+  WHERE b.phase!='검색' GROUP BY b.day,b.phase,b.grid,a.grid`;
 export class UsageStats {
   storage:Storage;
   constructor(state:{storage:Storage}){
     this.storage=state.storage;
     const sql=state.storage.sql;
+    sql.exec("CREATE TABLE IF NOT EXISTS builds (day TEXT,phase TEXT,hash TEXT,grid TEXT,items TEXT,PRIMARY KEY(day,phase,hash))");
+    sql.exec("CREATE TABLE IF NOT EXISTS buildHistory(day TEXT,phase TEXT,grid TEXT,kind TEXT,label TEXT,n INTEGER,total INTEGER,PRIMARY KEY(day,phase,grid,kind,label))");
     sql.exec("CREATE TABLE IF NOT EXISTS devices (digest TEXT PRIMARY KEY,code TEXT UNIQUE,expires INTEGER NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS seen (day TEXT,id TEXT,repeat INTEGER,search INTEGER,chat INTEGER,seconds INTEGER,p222 INTEGER,p333 INTEGER,p113 INTEGER,p122 INTEGER,PRIMARY KEY(day,id))");
     sql.exec("CREATE VIEW IF NOT EXISTS totals AS SELECT day,count(*) visitors,sum(repeat) returningUsers,sum(search) searches,sum(chat) chats,sum(chat>0) chatUsers,sum(seconds) seconds,sum(p222) p222,sum(p333) p333,sum(p113) p113,sum(p122) p122 FROM seen GROUP BY day");
@@ -25,11 +36,14 @@ export class UsageStats {
   async alarm(){
     const sql=this.storage.sql;
     const today=day(Date.now());
+    sql.exec("INSERT OR REPLACE INTO buildHistory SELECT * FROM ("+groupedBuilds+") WHERE day < ?",today);
+    sql.exec("DELETE FROM builds WHERE day < ?",today);
+    sql.exec("DELETE FROM buildHistory WHERE day < ?",day(Date.now()-30*86400000));
     sql.exec("DELETE FROM devices WHERE expires<=?",Date.now());
     sql.exec("INSERT OR REPLACE INTO history SELECT * FROM totals WHERE day < ?",today);
     sql.exec("DELETE FROM seen WHERE day < ?",today);
     sql.exec("DELETE FROM history WHERE day < ?",day(Date.now()-90*86400000));
-    if([...sql.exec("SELECT 1 FROM seen UNION ALL SELECT 1 FROM devices LIMIT 1")].length)await this.schedule();
+    if([...sql.exec("SELECT 1 FROM seen UNION ALL SELECT 1 FROM devices UNION ALL SELECT 1 FROM builds LIMIT 1")].length)await this.schedule();
   }
   async schedule(){
     await this.storage.setAlarm(Date.parse(day(Date.now())+"T00:00:00+09:00")+86460000);
@@ -64,8 +78,20 @@ export class UsageStats {
       if(!d || d.code!==null)return new Response(null,{status:d?425:403});
     }
     if(request.method==="GET"){
+      const date=new URL(request.url).searchParams.get("builds");
+      if(date){
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return new Response(null,{status:400});
+        return Response.json([...sql.exec("SELECT * FROM buildHistory WHERE day=? UNION ALL SELECT * FROM ("+groupedBuilds+") WHERE day=?",date,date)],{headers:{"Cache-Control":"no-store"}});
+      }
       const rows=[...sql.exec("SELECT * FROM history UNION ALL SELECT * FROM totals ORDER BY day DESC LIMIT 31")];
       return Response.json(rows,{headers:{"Cache-Control":"no-store"}});
+    }
+    if(path==="/build"){
+      const b=await request.json();
+      if(!validBuild(b,day(Date.now())))return new Response(null,{status:400});
+      if(await this.storage.getAlarm()===null)await this.schedule();
+      sql.exec("INSERT OR REPLACE INTO builds VALUES(?,?,?,?,?)",b.day,b.phase,b.hash,b.grid,JSON.stringify(withCombos(b.items)));
+      return new Response(null,{status:204});
     }
     const e=await request.json() as Event;
     if(await this.storage.getAlarm()===null) await this.schedule();
@@ -92,6 +118,7 @@ export async function usageRoute(req:Request,env:UsageEnv,report:boolean){
     const auth=req.headers.get("Authorization");
     const admin=auth==="Bearer "+env.USAGE_TOKEN;
     const url=new URL(req.url);
+    const query="?builds="+encodeURIComponent(url.searchParams.get("builds")??"");
     const action=url.searchParams.get("action");
     const post=req.method==="POST";
     if(admin && post && (action==="approve" || action==="revoke")){
@@ -99,7 +126,7 @@ export async function usageRoute(req:Request,env:UsageEnv,report:boolean){
       if(action==="approve" && !/^[A-F0-9]{8}$/.test(code))return fail(400);
       return store.fetch(new Request("https://internal/"+action,{method:"POST",headers:{code}}));
     }
-    if(admin && req.method==="GET")return store.fetch(new Request("https://internal/report"));
+    if(admin && req.method==="GET")return store.fetch(new Request("https://internal/report"+query));
     if(req.headers.get("Origin")!=="https://lochanglab.pages.dev")return fail(403);
     const pair=post && action==="pair";
     const token=pair?"mobile."+crypto.randomUUID()+crypto.randomUUID():auth?.match(/^Bearer (mobile\.[a-f0-9-]{72})$/)?.[1];
@@ -113,12 +140,16 @@ export async function usageRoute(req:Request,env:UsageEnv,report:boolean){
     }
     if(post && action==="logout")return store.fetch(new Request("https://internal/logout",{method:"POST",headers:{digest}}));
     if(req.method!=="GET")return fail(403);
-    return store.fetch(new Request("https://internal/device",{headers:{digest}}));
+    return store.fetch(new Request("https://internal/device"+query,{headers:{digest}}));
   }
   if(req.method!=="POST")return fail(405);
   const size=Number(req.headers.get("Content-Length"));
-  if(!size || size>256)return fail(413);
+  if(!size || size>8192)return fail(413);
   const data=await req.json().catch(()=>null);
+  if(validBuild(data,day(Date.now()))){
+    return store.fetch(new Request("https://internal/build",{method:"POST",body:JSON.stringify(data)}));
+  }
+  if(size>256)return fail(413);
   if(!validEvent(data,Date.now()))return fail(400);
   return store.fetch(new Request("https://internal/event",{method:"POST",body:JSON.stringify(data)}));
 }

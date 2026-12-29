@@ -1,3 +1,5 @@
+import {CombatReport,type ReportControl} from "./combat-report";
+import {reportLines} from "../lib/combat-report";
 import {requestedPreset,presetNames} from "../lib/consult-preset";
 import {flurryLabels,type FlurryMode} from "../domain/combat/flurry-cycle";
 import type {StarterCode} from "../domain/combat/pinnacle-apply";
@@ -44,7 +46,8 @@ function description(turn:Turn) {
 export type StarterPreview=(code:StarterCode,mode:FlurryMode)=>
   {error:string}|{skills:string;gems:number;notes:string[];apply:()=>void};
 
-export function GlavierConsult({initialPlan,starterPreview,bookPreferences,profile,style,activeNames,inspect,ranking,constraints,candidates,apply,undo}:{
+export function GlavierConsult({report,initialPlan,starterPreview,bookPreferences,profile,style,activeNames,inspect,ranking,constraints,candidates,apply,undo}:{
+  report:ReportControl;
   initialPlan?:Plan; starterPreview:StarterPreview;
   bookPreferences:Record<string,number|null>;
   profile:CharacterProfile; style:"절정"|"절제"|null; activeNames:Set<string>;
@@ -145,7 +148,7 @@ export function GlavierConsult({initialPlan,starterPreview,bookPreferences,profi
       const pair=direct.length===1 && direct[0].changes.length===2 &&
         direct[0].changes.some(c=>c.group==="특성") && direct[0].changes.some(c=>c.group==="각인" && !c.book);
       const needsSimulation=/직접\s*계산|시너지|[0-6]\s*중첩/.test(text);
-      if(!focusPlan && !needsSimulation && (pair || (scope && !direct.length))){
+      if(!report.data && !focusPlan && !needsSimulation && (pair || (scope && !direct.length))){
         status("장착 각인의 슬롯 배치와 특성별 사이클 DPS를 계산하고 있어요…");
         const {best,checked,fixed,ranking:slots}=await compareAllocations(profile,changes,scope??[],score,signal,pair?direct[0].changes:undefined);
         signal.throwIfAborted();
@@ -208,6 +211,8 @@ export function GlavierConsult({initialPlan,starterPreview,bookPreferences,profi
       const stats=profile.arkPassive.stats ?? [];
       const support=profile.support;
       const setup=[
+        ...(report.current!=null?["계산기 연격 사이클 "+report.current+" CPM"]:[]),
+        ...(report.data?reportLines(report.data):[]),
         ...(focusPlan && list[0]?.label===planText ? ["사용자가 선택한 무료 추천은 c0이다. 이 안을 우선 설명하고 picks에 포함한다."] : []),
         ...(base.raidNote ? [base.raidNote+" · current와 options 모두 반영 완료. 만찬 주스탯과 서폿 공증은 설정값 그대로."] : []),
         ...(memo?"캐릭터 선호 조건 "+memo:"").match(/[\s\S]{1,320}/g)??[],
@@ -341,7 +346,7 @@ export function GlavierConsult({initialPlan,starterPreview,bookPreferences,profi
     <div className="consult" data-ui-width-row="">
       <header>
         <h2>AI 상담</h2>
-        {turns.length>0 && <button type="button" onClick={()=>{cancel();update([]);setSummary("");edit("");fail("");expand(false);}}>새 대화</button>}
+        {turns.length>0 && <button type="button" onClick={()=>{cancel();report.attach();update([]);setSummary("");edit("");fail("");expand(false);}}>새 대화</button>}
       </header>
       <p>{endpoint() ? "GPT가 현재 계산값과 창술사 자료를 참고해 설명해요. 변경안은 직접 선택할 때만 적용됩니다." : "현재 계산기 자료 검색 모드입니다. 스킬이나 프리셋 이름으로 찾아보세요."}</p>
       <details className="consult-memory">
@@ -454,6 +459,12 @@ export function GlavierConsult({initialPlan,starterPreview,bookPreferences,profi
         setSummary(s=>[...s.split("\n").filter(Boolean),"직전 변경을 되돌림"].slice(-20).join("\n"));
         undo();
       }}>적용 전으로 되돌리기</button>}
+      <CombatReport control={report} disabled={!!busy}/>
+      {report.data && (
+        <button type="button" disabled={!!busy} onClick={()=>edit("전분의 실전 CPM과 백어택을 기준으로 현재 세팅에서 개선할 부분을 알려줘.")}>
+          실전 기록으로 질문 작성
+        </button>
+      )}
       <div className="consult-samples">
         <button type="button" disabled={!!busy} onClick={()=>void ask("연격 세팅해줘")}>연격 222로 변경</button>
         <button type="button" disabled={!!busy} onClick={()=>void ask("기량·신속과 각인 슬롯 동시 비교")}>

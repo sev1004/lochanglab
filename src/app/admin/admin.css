@@ -37,3 +37,9 @@
 .usage-admin .pair-device h2 {margin-bottom:8px}
 .usage-admin .pair-device p {font-size:13px;color:#aebcd1}
 .usage-admin .pair-device button {background:#77e1c3}
+
+.build-stats {margin-top:16px}
+.build-stats header {justify-content:flex-start;gap:6px}
+.build-stats .usage-bar {display:grid;grid-template-columns:minmax(0,1fr) 28% minmax(90px,auto);overflow-wrap:anywhere}
+.build-stats meter {width:100%}
+.build-stats b small {display:block}

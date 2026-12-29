@@ -1,6 +1,7 @@
 "use client";
 
 import {useEffect,useRef,useState} from "react";
+import {phases,comboKinds,buildKinds,type BuildRow,type Phase} from "../../lib/build-usage";
 import {koreanDay} from "../../lib/usage";
 
 type Row={day:string;visitors:number;returningUsers:number;searches:number;chats:number;chatUsers:number;
@@ -217,6 +218,69 @@ export default function Dashboard(){
           <small>선택한 날짜의 실제 적용 횟수 기준</small>
         </section>
       </div>
+      <BuildStats key={selected+now} date={selected} token={key.current} />
     </main>
+  );
+}
+
+function BuildStats({date,token}:{date:string;token:string}){
+  const [rows,setRows]=useState<BuildRow[]>();
+  const [error,fail]=useState(false);
+  const [phase,setPhase]=useState<Phase>("검색");
+  const [grid,setGrid]=useState("");
+  const [kind,setKind]=useState("아크그리드");
+  useEffect(()=>{
+    const controller=new AbortController();
+    fetch(endpoint.split("?")[0]+"?builds="+encodeURIComponent(date),{
+      signal:controller.signal,headers:{Authorization:"Bearer "+token},cache:"no-store",redirect:"error"
+    }).then(async r=>{
+      if(!r.ok)throw Error();
+      const data=await r.json();
+      if(!Array.isArray(data))throw Error();
+      setRows(data.filter(row=>row.phase));
+    }).catch(()=>{if(!controller.signal.aborted)fail(true);});
+    return ()=>controller.abort();
+  },[date,token]);
+  const filtered=(rows??[]).filter(r=>r.phase===phase);
+  const all=filtered.filter(r=>r.kind==="전체");
+  const groups=new Map<string,{n:number;total:number}>();
+  const overall=kind==="아크그리드";
+  const include=(r:BuildRow)=>overall||!grid||r.grid===grid;
+  const count=(kind==="코어 전환"?filtered.filter(r=>r.kind===kind):all).filter(include).reduce((v,r)=>v+r.n,0);
+  for(const r of filtered.filter(r=>include(r)&&r.kind===(overall?"전체":kind))){
+    const label=overall?r.grid:r.label;
+    const v=groups.get(label)??{n:0,total:0};
+    groups.set(label,{n:v.n+r.n,total:v.total+r.total});
+  }
+  return (
+    <section className="build-stats">
+      <h2>세팅 분포 · {count} 캐릭터</h2>
+      <header>
+        <select aria-label="세팅 시점" value={phase} onChange={e=>{setPhase(e.target.value as Phase);setGrid("");if(kind==="코어 전환")setKind("아크그리드");}}>
+          {phases.map(v=><option key={v}>{v}</option>)}
+        </select>
+        <select aria-label="세팅 항목" value={kind} onChange={e=>setKind(e.target.value)}>
+          {["아크그리드",...buildKinds].filter(k=>k!=="코어 전환"||phase!=="검색").map(v=><option key={v}>{v}</option>)}
+        </select>
+        {!overall && <select aria-label="코어 조합" value={grid} onChange={e=>setGrid(e.target.value)}>
+          <option value="">전체 조합</option>
+          {all.map(r=><option key={r.grid}>{r.grid}</option>)}
+        </select>}
+      </header>
+      {kind==="코어 전환" && <p>같은 날의 마지막 검색과 {phase} 조합을 비교합니다. 두 기록이 모두 있는 캐릭터가 기준입니다.</p>}
+      {kind==="슬롯 조합" && <p>+7 슬롯 두 개에 채용한 각인 조합입니다.</p>}
+      {kind==="난무 구성" && <p>절정 222의 스킬 레벨로 분류한 구성입니다. 철량추가 있으면 반월섬·맹룡열파·선풍참혼·회선창 순으로 짝을 판정합니다.</p>}
+      <small>한국 시간 하루에 캐릭터별로 각 시점의 마지막 구성만 집계합니다. 여러 항목을 함께 채용할 수 있습니다.</small>
+      {!count && <p>{error?"세팅 통계를 불러오지 못했습니다.":rows?"해당 기록이 없습니다.":"집계 중…"}</p>}
+      {[...groups].sort((a,b)=>b[1].n-a[1].n).map(([label,v])=>(
+        <div className="usage-bar" key={label}>
+          <span>{label}</span>
+          <meter min={0} max={count||1} value={v.n} aria-label={label}/>
+          <b>{v.n}명 · {rate(v.n,count)}
+            {!overall && ![...comboKinds,"트포","슬롯 +7","난무 구성"].includes(kind) && <small> 평균 {(v.total/v.n).toFixed(2)}{kind==="각인"?" 슬롯":kind==="코어"||kind==="특성"?"P":"레벨"}</small>}
+          </b>
+        </div>
+      ))}
+    </section>
   );
 }

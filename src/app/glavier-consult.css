@@ -72,3 +72,21 @@
 .consult-memory small { display: block; margin: 4px 0 10px; color: #b4c4da; }
 .consult-memory p { max-height: 11em; overflow: auto; }
 .consult-card small { color: #b5d1ed; line-height: 1.6; }
+
+.report-import {margin:14px 0;border:1px solid #42536c;border-radius:10px;background:#111b2b;padding:12px}
+.report-import summary {cursor:pointer;color:#91dfff;font-weight:700}
+.report-import fieldset {grid-template-columns:minmax(0,1fr);border:0;margin:0;padding:0;min-width:0;display:grid;gap:10px}
+.report-import small {color:#b6c9df}
+.report-import label,.log-actions {display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.free-opt .report-import :is(input,select,button) {width:auto;max-width:100%;min-width:0;box-sizing:border-box;min-height:36px;height:36px;margin:0;padding:0 8px;font-size:13px;background:#18283b;color:#ecf5ff;border:1px solid #455a76;border-radius:6px}
+.free-opt .report-import input[type=file] {padding:6px}
+.free-opt .report-import button:disabled {opacity:.55}
+.free-opt .report-import button:enabled:hover {border-color:#70cdff}
+.log-table>div {display:grid;grid-template-columns:minmax(85px,2fr) repeat(3,minmax(42px,1fr)) 50px 32px;gap:5px;align-items:center;font-size:12px;margin:4px 0}
+.log-table b {color:#76e2c5;text-align:center}
+.free-opt .log-table :is(input,select,button) {width:100%;padding:0 2px;text-align:center}
+@media(max-width:580px){
+  .report-import{padding:7px}
+  .log-table>div{grid-template-columns: minmax(52px,1.6fr) .78fr 1fr 1fr 34px 24px;gap:2px;font-size:11px}
+  .free-opt .log-table :is(input,select,button){font-size:11px;padding:0}
+}
