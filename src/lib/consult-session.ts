@@ -4,9 +4,10 @@ import {readTopic, type ComparisonTopic} from "../domain/combat/consult-opportun
 import type { Metrics } from "./glavier-consult.ts";
 
 export const historyLimit=60;
+export const questionLimit=3000;
 export const secretText=(s:string)=>/sk-[\w-]{12,}|eyJ[\w-]{15,}\.|Bearer\s+\S{10,}/i.test(s);
 export type RecordTurn={
-  question:string;answer:string;current:Metrics;offline:boolean;calculated?:boolean;
+  question:string;answer:string;current:Metrics;offline:boolean;calculated?:boolean;recovered?:boolean;
   recap?:string; sourceKeys?:string[];
   comparison?:ComparisonTopic;
   waitTopic?:WaitTopic;
@@ -28,13 +29,13 @@ export function parseSession(raw:string|null) {
   if(Array.isArray(data?.records)) for(const item of data.records.slice(-historyLimit)) {
     if(typeof item?.question!=="string" || typeof item.answer!=="string" ||
       !Number.isFinite(item.current?.dps) || secretText(JSON.stringify(item))) continue;
-    records.push({question:item.question.slice(0,3000),answer:item.answer.slice(0,15000),
+    records.push({question:item.question.slice(0,questionLimit),answer:item.answer.slice(0,15000),
       sourceKeys:Array.isArray(item.sourceKeys) ? item.sourceKeys.slice(0,8).filter((k:unknown)=>typeof k==="string" && k.length<=256) : [],
-      current:item.current,offline:!!item.offline,calculated:!!item.calculated,
+      current:item.current,offline:!!item.offline,calculated:!!item.calculated,recovered:!!item.recovered,
       comparison:readTopic(item.comparison),
       waitTopic:readWaitTopic(item.waitTopic),
       cpmTopic:readCpmTopic(item.cpmTopic),
-      cpmQuestion:typeof item.cpmQuestion==="string"?item.cpmQuestion.slice(0,3000):undefined,
+      cpmQuestion:typeof item.cpmQuestion==="string"?item.cpmQuestion.slice(0,questionLimit):undefined,
       practiceBuild:typeof item.practiceBuild==="string"?item.practiceBuild.slice(0,4):undefined,
       practiceTopic:typeof item.practiceTopic==="string"?item.practiceTopic.slice(0,50):undefined,
       recap:typeof item.recap==="string"?item.recap.slice(0,4000):""});

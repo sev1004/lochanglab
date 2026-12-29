@@ -9,6 +9,7 @@ export {
 export type TurnCheck = (
   input: WaitInput,
   signal: AbortSignal,
+  requested?: number,
 ) => Promise<string | null>;
 export const waitQuestion =
   "청룡진 턴에 유성 후 X를 눌렀는데 적필 쿨이 2~3초 남으면 기다릴까?";
@@ -111,37 +112,43 @@ function windowLines(
   window: WaitWindow,
   input: WaitInput,
   recorded?: number | null,
+  comparison?: WaitWindow,
+  basis?: string,
 ) {
-  const { target, fractional, now, bands } = window;
+  const { target, fractional, now } = window;
   const rate = (v: number) => v.toFixed(2) + " CPM";
   const reference = fractional
     ? rate(target)
     : `목표 ${rate(target)} · 적룡포 ${now.count}회`;
   const lines = [
-    "**다음 턴까지 고려하면**",
-    `즉시 적룡포만 청룡진을 받는 경우(${reference})와 비교했어요. 적필 쿨 ${now.seconds.toFixed(2)}초 동안 조우 순서를 한 번 바꿨어요.`,
+    "**다음 턴까지 고려하면**" + (basis ? " · " + basis : ""),
+    `즉시 적룡포만 청룡진을 받는 경우${comparison ? "" : "("+reference+")"}와 비교했어요. 적필 쿨 ${now.seconds.toFixed(2)}초 동안 조우 순서를 한 번 바꿨어요.`,
   ];
-  for (const band of bands) {
-    const label =
-      band.blue === 1 ? "대기 후 적필만 청룡진" : "대기 중 청룡진 종료";
-    let result = "같은 횟수에서 " + winner(band.sameRate.dps - now.dps, 3);
-    if (band.lowest != null && band.minCount != null) {
-      const cpmRange =
-        band.lowest === target
-          ? rate(target)
-          : band.lowest.toFixed(2) + "~" + rate(target);
-      const uses =
-        band.minCount === now.count
-          ? now.count
-          : band.minCount + "~" + now.count;
-      result =
-        (fractional ? cpmRange : `적룡포 ${uses}회`) + " 유지 시 대기 우위";
+  for (const group of [window, ...(comparison ? [comparison] : [])]) {
+    const {target, now, bands} = group;
+    if (comparison) lines.push("기준 " + rate(target) + (fractional ? "" : " · 적룡포 " + now.count + "회"));
+    for (const band of bands) {
+      const label =
+        band.blue === 1 ? "대기 후 적필만 청룡진" : "대기 중 청룡진 종료";
+      let result = "같은 횟수에서 " + winner(band.sameRate.dps - now.dps, 3);
+      if (band.lowest != null && band.minCount != null) {
+        const cpmRange =
+          band.lowest === target
+            ? rate(target)
+            : band.lowest.toFixed(2) + "~" + rate(target);
+        const uses =
+          band.minCount === now.count
+            ? now.count
+            : band.minCount + "~" + now.count;
+        result =
+          (fractional ? cpmRange : `적룡포 ${uses}회`) + " 유지 시 대기 우위";
+      }
+      const observed =
+        band.after && input.afterCpm != null
+          ? ` · ${rate(input.afterCpm)}일 때 ${winner(band.after.dps - now.dps, 3)} DPS`
+          : "";
+      lines.push(`- ${label} → **${result}**${observed}`);
     }
-    const observed =
-      band.after && input.afterCpm != null
-        ? ` · ${rate(input.afterCpm)}일 때 ${winner(band.after.dps - now.dps, 3)} DPS`
-        : "";
-    lines.push(`- ${label} → **${result}**${observed}`);
   }
   if (recorded != null)
     lines.push(
@@ -162,6 +169,8 @@ export function describeWait(
   context: TimingContext,
   window: WaitWindow | null,
   reason?: string,
+  comparison?: WaitWindow,
+  basis?: string,
 ) {
   const cases = waitCases(hit);
   if (!cases) return null;
@@ -191,7 +200,7 @@ export function describeWait(
     ...timingLines(input, context),
     "",
     ...(window
-      ? windowLines(window, input, context.recorded)
+      ? windowLines(window, input, context.recorded, comparison, basis)
       : [
           reason ??
             "현재 사이클에서는 두 순서의 횟수를 검증할 수 없어 이번 두 스킬만 비교했어요.",

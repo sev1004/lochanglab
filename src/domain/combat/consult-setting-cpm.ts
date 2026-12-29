@@ -10,9 +10,13 @@ import type {
 export { settingCpmQuestion } from "./consult-setting-question.ts";
 import { formatConsultGain } from "../../lib/consult-claims.ts";
 
+import { describeBasis, raidCpmBasis, type RaidCpmBasis } from "./consult-raid-cpm.ts";
+
 type Sample = { dps: number; effective: number };
 export type SettingRun = {
   target: number;
+  basis?: RaidCpmBasis;
+  manual?: boolean;
   fractional: boolean;
   simulate: (target: number) => Sample | null;
 };
@@ -183,9 +187,9 @@ export function checkedSlotComparison(
   if (!variants.length) return;
   const choices = [];
   const notes = [
-    "각인 슬롯 +" +
-      query.slotLevel +
-      " 고정. 아래에서 확인된 변경안만 비교한다.",
+    query.slotLevel == null
+      ? "요청한 동시 변경을 한 번에 계산했다. 단독 변경의 효과로 설명하지 않는다."
+      : "각인 슬롯 +" + query.slotLevel + " 고정. 아래에서 확인된 변경안만 비교한다.",
   ];
   for (const steps of variants) {
     const checked = checkedSettingEdit(query, profile, steps, preferences);
@@ -234,16 +238,17 @@ function rateText(rate: number, effective: number) {
 }
 // Each run has its own finisher cooldown, cast counts, tripod multipliers and rotation.
 // The first win need not be a permanent win, especially with discrete turns.
-export async function settingThreshold(
+async function thresholds(
   run: SettingRun,
-  baseline: number,
+  baselines: number[],
   signal: AbortSignal,
 ) {
-  if (!(baseline > 0) || !Number.isFinite(baseline)) return;
-  let first: number | undefined;
-  let effective = 0,
-    dip = false;
+  if (!baselines.length || baselines.some(v => !Number.isFinite(v) || v <= 0)) return;
+  const states = baselines.map(baseline => ({
+    baseline: Math.round(baseline), first: undefined as number | undefined, effective: 0, dip: false,
+  }));
   let start = performance.now();
+  // Evaluate each target once even when comparing several raid assumptions.
   for (let i = 100; i <= 1000; i++) {
     if (performance.now() - start > 16) {
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -252,23 +257,65 @@ export async function settingThreshold(
     signal.throwIfAborted();
     const sample = run.simulate(i / 100);
     if (!validSample(sample)) return;
-    if (Math.round(sample.dps) > Math.round(baseline)) {
-      if (first == null) {
-        first = i / 100;
-        effective = sample.effective;
-      }
-    } else if (first != null) {
-      dip = true;
-      break;
+    for (const row of states) {
+      if (row.dip) continue;
+      if (Math.round(sample.dps) > row.baseline) {
+        if (row.first == null) {
+          row.first = i / 100;
+          row.effective = sample.effective;
+        }
+      } else if (row.first != null) row.dip = true;
     }
+    if (states.every(row => row.dip)) break;
   }
-  const label =
-    first == null
-      ? "1~10 CPM에서 기존 DPS를 넘지 못해요"
-      : "첫 추월 " +
-        rateText(first, effective) +
-        (dip ? " · 이후 다시 동률 또는 하락하는 구간 있음" : "");
-  return { first, effective, dip, label };
+  return states.map(({first,effective,dip}) => ({
+    first, effective, dip,
+    label: first == null ? "1~10 CPM에서 기존 DPS를 넘지 못해요" :
+      "첫 추월 " + rateText(first, effective) +
+      (dip ? " · 이후 다시 동률 또는 하락하는 구간 있음" : ""),
+  }));
+}
+
+export async function settingThreshold(run: SettingRun, baseline: number, signal: AbortSignal) {
+  return (await thresholds(run, [baseline], signal))?.[0];
+}
+
+export function settingBasis(run: SettingRun, before?: number): RaidCpmBasis {
+  return before == null ? run.basis ?? raidCpmBasis(undefined, run.manual ? run.target : undefined)
+    : raidCpmBasis(undefined, undefined, before);
+}
+
+async function comparisonRows(
+  original: SettingRun,
+  run: SettingRun,
+  basis: RaidCpmBasis,
+  signal: AbortSignal,
+  after?: number,
+) {
+  if (original.fractional !== run.fractional) return;
+  const rows = [];
+  for (const before of basis.rates) {
+    const reference = original.simulate(before);
+    const rate = after ?? before;
+    const sample = run.simulate(rate);
+    if (!validSample(reference) || !validSample(sample)) return;
+    const pct = (Math.round(sample.dps) / Math.round(reference.dps) - 1) * 100;
+    rows.push({before, rate, reference, sample, pct});
+  }
+  const crossing = await thresholds(run, rows.map(x => x.reference.dps), signal);
+  if (!crossing) return;
+  return rows.map((row, i) => ({ ...row, threshold: crossing[i] }));
+}
+
+export async function settingCpmNote(
+  original: SettingRun, run: SettingRun, signal: AbortSignal, before?: number,
+) {
+  const basis = settingBasis(original, before);
+  const rows = await comparisonRows(original, run, basis, signal);
+  if (!rows?.length) return;
+  return basis.source + " · " + rows.map(({ before, reference, threshold }) =>
+    "현재 " + rateText(before, reference.effective) + " → 변경 후 " + threshold.label
+  ).join(" / ") + (run.fractional ? "" : " · 정수 반복");
 }
 
 export async function settingAnswer(
@@ -279,54 +326,33 @@ export async function settingAnswer(
 ) {
   if (query.invalid)
     return "적룡포 CPM은 1~10 사이에서 소수 둘째 자리까지 비교할 수 있어요.";
-  const before = query.before ?? original.target;
-  const reference = original.simulate(before);
-  if (!validSample(reference))
-    return "현재 연격의 조우와 집중 반복에 적룡포가 한 번씩 있는지 확인해 주세요.";
+  const basis = settingBasis(original, query.before);
   const results: string[] = [];
   for (const { label, run } of choices) {
-    const rate = query.after ?? before;
-    const sample = run.simulate(rate);
-    if (!validSample(sample)) return "";
-    const threshold = await settingThreshold(run, reference.dps, signal);
-    if (!threshold) return "";
-    const pct = (Math.round(sample.dps) / Math.round(reference.dps) - 1) * 100;
-    const verdict =
-      Math.abs(pct) < 0.01
-        ? "사실상 동률"
-        : pct > 0
-          ? "변경안이 유리해요"
-          : "기존 세팅이 유리해요";
-    results.push(
-      "**" +
-        rateText(rate, sample.effective) +
-        "이면 " +
-        verdict +
-        "**\n" +
-        "- " +
-        label +
-        "\n" +
-        "- 변경 후 " +
-        amount(sample.dps) +
-        " (" +
-        formatConsultGain(pct) +
-        ") · " +
-        threshold.label,
-    );
+    const rows = await comparisonRows(original, run, basis, signal, query.after);
+    if (!rows?.length) return "";
+    const lines = ["**" + label + "**"];
+    for (const {before, reference, rate, sample, pct, threshold} of rows) {
+      const verdict = Math.abs(pct) < 0.01 ? "사실상 동률" :
+        pct > 0 ? "변경안이 유리해요" : "기존 세팅이 유리해요";
+      lines.push(
+        "- 현재 " + rateText(before, reference.effective) + " → " + amount(reference.dps),
+        "  변경 후 **" + rateText(rate, sample.effective) + "이면 " + verdict + "**",
+        "  " + amount(sample.dps) + " (" + formatConsultGain(pct) + ") · " + threshold.label,
+      );
+    }
+    results.push(lines.join("\n"));
   }
   if (!results.length)
     return "이 조건에서는 변경안의 CPM을 확인할 수 없어요. 현재 각인과 옮길 특성 포인트를 확인해 주세요.";
   return [
+    "적룡포 기준 · " + describeBasis(basis),
     ...results,
-    "기준 · 현재 세팅 " +
-      rateText(before, reference.effective) +
-      " → " +
-      amount(reference.dps),
+    query.swapNames.includes("질량 증가") ?
+      "공속이 줄면 적룡포 횟수도 줄 수 있어요. 공속 변화만으로 실제 CPM을 정하지 않으니, 같은 레이드에서 변경 후 기록과 비교하세요." : "",
     "적룡포 목표 1~10 CPM · 0.01 단위 · " +
-      (original.fractional
-        ? "소수점 횟수를 반영했어요."
-        : "완료한 반복만 반영했어요."),
-  ].join("\n\n");
+      (original.fractional ? "소수점 횟수를 반영했어요." : "완료한 반복만 반영했어요."),
+  ].filter(Boolean).join("\n\n");
 }
 
 export async function compareSettingCpm(
@@ -354,7 +380,8 @@ export async function compareSettingCpm(
           : "현재 세팅에서 요청한 변경을 모두 적용할 수 없어요. 교체할 두 각인 이름과 옮길 수 있는 특성 포인트를 확인해 주세요.",
     };
   const original = sample(base, raid);
-  const reference = original?.simulate(query.before ?? original.target);
+  const rates = original && settingBasis(original, query.before).rates;
+  const reference = original?.simulate(rates?.[0] ?? original.target);
   if (!original || !reference || !validSample(reference))
     return { answer: "조우와 집중 반복에 적룡포를 한 번씩 넣어 주세요." };
   const choices = [];
@@ -390,7 +417,7 @@ export async function compareSettingCpm(
     ]
       .filter(Boolean)
       .join("\n\n"),
-    dps: reference.dps,
+    dps: rates?.length === 1 ? reference.dps : undefined,
     topic: {
       ...query.topic,
       replacement: names.length === 1 ? names[0] : undefined,

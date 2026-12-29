@@ -182,9 +182,10 @@ export function compareOpportunity(
   base: number,
   levels: Record<string, number>,
   prior?: ComparisonTopic,
+  move?: Transfer,
 ) {
   const q = compact(question);
-  const transfer = statTransfer(q) ?? prior?.transfer;
+  const transfer = move ?? statTransfer(q) ?? prior?.transfer;
   const active = profile.engravingDetails.map((x) => x.name);
   const manual = Object.keys(levels);
   const named = namedBooks(q);

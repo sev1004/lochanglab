@@ -16,6 +16,7 @@ import { describeWait, type TurnCheck, type TurnHit } from "../domain/combat/con
 import { compareWaitWindow, reorderOpener, type WaitSample } from "../domain/combat/consult-wait-cycle";
 import { cpm as reportCpm } from "../lib/combat-report";
 import type { SettingSampler } from "../domain/combat/consult-setting-cpm";
+import { raidCpmBasis } from "../domain/combat/consult-raid-cpm";
 import { compareDragonCpm, unavailable, type CpmCheck } from "../domain/combat/consult-cpm";
 import { raidSpeedBonus, type RaidSpeedPolicy } from "../domain/combat/consult-speed";
 import { buildSummary } from "../lib/build-usage";
@@ -3416,7 +3417,7 @@ export default function Home() {
     return { before, source, result, active };
   }
   const checkTurn:TurnCheck|undefined=isJeoljeong222 && arkGridShorthand==="222" && character?.partTwo
-    ? async (input,signal)=>{
+    ? async (input,signal,requested)=>{
       // Build a private consultation snapshot. The live simulation owns the editor's cast log.
       const {raid}=input;
       const snapshot=buildUnifiedCombatSnapshot(character,avatarGrades,stoneEffects,gems,supportRageBuff,
@@ -3459,8 +3460,9 @@ export default function Home() {
         return describeWait(single,input,context,null,"유성강천과 청룡진이 모두 있는 조우를 가정했어요. 현재 스킬로는 순서별 CPM을 비교할 수 없어요.");
       const cache=new Map<string,SingleSkillCalculationResult>();
       const samples=new Map<string,WaitSample>();
-      const windowResult=await compareWaitWindow({
-        target:target222, fractional:fractionalCasts, afterCpm:input.afterCpm, signal,
+      const basis=raidCpmBasis(combatLog,selected222 ? target222 : undefined,requested);
+      const compareWindow=(target:number)=>compareWaitWindow({
+        target, fractional:fractionalCasts, afterCpm:input.afterCpm, signal,
         simulate:(rate,order,blue)=>{
           const seq=buildSequence(sim,undefined,rate);
           if(!seq?.seconds)return null;
@@ -3480,7 +3482,9 @@ export default function Home() {
           return sample;
         },
       });
-      return describeWait(single,input,context,windowResult);
+      const first=await compareWindow(basis.rates[0]);
+      const second=first && basis.rates.length>1 ? await compareWindow(basis.rates[1]) : null;
+      return describeWait(single,input,context,first,undefined,second??undefined,basis.source);
     }:undefined;
   // One private sampler per consultation profile. Reuse only the single-hit
   // cache for that profile, rebuilding the actual rotation at each CPM.
@@ -3499,6 +3503,8 @@ export default function Home() {
       const rounds = new Map<number,{dps:number;effective:number}>();
       return {
         fractional:fractionalCasts, target:target222,
+        basis:raidCpmBasis(combatLog,selected222 ? target222 : undefined),
+        manual:selected222,
         simulate:target=>{
           const seq = buildSequence(simulation,undefined,target);
           if (!seq?.seconds) return null;
@@ -3515,11 +3521,12 @@ export default function Home() {
       };
     } : undefined;
   const checkDragonCpm: CpmCheck | undefined = sampleSettingCpm && character
-    ? async (raid,signal) => {
+    ? async (raid,signal,requested) => {
       const run=sampleSettingCpm(character,raid);
       if(!run)return unavailable("조우와 집중 반복에 적룡포를 한 번씩 넣어 주세요.");
       return compareDragonCpm({
         ...run, signal, report:combatLog,
+        basis:raidCpmBasis(combatLog,selected222 ? target222 : undefined,requested),
         compare:code=>{
           const plan = prepareStarter(code);
           if (!plan || spentPoints(plan.active)>MAX_SKILL_POINTS) return null;

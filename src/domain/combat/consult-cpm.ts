@@ -1,4 +1,5 @@
 import {mentionsRival,mentionsSetting} from "./consult-setting-question.ts";
+import { raidCpmBasis, type RaidCpmBasis } from "./consult-raid-cpm.ts";
 import {frameBudget} from "../../data/cycle-frames.ts";
 import type { RaidSpeedPolicy } from "./consult-speed.ts";
 import { cpm, type ReportData } from "../../lib/combat-report.ts";
@@ -14,11 +15,13 @@ type Input = {
   simulate: (target: number) => Sample | null;
   fractional: boolean;
   target: number;
+  manual?: boolean;
+  basis?: RaidCpmBasis;
   report?: ReportData;
   signal: AbortSignal;
 };
 type Advice = { answer: string; context: string; budget?:string };
-export type CpmCheck = (raid: RaidSpeedPolicy, signal: AbortSignal) => Promise<Advice>;
+export type CpmCheck = (raid: RaidSpeedPolicy, signal: AbortSignal, requested?: number) => Promise<Advice>;
 export const cpmQuestion = "연격이 창식이와 적기를 모두 넘으려면 적룡포 최소 CPM이 얼마야?";
 
 export function onlyCpmQuestion(question: string) {
@@ -104,6 +107,13 @@ export async function compareDragonCpm(input: Input): Promise<Advice> {
   const threshold = best.first == null ? "1~10 CPM에서 세 프리셋을 모두 넘지 못했어요." :
     "세 프리셋을 모두 앞서는 첫 입력은 **" + best.first.toFixed(2) + " CPM**이에요.";
   const observedRate = dragon && report && rate && rate>0 ? 60*Number(dragon.uses)/report.seconds : undefined;
+  const basis = input.basis ?? raidCpmBasis(report, input.manual ? target : undefined);
+  const examples = basis.source !== "전분" ? basis.rates.flatMap(rate => {
+    const row = simulate(rate);
+    if (!row || !Number.isFinite(row.dps)) return [];
+    const result = row.dps > best.dps ? "우위" : row.dps === best.dps ? "동률" : "미달";
+    return [rate.toFixed(2) + " CPM" + effective(row, rate) + " · " + dps(row.dps) + " · " + best.name + " 대비 " + result];
+  }) : [];
   const intervalChange = observedRate && best.crossingRate ? 60/observedRate-60/best.crossingRate : null;
   const budget = "적룡포 1회당 평균 시간 · 설정 반영 후 "+(frameBudget(current.effective)??"횟수 없음")+
     (best.crossingRate ? " · 첫 추월 시 "+frameBudget(best.crossingRate) : "")+
@@ -118,7 +128,9 @@ export async function compareDragonCpm(input: Input): Promise<Advice> {
     "**쿨 활용률별 비교**",
     "창식이와 적기 전 스킬에 같은 비율을 가정했을 때 가장 높은 세팅과 연격의 첫 추월 지점이에요.",
     ...leaders.map(r=>"- "+r.label+" · "+r.name+" "+dps(r.dps)+" → "+cutoff(r)+(measured?" · 전분 대입 "+verdict(r):"")),
-    "설정 목표 " + target.toFixed(2) + " CPM" + effective(current,target) + " · 연격 " + dps(current.dps),
+    ...(examples.length ? [basis.source === "레이드 가정" ? "**레이드 가정 · 비교 예시**" : "**"+basis.source+" 기준**", ...examples.map(x => "- " + x)] : []),
+    ...(!input.manual || basis.source!=="직접 설정" ?
+      [(input.manual ? "직접 설정 목표 " : "계산기 이론 목표 ") + target.toFixed(2) + " CPM" + effective(current,target) + " · 연격 " + dps(current.dps)] : []),
   ];
   if (dragon && report && rate != null && measured) {
     lines.push("전분 " + dragon.uses + "회 / " + report.seconds + "초 · " + rate.toFixed(2) +
@@ -138,6 +150,7 @@ export async function compareDragonCpm(input: Input): Promise<Advice> {
   return { answer: lines.join("\n"), budget,
     context: "계산기 연격 222 손익분기 · 최고 비교 대상 " + best.name +
       (best.first == null ? " · 1~10 CPM 내 추월 불가" : " · 첫 추월 입력 " + best.first.toFixed(2) + " CPM") +
+      (examples.length ? " · "+basis.source+" " + examples.join(" / ") : "") +
       " · 전분 적룡포 빈도 대입 결과 " + outcome +
       " · 공통 쿨 가정별 첫 추월 "+leaders.map(r=>r.label+" "+r.name+" "+cutoff(r)+" "+verdict(r)).join(" / ")+
       (varies?" · 조건에 따라 결과가 달라짐":"") + (fragile ? " (한 번 덜 쓰면 우위 소멸)" : "") + " · " + (fractional ? "소수점 반영" : "정수 반복") };

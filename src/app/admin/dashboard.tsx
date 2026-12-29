@@ -3,11 +3,12 @@ import {siteName} from "../../lib/site";
 
 import {useEffect,useRef,useState} from "react";
 import {phases,comboKinds,buildKinds,type BuildRow,type Phase} from "../../lib/build-usage";
+import {consultSummary,type HealthRow} from "../../lib/consult-health";
 import {koreanDay} from "../../lib/usage";
 
 type Row={day:string;visitors:number;returningUsers:number;searches:number;chats:number;chatUsers:number;
   seconds:number;p222:number;p333:number;p113:number;p122:number};
-type Report={now:number;rows:Row[];budget:{used:number;limit:number}|null};
+type Report={now:number;rows:Row[];consult?:HealthRow[];budget:{used:number;limit:number}|null};
 const rate=(n:number,d:number)=>d?(100*n/d).toFixed(1)+"%":"—";
 const fmt=(n:number)=>n.toLocaleString("ko-KR");
 const dayMs=86400000;
@@ -98,7 +99,8 @@ export default function Dashboard(){
       }
       key.current=token;
       setReport(body);
-      select(koreanDay(body.now));
+      select(date=>date && date!==koreanDay(report?.now??body.now) &&
+        [...body.rows,...(body.consult??[])].some(r=>r.day===date) ? date : koreanDay(body.now));
     }catch{setError("통계를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.");}
     finally{setBusy(false);}
   }
@@ -142,6 +144,7 @@ export default function Dashboard(){
   );
   const {rows,now,budget}=report;
   const today=koreanDay(now);
+  const dates=[...new Set([today,...rows.map(r=>r.day),...(report.consult??[]).map(r=>r.day)])].sort().reverse();
   const current=rows.find(r=>r.day===selected);
   const visitors=current?.visitors??0;
   const presets=[current?.p222??0,current?.p333??0,current?.p113??0,current?.p122??0];
@@ -168,7 +171,7 @@ export default function Dashboard(){
       {error && <p role="alert">{error}</p>}
       <header>
         <select aria-label="집계 날짜" value={selected} onChange={e=>select(e.target.value)}>
-          {[...new Set([today,...rows.map(r=>r.day)])].map(d=><option key={d} value={d}>{d===today?"오늘 · ":""}{d}</option>)}
+          {dates.map(d=><option key={d} value={d}>{d===today?"오늘 · ":""}{d}</option>)}
         </select>
         <small>{new Date(now).toLocaleTimeString("ko-KR",{timeZone:"Asia/Seoul"})} 갱신 · 한국 시간</small>
       </header>
@@ -189,6 +192,7 @@ export default function Dashboard(){
           </section>
         ))}
       </div>
+      <ConsultHealth rows={report.consult?.filter(row=>row.day===selected)} />
       <div className="usage-charts">
         <section>
           <header>
@@ -221,6 +225,51 @@ export default function Dashboard(){
       </div>
       <BuildStats key={selected+now} date={selected} token={key.current} />
     </main>
+  );
+}
+
+function ConsultHealth({rows}:{rows?:HealthRow[]}){
+  const {errors,failed,attempts,answered,recovered,fallback,missing,reported}=consultSummary(rows??[]);
+  return (
+    <section className="consult-health" data-ui-width-group="상담 응답 통계">
+      <header data-ui-width-row="">
+        <h2>상담 응답</h2>
+        <small>한국 시간 · 선택 날짜</small>
+      </header>
+      {!rows?.length ? (
+        <small data-ui-width-row="">{rows?"이 날짜에는 상담 응답 기록이 없어요.":"아직 응답 결과를 집계하지 않는 서버예요."}</small>
+      ):(
+        <>
+          <div className="consult-health-grid" data-ui-width-row="">
+            {[
+              ["GPT 답변",answered],
+              ["그중 자동 복구",recovered],
+              ["계산·자료로 대체",fallback],
+              ["답변 없음",missing],
+            ].map(([label,n])=>(
+              <div key={label}>
+                <small>{label}</small>
+                <strong>{reported?fmt(Number(n))+"건":"—"}</strong>
+              </div>
+            ))}
+          </div>
+          <small data-ui-width-row="">
+            {reported?"브라우저가 보고한 상담 "+fmt(reported)+"건 기준입니다.":"브라우저에서 수신한 결과가 없어요."} 직접 계산만 한 질문과 취소는 제외해요.
+          </small>
+          <div className="consult-attempts" data-ui-width-row="">
+            <b>{attempts?"서버 요청 "+fmt(attempts)+"회 중 실패 "+fmt(failed)+"회":"서버 요청 집계 없음"}</b>
+            {errors.length>0 && (
+              <ul>
+                {errors.map(({label,n})=>(
+                  <li key={label}>{label} <b>{fmt(n)}회</b></li>
+                ))}
+              </ul>
+            )}
+            <small>서버는 재시도와 추가 계산 요청도 각각 집계해요. 한 번 실패한 뒤 복구된 상담도 실패 횟수에 포함돼요.</small>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 

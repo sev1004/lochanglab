@@ -28,7 +28,7 @@ export function engravingSlot(question:string) {
     .replace(/(?:(?:유물(?:각인서?)?|유각|각인서)\+?\d+(?:단계|칸|장)?)(?=슬롯|자리)/g,"$& ")
     .replace(prefix,(_,n)=>{slots.add(Number(n));return "";});
   const [level]=slots;
-  return {level,invalid:slots.size>1 || level>7,text:rest.replace(/\s/g,"")};
+  return {level:slots.size?level:undefined,invalid:slots.size>1 || level>7,text:rest.replace(/\s/g,"")};
 }
 
 // A comparison at one fixed slot keeps every other book and enhancement in place.

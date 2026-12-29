@@ -96,7 +96,7 @@ export function simulatedRequest(
   options: Consultation["options"],
   reports: string[],
 ): Consultation {
-  const { catalog, context, ...rest } = req;
+  const { catalog, context, planning, analysis, ...rest } = req;
   const setup = req.setup.filter(
     (s) =>
       !/^(?:c\d+ 스킬 DPS|후보 진단 |세팅 진단 |사용자가 선택한 무료 추천)/.test(

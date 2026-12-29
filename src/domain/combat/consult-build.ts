@@ -1,8 +1,13 @@
 import type { CharacterProfile } from "../character/character-mapper.ts";
 import type { Change, Plan } from "./free-optimizer.ts";
+import { compareAllocations } from "./consult-allocation.ts";
 
 type Score = { attackSpeed: number; moveSpeed: number; dps: number };
-type Build = "222" | "333" | "113" | "122" | "절제";
+export type Build = "222" | "333" | "113" | "122" | "절제";
+export function currentBuild(style: string, grid?: string | null): Build | undefined {
+  if (style === "절제") return "절제";
+  if (style === "절정" && (grid === "222" || grid === "333" || grid === "113" || grid === "122")) return grid;
+}
 export function adviceBuild(
   style: string,
   grid: string | null | undefined,
@@ -10,14 +15,14 @@ export function adviceBuild(
 ): Build | undefined {
   const q = question.replace(/\s/g, "");
   if (
-    !/최적|세팅|셋팅|세팅법|특성|스탯|스텟|배분|분배|포인트|신속|기량|진단|추천|강해|더세게/.test(
+    !/최선|각인.*배치|최적|세팅|셋팅|세팅법|특성|스탯|스텟|배분|분배|포인트|신속|기량|진단|추천|강해|더세게/.test(
       q,
     )
   )
     return;
   if (
     /에아달린|가디언프론티어|가토|일숙|대신|제외|바꿔|교체|안쓸|고정|변경하지|만추천|만비교/.test(
-      q,
+      grid === "222" ? q.replace(/(?:질증|질량증가)(?:은|는|을|를)?(?:제외|안쓸)/g, "") : q,
     )
   )
     return;
@@ -41,7 +46,7 @@ export function adviceBuild(
 
 export const buildRules: Record<Build, string> = {
   "222":
-    "연격은 특화 16P와 특화 펫을 먼저 점검한다. 아드 사용 시 공속과 이속 모두 140%를 채우는 최소 신속과 나머지 기량이 운용 기준이다. 136%는 탐색 하한이다. 아드가 유물 4단계 미만이면 마효증 4와 같은 슬롯에서 비교한다. 끊김이 잦으면 적기와 실전 기록을 비교한다.",
+    "연격은 적룡포 사용 횟수를 지키는 게 중요하다. 고정 CPM에서만 유리한 저공속 세팅을 우선 추천하지 않는다. 특화 16P와 특화 펫을 먼저 점검한다. 아드 사용 시 공속과 이속 모두 140%를 채우는 최소 신속과 나머지 기량이 운용 기준이다. 136%는 탐색 하한이다. 아드가 유물 4단계 미만이면 마효증 4와 같은 슬롯에서 비교한다. 끊김이 잦으면 적기와 실전 기록을 비교한다.",
   "333":
     "창식이는 특화 16P와 질증 기준 이속 140%를 우선하고 신속 쿨감과 기량·치명 효율을 비교한다. 청맹적과 적룡포·유성강천·굉열파·맹룡열파의 쿨 정렬을 살핀다. 질증을 마효증으로 대체하지 않는다.",
   "113":
@@ -51,12 +56,33 @@ export const buildRules: Record<Build, string> = {
   절제: "절제는 스킬별 실전 사용 횟수와 쿨 활용률을 보고 신속과 기량을 비교한다. 연격의 적룡포 기준이나 절정의 스탠스 조건을 가져오지 않는다.",
 };
 
+// Only a deliberate comparison can introduce Mass Increase into a 222 consultation.
+// A bare mention in a negative constraint must not unlock the book.
+export function massIntent(question: string) {
+  const q = question.replace(/\s/g, "");
+  if (!/질증|질량증가/.test(q)) return "default";
+  if (/(?:질증|질량증가)(?:은|는|을|를|이|가|도)?(?:안쓰|안써|안쓸|안낄|안끼|쓰지|제외|없이|빼|빼고|말고|미채용|금지|싫|대신|없어)/.test(q))
+    return "exclude";
+  return "compare";
+}
+
+export function chainSpeedConcern(question: string) {
+  return massIntent(question) === "compare" &&
+    /공속|공격\s*속도|느려|느리|밀리|밀려|cpm|분당|손익분기|사이클/i.test(question);
+}
+
 export function consultChanges(
   changes: Change[],
   profile: CharacterProfile,
   build: Build | undefined,
   question: string,
+  grid: string | null | undefined = build ?? profile.arkGrid?.shorthand,
+  intent?: { mass: ReturnType<typeof massIntent>; includeSlots: boolean },
 ) {
+  const mass = intent?.mass ?? massIntent(question);
+  const chain = grid === "222";
+  const booksAndStats = chain && (intent?.includeSlots || /각인|배치/.test(question) || mass === "exclude") &&
+    !/트포|트라이포드|코어|아크그리드/.test(question);
   const fixedSpec =
     (build === "222" || build === "333") &&
     profile.arkPassive.stats?.some(
@@ -65,6 +91,8 @@ export function consultChanges(
     !/특화.{0,8}(?:빼|낮|줄|감소|내려|옮|→|-|−)/.test(question);
   return changes.filter(
     (c) =>
+      !(chain && mass !== "compare" && c.book === "질량 증가") &&
+      !(booksAndStats && c.group !== "각인" && c.group !== "특성") &&
       !(
         build &&
         build !== "절제" &&
@@ -156,4 +184,21 @@ export async function buildShortlist(
   const speed = preferred[0] ?? speedChoices[0];
   const book = tuned ? swap.sort((a, b) => b.dps - a.dps)[0] : undefined;
   return { best, speed, book, hasSpeed };
+}
+
+// Re-evaluate the actual slot permutations for a shortlisted replacement.
+// Slot enhancements belong to positions, relic levels travel with the books.
+export async function optimizeBookSlots(
+  plan: Plan, score: (p: CharacterProfile) => number, signal: AbortSignal,
+) {
+  if (!plan.changes.some(c => c.book) || plan.changes.some(c => c.group === "각인" && !c.book))
+    return plan;
+  const {best} = await compareAllocations(plan.profile, [], [], score, signal);
+  const slot = best[1];
+  if (!slot || Math.round(slot.dps) <= Math.round(plan.dps)) return plan;
+  const beforeSlot = plan.changes.map(c => c.book
+    ? {...c, text: c.text.replace(/\s*\/\s*슬롯\s*\+\d+$/, "")}
+    : c);
+  const batch = [...beforeSlot, ...slot.changes];
+  return { ...slot, changes: batch };
 }
