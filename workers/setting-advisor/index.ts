@@ -1,6 +1,6 @@
 import { usageRoute, type UsageEnv } from "./usage.ts";
 export { UsageStats } from "./usage.ts";
-import { CONSULT_BYTES, validScenarios, consultPayload, validConsultation, validReply } from "../../src/lib/glavier-consult.ts";
+import { ADVISOR_MODEL, CONSULT_BYTES, validScenarios, consultPayload, validConsultation, normalizeReply } from "../../src/lib/glavier-consult.ts";
 import { flurryRows, gaugeReferenceRow, motionChanges } from "../../src/data/flurry-gauge.ts";
 import {
   validRequest, validAdvice, questions, cautions, evidence, type AdviceRequest,
@@ -79,7 +79,7 @@ function withGauge({ gauge, ...plan }: AdviceRequest["current"], before: number[
 function payload(request: AdviceRequest) {
   const list = (items: object) => ({type:"array", items});
   return {
-    model: "gpt-6-luna",
+    model: ADVISOR_MODEL,
     store: false,
     max_output_tokens: 8192,
     instructions,
@@ -234,7 +234,11 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
     const part = result.output?.find(x => x.type === "message")?.content?.find(x=>x.type === "output_text");
     if (result.status !== "completed" || !part?.text) return fail(502,"invalid");
     const advice: unknown = JSON.parse(part.text);
-    const accepted = chat ? validConsultation(data) && validReply(advice,data) : validRequest(data) && validAdvice(advice,data);
+    if(chat && validConsultation(data)){
+      const reply=normalizeReply(advice,data);
+      return reply ? Response.json(reply,{headers}) : fail(502,"invalid");
+    }
+    const accepted = !chat && validRequest(data) && validAdvice(advice,data);
     return accepted ? Response.json(advice,{headers}) : fail(502,"invalid");
   } catch (err) {
     return fail(signal.aborted ? 504 : 502, signal.aborted ? "timeout" : err instanceof SyntaxError ? "invalid" : "network"); }

@@ -3323,6 +3323,30 @@ test("보석 효율은 한 번에 한 보석만, 특성은 한 칸만 옮긴다"
   }
 });
 
+test("창식이 7스킬 조회본에서 연격으로 바꾸면 질풍참까지 개방한다", async () => {
+  const {applyPinnacleBuild} = await import("../../src/domain/combat/pinnacle-apply.ts");
+  const p = pinnaclePreset(pinnacleFixture(),"333")!;
+  p.skills = mapCharacterResponse({apiVersion:11,skills:
+    ["적룡포","굉열파","사두룡격","유성강천","맹룡열파","반월섬","청룡진"]
+      .map((Name,i)=>({Name,Level:[14,14,14,14,14,12,10][i]}))}).skills;
+  const result = applyPinnacleBuild(p,p.gems,"222",()=>true)!;
+  const active=result.profile.skills.filter(s=>result.priority.includes(s.name));
+  assert.equal(active.length,8);
+  assert.equal(active.find(s=>s.name==="질풍참")?.level,7);
+  assert.equal(active.find(s=>s.name==="선풍참혼")?.level,10);
+  assert.ok(spentPoints(active)<=483);
+});
+
+test("절제에서 전환하며 생성한 222 코어는 기존 연격 스냅샷으로 취급하지 않는다", async () => {
+  const {applyPinnacleBuild} = await import("../../src/domain/combat/pinnacle-apply.ts");
+  const p = pinnaclePreset(pinnacleFixture(),"222")!;
+  const result = applyPinnacleBuild(p,p.gems,"222",()=>true,undefined,"auto",true)!;
+  assert.ok(!result.preserveRoster);
+  assert.deepEqual(result.profile.equipment,p.equipment);
+  assert.deepEqual(result.gems.map(g=>g.level),p.gems.map(g=>g.level));
+  assert.ok(result.priority.includes("적룡포"));
+});
+
 test("연격 세부 프리셋은 장비와 특성, 보석 수량을 유지하고 구성을 교체한다", async () => {
   const {applyPinnacleBuild} = await import("../../src/domain/combat/pinnacle-apply.ts");
   const original = pinnacleFixture();

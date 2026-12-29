@@ -28,8 +28,9 @@ const metrics = [
 const direction = (x: number) => x > 0 ? "up" : x < 0 ? "down" : "same";
 
 export function SettingComparison({
-  current: editor, original, save, ready, reference, choices, selectedId, select, openCycle, children, tools,
+  current: editor, original, save, ready, reference, choices, selectedId, select, openCycle, children, tools, consultOnly,
 }: {
+  consultOnly?:boolean;
   children: React.ReactNode;
   tools?: React.ReactNode;
   current: SavedSettingSnapshot;
@@ -66,6 +67,7 @@ export function SettingComparison({
   const conditionsChanged = changes.some(x => x.group === "전투 조건" || x.group === "사이클" || x.group === "직접 입력");
   return (
     <div className="battle-body comparison">
+      {!consultOnly && <>
       {tools}
       <section aria-label="DPS 비교">
         <div className="compare-top">
@@ -233,6 +235,7 @@ export function SettingComparison({
           <p>스킬별 DPS는 전체 DPS에 해당 스킬의 피해 비중을 곱한 값입니다.</p>
         </section>
       )}
+      </>}
       {children}
     </div>
   );

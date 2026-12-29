@@ -6,8 +6,8 @@ import {
 import type { GlavierClassEngraving } from "../data/ark-grid-order-core-catalog";
 import type { CharacterProfile } from "../domain/character/character-mapper";
 
-import { GlavierConsult } from "./glavier-consult";
-import { SettingAdvisor, type Inspect } from "./setting-advisor";
+import { GlavierConsult, type StarterPreview } from "./glavier-consult";
+import type { Inspect } from "./setting-advisor";
 import { ENGRAVING_CATALOG } from "../data/engraving-catalog";
 
 export function readBooks(key: string): BookPreferences {
@@ -24,7 +24,11 @@ const relative = (value: number, base: number) =>
 const billions = (n: number) => (n / 1e8).toFixed(3) + "억";
 type Ranking = Awaited<ReturnType<typeof rankFreeChanges>>;
 
-export function FreeOptimizer({ profile, base, style, activeNames, score, inspect, apply, limitSwiftness }: {
+export function FreeOptimizer({ report,consultOnly,openConsult,starterPreview,profile, base, style, activeNames, score, inspect, apply, limitSwiftness }: {
+  report:import("./combat-report").ReportControl;
+  consultOnly:boolean;
+  openConsult:()=>void;
+  starterPreview:StarterPreview;
   profile: CharacterProfile;
   limitSwiftness: boolean;
   base: number | null;
@@ -55,11 +59,14 @@ export function FreeOptimizer({ profile, base, style, activeNames, score, inspec
   const selected = available.filter(x => books[x.name] != null);
   const currentMotions = matchedFlurryRows(profile.skills);
   const [owned, setOwned] = useState(new Set<string>());
+  const [discussion, discuss]=useState<number>();
+  useEffect(() => { if (!consultOnly) discuss(undefined); }, [consultOnly]);
   const [ranking, setRanking] = useState<Ranking>();
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const task = useRef<AbortController | null>(null);
   useEffect(() => {
+    discuss(undefined);
     setRanking(undefined);
     setRunning(false);
     setError("");
@@ -71,6 +78,7 @@ export function FreeOptimizer({ profile, base, style, activeNames, score, inspec
     task.current = controller;
     setError("");
     setRunning(true);
+    discuss(undefined);
     setRanking(undefined);
     try {
       const candidates = freeChanges(profile, activeNames, style, owned, books);
@@ -84,8 +92,13 @@ export function FreeOptimizer({ profile, base, style, activeNames, score, inspec
   }
   const choices = ownedCoreChoices(profile, style);
   return (
-    <section className="free-opt" data-ui-width-group="무료 최적화">
-      <GlavierConsult
+    <section className="free-opt" data-ui-width-group={consultOnly ? undefined : "무료 최적화"}>
+      {consultOnly ? <GlavierConsult
+        report={report}
+        starterPreview={starterPreview}
+        initialPlan={discussion==null?undefined:ranking?.plans[discussion]}
+
+        bookPreferences={preferences}
         key={JSON.stringify([profile.server,profile.name])}
         profile={profile}
         style={style}
@@ -96,7 +109,7 @@ export function FreeOptimizer({ profile, base, style, activeNames, score, inspec
         candidates={() => freeChanges(profile,activeNames,style,owned,books)}
         apply={preview}
         undo={last?.after === profile ? () => {apply(last.before);setLast(undefined);} : undefined}
-      />
+      /> : <>
       <div className="opt-head" data-ui-width-row="">
         <div>
           <h2>무료 세팅 추천</h2>
@@ -169,17 +182,6 @@ export function FreeOptimizer({ profile, base, style, activeNames, score, inspec
       </details>
       <div aria-live="polite" data-ui-width-row="">
         {error || (!base && "사이클에서 DPS를 먼저 계산하세요.")}
-        {base && !running ? (
-          <SettingAdvisor
-            key={JSON.stringify([books, [...owned], base, !!ranking])}
-            profile={profile}
-            ranking={ranking}
-            candidates={() => freeChanges(profile, activeNames, style, owned, books)}
-            score={score}
-            inspect={inspect}
-            apply={preview}
-          />
-        ) : null}
         {ranking && base ? (
           <>
             <small>{ranking.checked}개 비교 · {ranking.plans.length ? "DPS 상승 상위 " + ranking.plans.length + "개" : "상승하는 변경안이 없습니다."}
@@ -201,6 +203,9 @@ export function FreeOptimizer({ profile, base, style, activeNames, score, inspec
                       <small className="opt-tradeoff">맹룡 회도 · 우회 베기 30% 해제</small>
                     )}
                 </div>
+                <button type="button" onClick={()=>{discuss(i);openConsult();}}>
+                  이 세팅 질문하기
+                </button>
                 <strong>{billions(dps)} <em>+{((dps / base - 1) * 100).toFixed(2)}%</em></strong>
                 <button type="button" aria-label={(i + 1) + "위 변경안 적용"} onClick={() => preview(next)}>
                   적용
@@ -233,6 +238,7 @@ export function FreeOptimizer({ profile, base, style, activeNames, score, inspec
           </>
         ) : null}
       </div>
+      </>}
     </section>
   );
 }

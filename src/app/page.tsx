@@ -9,7 +9,8 @@ import type {
   SavedSetting, SavedSettingComparisonSummary, SavedSettingSnapshot, StoneEffect,
 } from "./setting-types";
 import { raidSpeedBonus, type RaidSpeedPolicy } from "../domain/combat/consult-speed";
-import { startUsage, trackUsage, usageDisabled, setUsageDisabled } from "../lib/usage";
+import { buildSummary } from "../lib/build-usage";
+import { koreanDay, trackBuild, startUsage, trackUsage, usageDisabled, setUsageDisabled } from "../lib/usage";
 import { meets222SpeedFloor } from "../domain/combat/free-optimizer";
 import { createJeoljeong222SectionedEntries, type FlurryMode, flurryLabels } from "@/domain/combat/flurry-cycle";
 import { presetTradeoffs } from "@/data/pinnacle-suggestions";
@@ -1285,6 +1286,8 @@ export default function Home() {
     report: string;
   }>();
   const [characterName, setCharacterName] = useState("");
+  const consultDraft=useRef<import("./combat-report").ConsultDraft>({});
+  const [combatLog,attachLog]=useState<import("../lib/combat-report").ReportData>();
   const [character, setCharacter] = useState<CharacterProfile | null>(null);
   const [restoringProfile, setRestoringProfile] = useState(true);
   const skipStartupRestore = useRef(false);
@@ -1329,6 +1332,8 @@ export default function Home() {
     useState<CycleDurationMode>("guideline");
   const [manualCycleSeconds, setManualCycleSeconds] = useState("");
   const [fractionalCasts, setFractionalCasts] = useState(true);
+  // A manual time for another preset is independent of the 222 CPM setting.
+  const [custom222,setCustom222]=useState(false);
   const [manualCycleCpm, setManualCycleCpm] = useState("8.50");
   const [draggedCycleIndex, setDraggedCycleIndex] = useState<number | null>(
     null,
@@ -1493,7 +1498,9 @@ export default function Home() {
     }
   }, [character?.name, character?.partTwo]);
 
-  function applyProfile(profile: CharacterProfile) {
+  const buildOrigin=useRef<{id:string;day:string;grid:string}|null>(null);
+  const buildStart=useRef<{id:string;summary:string}|null>(null);
+  function applyProfile(profile: CharacterProfile, searched=false) {
     resetRateSession(n => n + 1);
     alternateStyle.current = undefined;
     setComparisonSettingId("");
@@ -1505,6 +1512,7 @@ export default function Home() {
     setCountCycle([]);
     setCycleBuilderMode("sequence");
     setCycleDurationMode("guideline");
+    setCustom222(false);
     setManualCycleCpm("8.50");
     setAllCycleBackAttack(true);
     setAllCycleBackAttackRate("100");
@@ -1553,6 +1561,8 @@ export default function Home() {
         azenaMode: "auto",
       };
     }
+    consultDraft.current={};
+    attachLog(undefined);
     setCharacter(cleanProfile);
     setFractionalCasts(true);
     setCharacterName(cleanProfile.name);
@@ -1561,14 +1571,21 @@ export default function Home() {
     setGems(cleanProfile.gems);
     setCycleSkillRatioSettings({});
     const initialStyle = glavierClassEngraving(cleanProfile);
-    setVisibleSkillIds(
-      cleanProfile.skills
+    const initialSkills=cleanProfile.skills
         .filter(skill => !cleanProfile.partTwo || supportsStyleSkill(skill.name, initialStyle))
         .filter(
           (skill) => skill.level >= 2 || alwaysVisibleSkills.has(skill.name) || skill.name === "연가비기",
-        )
-        .map((skill) => skill.id),
-    );
+        );
+    setVisibleSkillIds(initialSkills.map(skill=>skill.id));
+    buildStart.current=null;
+    buildOrigin.current=null;
+    if(searched){
+      const id=JSON.stringify([cleanProfile.server,cleanProfile.name]);
+      const summary=buildSummary(cleanProfile,initialStyle,deriveGridShorthand(cleanProfile.arkGrid.cores,initialStyle),cleanProfile.gems,initialSkills);
+      buildStart.current={id,summary:JSON.stringify(summary)};
+      if(summary&&!noUsage)buildOrigin.current={id,day:koreanDay(Date.now()),grid:summary.grid};
+      trackBuild("검색",id,summary);
+    }
     setStoneEffects(cleanProfile.partTwo ? [] : initialStoneEffects(cleanProfile));
     setAvatarGrades(initialAvatarGrades(cleanProfile));
     setGemMessage("");
@@ -1663,6 +1680,29 @@ export default function Home() {
     return spentPoints(styleSkills.filter(s => visibleSkillIds.includes(s.id) || names.has(s.name))) <= MAX_SKILL_POINTS;
   }
   const cycleSkills = visibleSkills;
+  const buildId=character&&!shared ? JSON.stringify([character.server,character.name]) : "";
+  function recordBuild(phase:"편집"|"저장",id:string,encoded:string){
+    const build=JSON.parse(encoded);
+    if(!id||!build)return;
+    const origin=buildOrigin.current;
+    if(origin?.id===id&&origin.day===koreanDay(Date.now()))build.sourceGrid=origin.grid;
+    trackBuild(phase,id,build);
+  }
+  const buildText=JSON.stringify(character && buildId && !noUsage
+    ? buildSummary(character,classEngraving,arkGridShorthand,gems,visibleSkills) : null);
+  useEffect(()=>{
+    if(!buildId || buildText==="null"){buildStart.current=null;return;}
+    if(buildStart.current?.id!==buildId){
+      buildStart.current={id:buildId,summary:buildText};
+      return;
+    }
+    if(buildStart.current.summary===buildText)return;
+    const timer=setTimeout(()=>{
+      buildStart.current={id:buildId,summary:buildText};
+      recordBuild("편집",buildId,buildText);
+    },1500);
+    return ()=>clearTimeout(timer);
+  },[buildId,buildText]);
   const cycleSkillCards = cycle.reduce<SkillProfile[]>((skills, entry) => {
     const skill = visibleSkills.find(
       (candidate) => candidate.name === entry.skillName,
@@ -2172,13 +2212,15 @@ export default function Home() {
     setCycleBuilderMode(preset.builderMode === "count" ? "count" : "sequence");
     setSequenceCycleBackup(null);
     setCountModeBaselineSignature(null);
-    setCycleDurationMode("guideline");
+    setCycleDurationMode(preset.id==="jeoljeong-222" && custom222 ? "manual" : "guideline");
   }, [
     automaticCycleKey,
     character,
   ]);
   const isJeoljeong222 = cycleBuilderMode === "sequence" && classEngraving === "절정" &&
     usesFlurryPair(cyclePresetId, arkGridShorthand, cycle.some(entry => entry.section === "repeat-flurry-2"));
+  const selected222 = isJeoljeong222 ? cycleDurationMode==="manual" : custom222;
+  const target222 = selected222 ? Number(manualCycleCpm) : 8.5;
   type CycleSimulation = typeof unifiedSimulation;
   const buildSequence = (
     unifiedSimulation: CycleSimulation,
@@ -2193,9 +2235,7 @@ export default function Home() {
       const focus = sequence.filter((entry) => entry.section === "repeat-focus");
       const cooldownOf = (skillName: string) => Object.values(unifiedSimulation.skills).find((entry) => entry.calculation.skill.name === skillName)?.cooldown?.cooldownSeconds ?? 0;
       const finisherCooldown = cooldownOf("적룡필살");
-      const targetCpm = !preset && cycleDurationMode === "manual"
-        ? Number(manualCycleCpm)
-        : 8.5;
+      const targetCpm = target222;
       const cycleCount = cpmRounds(targetCpm, finisherCooldown, fractionalCasts);
       if (!cycleCount || encounter.length === 0 || flurryOne.length === 0 || flurryTwo.length === 0 || focus.length === 0) return null;
       const repeatCount = Math.max(0, cycleCount - 1);
@@ -2488,6 +2528,9 @@ export default function Home() {
     }));
   };
   const cycleDamageRows = calculateCycleDamageRows(unifiedSimulation);
+  const actualDragonCpm = isJeoljeong222 && cycleSeconds>0
+    ? +(((cycleDamageRows.find(row=>row.skillName==="적룡포")?.count ?? 0)*60)/cycleSeconds).toFixed(2)
+    : undefined;
   const braceletFreeCycleDamageRows =
     calculateCycleDamageRows(braceletFreeSimulation);
   const expectedDps =
@@ -2700,7 +2743,7 @@ export default function Home() {
       if (/^#(setting|s)=/.test(location.hash)) history.replaceState(history.state,"",location.pathname + location.search);
       priorSetting.current = null;
       setShared(false);
-      applyProfile(profile);
+      applyProfile(profile,true);
       trackUsage("search");
       setMessage("최신 정보 조회 완료" +
         " · " + new Date(result.savedAt).toLocaleString("ko-KR") +
@@ -2966,6 +3009,7 @@ export default function Home() {
       cycleDurationMode,
       manualCycleSeconds,
       manualCycleCpm,
+      custom222:selected222,
       fractionalCasts,
       cycleSkillRatioSettings: Object.fromEntries(
         Object.entries(cycleSkillRatioSettings).map(([name, rates]) => [name, {
@@ -3039,6 +3083,7 @@ export default function Home() {
         )
       : [...current, setting];
     if (!await storePlans(next)) return;
+    if(buildId)recordBuild("저장",buildId,buildText);
     setSaveDialogOpen(false);
     setMessage(`'${name}' 세팅을 ${isOverwriting ? "덮어써서" : "새로"} 저장했습니다.`);
   }
@@ -3072,9 +3117,12 @@ export default function Home() {
     restoreSnapshot(snapshot,setting.name);
   }
   function restoreSnapshot(snapshot:SavedSettingSnapshot,name="기준") {
+    consultDraft.current={};
+    attachLog(undefined);
     resetRateSession(n => n + 1);
     restoreSavedCycleRef.current = true;
     manualCycleEditRef.current = true;
+    buildOrigin.current=null;
     const restored = ensureStyleSkills(snapshot.character);
     const characterWithClassSkill = restored.partTwo?.missingPet && !petCorrection(restored)?.needsCheck
       ? { ...restored, partTwo: { ...restored.partTwo, missingPet: undefined } }
@@ -3155,6 +3203,7 @@ export default function Home() {
     setCycleDurationMode(snapshot.cycleDurationMode);
     setManualCycleSeconds(snapshot.manualCycleSeconds);
     setFractionalCasts(snapshot.fractionalCasts ?? true);
+    setCustom222(snapshot.custom222 ?? (snapshot.cycleDurationMode==="manual" && snapshot.cyclePresetId==="jeoljeong-222"));
     setManualCycleCpm(snapshot.manualCycleCpm ?? "8.50");
     setCycleSkillRatioSettings(snapshot.cycleSkillRatioSettings);
     setAllCycleBackAttack(snapshot.allCycleBackAttack);
@@ -3265,12 +3314,15 @@ export default function Home() {
     // Consecutive previews share one inventory. A manual edit starts a new series.
     const source = appliedStarter?.after === character && appliedStarter.afterGems === gems
       ? appliedStarter.source : before;
-    const result = applyPinnacleBuild(source.character, source.gems, code,
+    const switchingStyle = glavierClassEngraving(source.character) === "절제";
+    const input = switchingStyle
+      ? ensureStyleSkills(changeCombatStyle(source.character,"절정")) : source.character;
+    const result = applyPinnacleBuild(input, source.gems, code,
       candidate => meets222SpeedFloor(source.character, candidate, buildUnifiedCombatSnapshot(
         candidate, avatarGrades, stoneEffects, source.gems, supportRageBuff,
         criticalRateSynergyEnabled, criticalRateSynergyValue, 0,
         attackMoveSpeedSynergyEnabled, attackMoveSpeedSynergyValue,
-      )), scorePinnaclePreset, mode);
+      )), scorePinnaclePreset, mode, switchingStyle);
     if (!result) return;
     const active = result.profile.skills.filter(s =>
       (result.preserveRoster && source.visibleSkillIds.includes(s.id)) ||
@@ -3314,7 +3366,8 @@ export default function Home() {
       const valid = plan && spentPoints(plan.active) <= MAX_SKILL_POINTS;
       rows.push({
         notes:presetTradeoffs[code],
-        label: ({222:"연격",333:"창식이",113:"적기",122:"적기"})[code] + " " + code,
+        label: code==="222" ? "연격 222 · 목표 "+target222.toFixed(2)+" CPM" :
+          ({333:"창식이",113:"적기",122:"적기"})[code] + " " + code,
         dps: valid ? scorePinnaclePreset(plan.result.profile,plan.result.gems,plan.active)?.dps ?? null : null,
         apply: () => chooseStarter(code),
       });
@@ -3339,7 +3392,7 @@ export default function Home() {
     const initial = base ?? current;
     if (!base) setBaseline(initial);
     void writeDraft(character.name,current,initial,comparisonSettingId).catch(()=>setMessage("편집본을 저장할 수 없습니다."));
-  },[character,gems,baseline,comparisonSettingId,cyclePresetId,sequenceCycle,countCycle,cycleSkillRatioSettings,cycleBuilderMode,cycleDurationMode,manualCycleSeconds,manualCycleCpm,fractionalCasts,allCycleBackAttack,allCycleCooldown,allCycleBackAttackRate,allCycleCooldownRate,supportRageBuff,criticalRateSynergyEnabled,criticalRateSynergyValue,attackMoveSpeedSynergyEnabled,attackMoveSpeedSynergyValue,visibleSkillIds]);
+  },[character,gems,baseline,comparisonSettingId,cyclePresetId,sequenceCycle,countCycle,cycleSkillRatioSettings,cycleBuilderMode,cycleDurationMode,manualCycleSeconds,manualCycleCpm,custom222,fractionalCasts,allCycleBackAttack,allCycleCooldown,allCycleBackAttackRate,allCycleCooldownRate,supportRageBuff,criticalRateSynergyEnabled,criticalRateSynergyValue,attackMoveSpeedSynergyEnabled,attackMoveSpeedSynergyValue,visibleSkillIds]);
   const sequenceSections: { key: CycleSection; label: string; required: boolean }[] = [
     { key: "encounter", label: "조우 사이클", required: false },
     { key: "repeat-flurry", label: "난무 사이클", required: true },
@@ -3548,7 +3601,7 @@ export default function Home() {
 
 
               {<nav className="sim-tabs battle-tabs" aria-label="시뮬레이션 탭">
-                  {["전투 세팅", "장비·성장", "사이클 분석", "세팅 비교"].map(item=>(
+                  {["전투 세팅", "장비·성장", "사이클 분석", "세팅 비교", "AI 상담"].map(item=>(
                     <button key={item} className={item===screen?"active":""} type="button" onClick={()=>setScreen(item)}>
                       {item}
                     </button>
@@ -3833,14 +3886,10 @@ export default function Home() {
                         change={setCharacter}
                         common={sharedCombatSnapshot.partTwo}
                       />
-                    ) : screen === "세팅 비교" ? (
+                    ) : screen === "세팅 비교" || screen === "AI 상담" ? (
                       <SettingComparison
+                        consultOnly={screen==="AI 상담"}
                         tools={<div className="dps-tools">
-                          <button type="button" onClick={() => {
-                            const box = document.getElementById("consult-question");
-                            box?.focus({preventScroll:true});
-                            box?.scrollIntoView({block:"center"});
-                          }}>창술사 상담</button>
                           {(["보석 효율","특성 1P","프리셋 비교","공유 URL"] as const)
                             .filter(t => t !== "프리셋 비교" || classEngraving === "절정")
                             .map(t => <button key={t} onClick={() => toolRef.current?.(t)}>{t === "공유 URL" ? "공유 링크 관리" : t}</button>)}
@@ -3856,6 +3905,31 @@ export default function Home() {
                         openCycle={() => setScreen("사이클 분석")}
                       >
                         <FreeOptimizer
+                          consultOnly={screen==="AI 상담"}
+                          report={{data:combatLog,attach:attachLog,draft:consultDraft.current,
+                            current:isJeoljeong222 ? target222:undefined,
+                            effective:actualDragonCpm,
+                            apply:isJeoljeong222 ? value=>{
+                              setCustom222(true);
+                              setManualCycleCpm(String(value));
+                              setCycleDurationMode("manual");
+                            }:undefined}}
+                          openConsult={()=>{
+                            setScreen("AI 상담");
+                            requestAnimationFrame(()=>document.getElementById("consult-question")?.scrollIntoView({block:"center"}));
+                          }}
+                          starterPreview={(code,mode)=>{
+                            const plan=prepareStarter(code,mode);
+                            if(!plan)return {error:"질서 해·달·별 코어의 등급과 포인트를 먼저 설정해 주세요."};
+                            const {active,result}=plan;
+                            if(spentPoints(active)>MAX_SKILL_POINTS)return {error:"스킬 포인트가 483P를 초과해 적용할 수 없어요."};
+                            return {
+                              skills:active.filter(s=>s.level>=7 || s.name==="적룡필살").map(s=>s.name+" "+s.level).join(" · "),
+                              gems:result.gems.length,
+                              notes:[...result.notes],
+                              apply:()=>{chooseStarter(code,mode);setScreen("전투 세팅");},
+                            };
+                          }}
                           key={JSON.stringify([character.name, classEngraving, cycle, cycleDurationMode,
                             manualCycleSeconds, manualCycleCpm, fractionalCasts, cycleSkillRatioSettings, allCycleBackAttack,
                             allCycleCooldown, backAttackInput, cooldownInput, visibleSkillIds, gems,
@@ -3960,7 +4034,7 @@ export default function Home() {
                               setCycleBuilderMode(classEngraving === "절제" || preset.builderMode === "count" ? "count" : "sequence");
                               setSequenceCycleBackup(null);
                               setCountModeBaselineSignature(null);
-                              if (preset.manualSeconds === undefined) setCycleDurationMode("guideline");
+                              if (preset.manualSeconds === undefined) setCycleDurationMode(preset.id==="jeoljeong-222" && custom222 ? "manual" : "guideline");
                               if (preset.manualSeconds !== undefined) {
                                 setCycleDurationMode("manual");
                                 setManualCycleSeconds(preset.manualSeconds);
@@ -4078,9 +4152,12 @@ export default function Home() {
                               type="checkbox"
                               checked={cycleDurationMode === "guideline"}
                               disabled={guidelineCycleSeconds === null}
-                              onChange={() => setCycleDurationMode("guideline")}
+                              onChange={() => {
+                                if(isJeoljeong222)setCustom222(false);
+                                setCycleDurationMode("guideline");
+                              }}
                             />
-                              <span>{isJeoljeong222 ? "예상 CPM" : "예상 사이클 시간"}</span>
+                              <span>{isJeoljeong222 ? "기본 CPM" : "예상 사이클 시간"}</span>
                               <strong>
                               {isJeoljeong222
                                 ? `${guidelineCycleCpm?.toFixed(2) ?? "-"} CPM`
@@ -4094,7 +4171,10 @@ export default function Home() {
                               type="checkbox"
                               checked={cycleDurationMode === "manual"}
                               disabled={false}
-                              onChange={() => setCycleDurationMode("manual")}
+                              onChange={() => {
+                                if(isJeoljeong222)setCustom222(true);
+                                setCycleDurationMode("manual");
+                              }}
                             />
                             <span>{isJeoljeong222 ? "선택 CPM" : "선택 사이클 시간"}</span>
                             <input
@@ -4174,6 +4254,7 @@ export default function Home() {
                             소수점 횟수 반영
                           </label>
                           <span>
+                            {actualDragonCpm!=null && <>목표 {target222.toFixed(2)} · 적룡포 계산 {actualDragonCpm.toFixed(2)} CPM · </>}
                             {fractionalCasts ? "마지막 반복은 남은 비율만큼 계산해요." : "마지막 미완료 반복을 제외해요. 조우는 유지해요."}
                           </span>
                         </div>
@@ -4364,7 +4445,7 @@ export default function Home() {
         <p>Data based on Lostark Open API.</p>
         <details>
           <summary>이용 통계 설정</summary>
-          <p>방문·재방문, 화면 표시 시간, 검색·프리셋 적용·GPT 상담 횟수를 집계합니다. 브라우저에 방문 날짜와 매일 바뀌는 임의 번호를 저장합니다. 통계에 캐릭터명이나 질문은 보내지 않습니다.</p>
+          <p>방문·재방문, 화면 표시 시간, 검색·프리셋 적용·GPT 상담 횟수를 집계합니다. 브라우저에 방문 날짜와 매일 바뀌는 임의 번호를 저장합니다. 검색·편집·저장 시 코어, 보석, 스킬·트포, 각인·슬롯, 특성 분포도 집계합니다. 중복 제거를 위해 서버와 캐릭터명을 일별 해시로 변환해 전송합니다. 다음 날 집계 후 해시를 지우고 분포는 30일간 보관합니다. 이름 원문·장비·전분·상담 내용은 통계에 보내지 않습니다.</p>
           <label>
             <input type="checkbox" checked={noUsage} onChange={e=>disableUsage(setUsageDisabled(e.target.checked))} />
             이 브라우저에서 통계 수집 끄기

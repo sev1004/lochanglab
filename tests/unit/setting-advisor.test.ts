@@ -1,3 +1,4 @@
+import { requestedPreset } from "../../src/lib/consult-preset.ts";
 import { motionChanges, flurryRows, flurryIndex, gaugeReferenceRow } from "../../src/data/flurry-gauge.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -95,7 +96,7 @@ test("GPT Worker는 모델 설정을 고정하고 검증된 해설만 반환한�
     const body=JSON.parse(String(init?.body));
     assert.equal(body.store,false);
     assert.equal(body.text.format.strict,true);
-    assert.equal(body.model,"gpt-6-luna");
+    assert.equal(body.model,"gpt-6.3-astra");
     assert.equal(body.tools,undefined);
     assert.ok(!body.input.includes("test-token"));
     return response(advice);
@@ -383,6 +384,7 @@ test("GPT 상담은 출력 한도 중단과 미완성 응답을 구별하고 부
   for(const reason of ["max_output_tokens","unknown"]){
     const res=await handle(new Request("http://localhost/v1/glavier-consult",{
       headers,method:"POST",body:JSON.stringify(consult)}),env,async(_,init)=>{
+        assert.equal(JSON.parse(String(init?.body)).model,"gpt-6.3-astra");
         assert.equal(JSON.parse(String(init?.body)).max_output_tokens,32768);
         return Response.json({status:"incomplete",incomplete_details:{reason},output:[]});
       });
@@ -402,6 +404,9 @@ test("상담 한도와 캐릭터별 기록은 서버와 캐릭터를 구분하�
   const records=Array.from({length:32},(_,i)=>({question:String(i),answer:"요약",current:metrics,source:"원본",offline:false}));
   const saved=parseSession(JSON.stringify({records,memo:"공이속 138% 유지"}));
   assert.equal(saved.records.length,30);
+  const key="https://www.inven.co.kr/board/lostark/5434/131394";
+  const restored=parseSession(JSON.stringify({records:[{...records[0],sourceKeys:[key,99,null]}]}));
+  assert.deepEqual(restored.records[0].sourceKeys,[key]);
   assert.equal(saved.records[0].question,"2");
   assert.equal(saved.memo,"공이속 138% 유지");
   assert.ok(!JSON.stringify(saved).includes("원본"));
@@ -571,4 +576,134 @@ test("admin dashboard only exposes read-only budget to authenticated callers",as
   assert.equal(r.headers.get("Cache-Control"),"no-store");
   assert.deepEqual((await r.json()).budget,{limit:1000,used:8});
   assert.equal(count,0);
+});
+
+test("연격 최적화 응답의 실제 후보·스킬 증감·속도 목표를 구분한다",async()=>{
+  const {normalizeReply}=await import("../../src/lib/glavier-consult.ts");
+  const name="마나 효율 증가 → 아드레날린 · 유물 4단계 / 슬롯 +1";
+  const req={...consult,simulated:2,current:{...metrics,dps:1552800000},
+    setup:["계산 도구 결과 c0 · "+name+" · 주요 스킬 DPS 증감 유성강천 +28,936,260 · 적룡포 +4,242,614"],
+    options:[{...metrics,id:"c0",dps:1594400000,change:name,attackSpeed:138.91},
+      {...metrics,id:"c1",dps:1572000000,change:"신속 1P",attackSpeed:140.63}]};
+  const reply={answer:"유성강천 +28,936,260 · DPS 15.944억 (+2.68%)",picks:[name],sources:[]};
+  assert.deepEqual(normalizeReply(reply,req)?.picks,["c0"]);
+  assert.equal(normalizeReply({...reply,picks:["마나 효율 증가"]},req),null);
+  assert.equal(normalizeReply(reply,{...req,options:req.options.map(o=>({...o,change:name}))}),null);
+  for(const answer of ["공이속 140%에 필요한 최소 신속","공이속 140% 목표까지", "공이속 140%에 부족해요","공이속 140% 목표를 넘겨요"])
+    assert.ok(normalizeReply({...reply,answer},req),answer);
+  for(const answer of ["유성강천 +28,936,261","DPS 15.944억 (+99%)","추천안은 99.999억","DPS 15.944억, 공속 140.63%","DPS가 99% 증가합니다"])
+    assert.equal(normalizeReply({...reply,answer},req),null,answer);
+  assert.equal(normalizeReply({...reply,answer:"c0과 c1 비교"},req)?.answer,"직접 계산 1과 직접 계산 2 비교");
+  const schema=consultPayload(req).text.format.schema.properties;
+  assert.deepEqual(schema.picks.items.enum,["c0","c1"]);
+  assert.deepEqual(schema.sources.items.enum,material(req).map(m=>m.index));
+});
+
+test("상담에서 명시적으로 요청한 프리셋만 미리본다", () => {
+  for (const text of ["창식이에서 연격셋팅 해줘", "절제인데 연격으로 바꿔줘", "연격 222로 변경", "연격 세팅 해줄 수 있어?"]) {
+    assert.deepEqual(requestedPreset(text), {code:"222",mode:"auto"});
+  }
+  assert.deepEqual(requestedPreset("연격 4난무로 맞춰줘"), {code:"222",mode:"four"});
+  assert.deepEqual(requestedPreset("철량추 연격으로 변경해줘"), {code:"222",mode:"iron"});
+  assert.deepEqual(requestedPreset("적기 113으로 바꿔줘"), {code:"113",mode:"auto"});
+  for (const text of ["연격 지금 셋팅에서 최적화 해줄수있어?", "연격으로 바꾸면 뭐가 좋아?", "연격 말고 창식이랑 비교해줘", "연격으로 바꾸지 마"]) {
+    assert.equal(requestedPreset(text), undefined);
+  }
+});
+
+test("인벤 후기는 근거 범위와 동일 작성자 정보를 상담에 전달한다",()=>{
+  const payload=consultPayload({...consult,question:"철량추 사거리 카운터 절룡세 스포 유틸"});
+  const notes=JSON.parse(payload.input).notes as {title:string;authorGroup?:string;evidence?:string}[];
+  const a=notes.find(n=>n.title.includes("여유 포인트"));
+  const b=notes.find(n=>n.title.includes("카운터 공백"));
+  assert.ok(a?.evidence && b?.evidence && a.authorGroup && b.authorGroup);
+  assert.notEqual(a.authorGroup,b.authorGroup);
+  assert.match(payload.instructions,/독립 검증으로 세지 않는다/);
+  const docs=material({...consult,style:"절제",question:"절제 232 112 허수 선연열 특성비 아덴 수급표"});
+  const same=docs.filter(x=>x.entry.authorGroup);
+  assert.ok(same.length>=2);
+  assert.equal(new Set(same.map(x=>x.entry.authorGroup)).size,1);
+});
+test("연격 회복 사례와 각인 조언을 해당 맥락에서만 찾는다",()=>{
+  const has=(q:string,id:number)=>material({...consult,question:q}).some(x=>x.entry.url?.endsWith("/"+id));
+  assert.ok(has("회선창 후 아덴 부족하면 질풍참으로 복구해?",131407));
+  assert.ok(has("돌대 원한 슬롯 교환",131438));
+  for(const question of ["절제 222 회선창","창식이 333 사거리","적기 122 아덴"]) {
+    const notes=material({...consult,question,history:["연격 철량추 사거리 카운터"]});
+    assert.ok(!notes.some(x=>x.entry.chain));
+  }
+  assert.ok(!material({...consult,question:"절정 연격",history:["절제 232 허수"]}).some(x=>x.entry.style==="절제"));
+});
+
+test("검색·편집·저장은 캐릭터별 당일 마지막 값만 남기고 날짜 변경 후 식별값을 폐기한다",async()=>{
+  const {DatabaseSync}=await import("node:sqlite");
+  const {UsageStats,usageRoute}=await import("../../workers/setting-advisor/usage.ts");
+  const {koreanDay}=await import("../../src/lib/usage.ts");
+  const db=new DatabaseSync(":memory:");
+  const stats=new UsageStats({storage:{sql:{exec:(s,...args)=>db.prepare(s).all(...args)},
+    getAlarm:async()=>null,setAlarm:async()=>{}}});
+  const env={USAGE:{get:()=>stats,idFromName:String},USAGE_TOKEN:"test",USAGE_RATE:{limit:async()=>({success:true})}};
+  const day=koreanDay(Date.now());
+  const body={day,phase:"검색",hash:"a".repeat(64),grid:"절정 222",items:[["스킬","적룡포",14],["슬롯 +7","원한",7]]};
+  const post=(x:object)=>{
+    const data=JSON.stringify(x);
+    return usageRoute(new Request("https://host/v1/usage",{method:"POST",headers:{"Content-Length":String(Buffer.byteLength(data))},body:data}),env,false);
+  };
+  for(const bad of [{sourceGrid:"절정 222"},{phase:"편집",sourceGrid:"알 수 없음"},{name:"노출"},{items:[["스킬","임의 이름",1]]},{items:[["특성","신속",17]]},{items:[body.items[0],body.items[0]]}]){
+    assert.equal((await post({...body,...bad})).status,400);
+  }
+  for(const extra of [{},{},{phase:"저장"},{phase:"편집"},{phase:"편집",grid:"절정 333",sourceGrid:"절정 222"},{grid:"절정 122"},{grid:"절정 122",hash:"b".repeat(64)}]){
+    assert.equal((await post({...body,...extra})).status,204);
+  }
+  const read=async (date:string)=>usageRoute(new Request("https://host/internal/usage?builds="+date,{headers:{Authorization:"Bearer test"}}),env,true);
+  const rows=await (await read(day)).json() as {phase:string;kind:string;grid:string;n:number;total:number}[];
+  assert.equal(rows.find(x=>x.phase==="검색"&&x.kind==="스킬")?.total,28);
+  assert.equal(rows.find(x=>x.phase==="검색"&&x.kind==="전체")?.n,2);
+  assert.equal(rows.find(x=>x.phase==="편집")?.grid,"절정 333");
+  assert.equal(rows.filter(x=>x.kind==="전체").length,3);
+  assert.ok(rows.some(x=>x.kind==="코어 전환" && x.grid==="절정 333" && x.n===1 && "label" in x && x.label==="절정 222 → 절정 333"));
+  assert.equal(rows.filter(x=>x.kind==="코어 전환").length,1);
+  assert.ok(!JSON.stringify(rows).includes(body.hash));
+  const old=koreanDay(Date.now()-86400000);
+  db.prepare("UPDATE builds SET day=?").run(old);
+  await stats.alarm();
+  assert.equal(db.prepare("SELECT * FROM builds").all().length,0);
+  assert.equal((await (await read(old)).json()).length,rows.length);
+  db.close();
+});
+test("전분은 전투 시간과 사용 횟수로만 CPM을 계산하고 임의 텍스트를 거른다",async()=>{
+  const {reportSeconds,cpm,validReport,reportLines}=await import("../../src/lib/combat-report.ts");
+  assert.equal(reportSeconds("6:25"),385);
+  assert.equal(reportSeconds("1:00:03"),3603);
+  assert.equal(reportSeconds("6:60"),0);
+  const r={name:"적룡포",uses:"21",cool:"57.62",back:"94.73"};
+  assert.equal(cpm(r.uses,385),3.27);
+  assert.equal(cpm(r.uses,0),null);
+  assert.ok(validReport([r],["적룡포"]));
+  for(const rows of [[r,r],[{...r,back:"101"}],[{...r,name:"기타"}],[{...r,uses:"12.3"}]]){
+    assert.ok(!validReport(rows,["적룡포"]));
+  }
+  assert.match(reportLines({rows:[r],seconds:385})[1],/3.27 CPM/);
+});
+
+test("전투 세팅 집계는 장비와 캐릭터 이름 없이 트포·보석·특성 배분·각인 조합을 구분한다",async()=>{
+  const {buildSummary,withCombos}=await import("../../src/lib/build-usage.ts");
+  const p=mapCharacterResponse({apiVersion:11,profile:{CharacterName:"식별정보",CharacterClassName:"창술사"},
+    skills:[{Name:"적룡포",Level:14},{Name:"철량추",Level:10},{Name:"맹룡열파",Level:10}]});
+  p.arkPassive.stats=["치명","특화","신속","기량"].map((name,i)=>({id:name,name,level:[0,16,5,11][i],grade:null,description:null,icon:null}));
+  p.skills[0].tripods=[{name:"파괴하는 창",level:1}];
+  p.engravingDetails=["저주받은 인형","아드레날린","기습의 대가","원한","돌격대장"].map((name,i)=>({name,grade:"유물",level:4,enhanceLevel:i<2?7:1,abilityStoneLevel:0,icon:null}));
+  p.gems=[{id:"개인정보",name:"성휘",type:"성휘",grade:"고대",icon:null,effect:null,slot:"피해",skill:"적룡포",level:12}];
+  const data=buildSummary(p,"절정","222")!;
+  const tuples=withCombos(data.items);
+  for(const label of ["각인 조합","슬롯 조합","특성 배분","트포","피해 보석","난무 구성"])assert.ok(tuples.some(t=>t[0]===label),label);
+  assert.ok(!JSON.stringify(tuples).match(/식별정보|개인정보|equipment/));
+});
+
+test("OCR 단일 판독과 충돌은 확인이 필요하고 동률은 첫 판독으로 확정하지 않는다",async()=>{
+  const {reportVote}=await import("../../src/lib/combat-report.ts");
+  assert.deepEqual(reportVote(["","21",""]),{value:"21",review:true});
+  assert.deepEqual(reportVote(["11","21","31"]),{value:"",review:true});
+  assert.deepEqual(reportVote(["11","21","21"]),{value:"21",review:false});
+  assert.deepEqual(reportVote(["","",""]),{value:"",review:false});
 });

@@ -4,7 +4,7 @@ export const historyLimit=30;
 export const secretText=(s:string)=>/sk-[\w-]{12,}|eyJ[\w-]{15,}\.|Bearer\s+\S{10,}/i.test(s);
 export type RecordTurn={
   question:string;answer:string;current:Metrics;offline:boolean;calculated?:boolean;
-  recap?:string;
+  recap?:string; sourceKeys?:string[];
 };
 export function sessionKey(server:string,name:string) {
   return "glavier-consult:v1:"+JSON.stringify([server,name]);
@@ -21,6 +21,7 @@ export function parseSession(raw:string|null) {
     if(typeof item?.question!=="string" || typeof item.answer!=="string" ||
       !Number.isFinite(item.current?.dps) || secretText(JSON.stringify(item))) continue;
     records.push({question:item.question.slice(0,3000),answer:item.answer.slice(0,15000),
+      sourceKeys:Array.isArray(item.sourceKeys) ? item.sourceKeys.slice(0,8).filter((k:unknown)=>typeof k==="string" && k.length<=256) : [],
       current:item.current,offline:!!item.offline,calculated:!!item.calculated,
       recap:typeof item.recap==="string"?item.recap.slice(0,3600):""});
   }

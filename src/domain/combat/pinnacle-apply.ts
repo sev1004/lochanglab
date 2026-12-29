@@ -16,13 +16,14 @@ export function applyPinnacleBuild(
   speedAllowed: (candidate: CharacterProfile) => boolean,
   score?: (candidate: CharacterProfile, gems: GemProfile[]) => { move: number; dps: number } | null,
   mode: FlurryMode = "auto",
+  switchingStyle = false,
 ) {
   const grid = pinnaclePreset(current, code);
   if (!grid) return null;
   const notes = new Set<string>();
   const manual = code === "222" && mode !== "auto";
   const partner = ironPartnerSetup([...current.skills,{name:"철량추",level:10}])?.partner ?? "반월섬";
-  const pair = !manual && code === "222" && current.arkGrid.shorthand === "222" && specialFlurry(current.skills);
+  const pair = !switchingStyle && !manual && code === "222" && current.arkGrid.shorthand === "222" && specialFlurry(current.skills);
   const flurry = manual && mode === "iron" ? ["철량추","청룡진",partner] :
     manual && mode === "four" ? ["반월섬","청룡진","맹룡열파","회선창"] :
     pair ? [...new Set(pair.flat())] : code === "222" ? ["반월섬", "청룡진", "선풍참혼", "질풍참"] : ["반월섬", "청룡진", "맹룡열파"];
@@ -34,7 +35,7 @@ export function applyPinnacleBuild(
   const priority = code === "222" ? [...focus, ...flurry] :
     [...dragon, "사두룡격", "반월섬", "청룡진"];
   // A matching 222 loadout is the player's reference, including actual gem assignments.
-  if (pair || !manual && code === "222" && priority.every(name => current.skills.some(s => s.name === name && s.level >= 7)) &&
+  if (pair || !switchingStyle && !manual && code === "222" && priority.every(name => current.skills.some(s => s.name === name && s.level >= 7)) &&
       current.arkGrid.shorthand === "222") {
     return { preserveRoster:true, profile: {...grid}, gems: inventory.map(g => ({...g})), notes: ["연격 스냅샷 유지"], priority };
   }
@@ -52,7 +53,9 @@ export function applyPinnacleBuild(
     fixed.set("사두룡격", 14);
     fixed.set("반월섬", 12);
   }
-  if (manual) {
+  // A seven-skill build has no eighth donor for 질풍참.
+  const rebuildFlurry = code === "222" && (switchingStyle || [...levels.values()].filter(l => l >= 14).length >= 4);
+  if (manual || rebuildFlurry) {
     for (const name of flurry) fixed.set(name, name === "질풍참" || name === "회선창" && mode === "four" ? 7 : 10);
     for (const name of focus) fixed.set(name,Math.max(1,levels.get(name) ?? 1));
     // Move points off replaced flurry skills so subsequent auto-detection sees only the new set.
@@ -81,7 +84,7 @@ export function applyPinnacleBuild(
     tips.반월섬 = ["강풍 베기"];
     tips.사두룡격 = ["재빠른 손놀림"];
   }
-  if (manual) {
+  if (manual || rebuildFlurry) {
     tips.철량추 = ["화력 조절"];
     tips.반월섬 = ["강풍 베기"];
     tips.맹룡열파 = ["급소 타격","우회 베기","각성"];
@@ -94,7 +97,7 @@ export function applyPinnacleBuild(
     if (priority.includes(s.name) && level < 7) notes.add(s.name + " 레벨 부족");
     const tripods = GLAVIER_SKILL_TRIPODS[s.name].map((tier,i) => {
       const keepExisting = s.name === "맹룡열파" && i !== 1 && tier.includes(s.tripods[i]?.name);
-      const pick = keepExisting || (manual && tier.includes(s.tripods[i]?.name)) ? undefined : tips[s.name]?.find(t => tier.includes(t));
+      const pick = keepExisting || ((manual || (rebuildFlurry && flurry.includes(s.name))) && tier.includes(s.tripods[i]?.name)) ? undefined : tips[s.name]?.find(t => tier.includes(t));
       const empty = { name: "없음", level: null };
       if (level < [4,7,10][i]) {
         if (pick) notes.add(s.name + " " + pick + " 미개방");
