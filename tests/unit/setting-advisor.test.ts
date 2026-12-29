@@ -534,3 +534,25 @@ test("KST usage counts daily browsers, successful actions and archives only tota
   assert.equal(db.prepare("SELECT * FROM seen").all().length,0);
   db.close();
 });
+
+test("admin dashboard only exposes read-only budget to authenticated callers",async()=>{
+  let count=0;
+  const origin="https://lochanglab.pages.dev";
+  const env={ALLOWED_ORIGINS:origin,ENABLED:"true",USAGE_TOKEN:"test",DAILY_REQUEST_LIMIT:"1000",
+    PER_CLIENT:{limit:async()=>({success:true})},TOTAL:{limit:async()=>({success:true})},
+    USAGE_RATE:{limit:async()=>({success:true})},
+    USAGE:{idFromName:String,get:()=>({fetch:async()=>Response.json([])})},
+    BUDGET:{idFromName:String,get:()=>new DailyBudget({storage:{transaction:run=>run({
+      get:async k=>k==="day"?Math.floor(Date.now()/86400000):8,put:async()=>{count++}
+    })}})}};
+  const get=(token:string,from=origin,method="GET")=>handle(new Request("https://host/internal/usage?dashboard=1",
+    {method,headers:{origin:from,Authorization:"Bearer "+token}}),env);
+  assert.equal((await get("bad")).status,403);
+  assert.equal((await get("test","https://example.com")).status,403);
+  assert.equal((await get("",origin,"OPTIONS")).status,204);
+  const r=await get("test");
+  assert.equal(r.headers.get("Access-Control-Allow-Origin"),origin);
+  assert.equal(r.headers.get("Cache-Control"),"no-store");
+  assert.deepEqual((await r.json()).budget,{limit:1000,used:8});
+  assert.equal(count,0);
+});
