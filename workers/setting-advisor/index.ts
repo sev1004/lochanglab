@@ -1,6 +1,8 @@
-import { usageRoute, type UsageEnv } from "./usage.ts";
+import { isAnalysisResult } from "../../src/lib/consult-analysis.ts";
+import { failureCode, type Attempt } from "../../src/lib/consult-health.ts";
+import { usageRoute, recordAttempt, type UsageEnv } from "./usage.ts";
 export { UsageStats } from "./usage.ts";
-import { ADVISOR_MODEL, CONSULT_BYTES, validScenarios, consultPayload, validConsultation, checkReply } from "../../src/lib/glavier-consult.ts";
+import { ADVISOR_MODEL, CONSULT_BYTES, validScenarios, planningPayload, consultPayload, validConsultation, checkReply } from "../../src/lib/glavier-consult.ts";
 import { flurryRows, gaugeReferenceRow, motionChanges, motionReference } from "../../src/data/flurry-gauge.ts";
 import {
   validRequest, validAdvice, questions, cautions, evidence, type AdviceRequest,
@@ -101,7 +103,8 @@ function payload(request: AdviceRequest) {
   };
 }
 
-export async function handle(request: Request, env: Env, call: typeof fetch = fetch) {
+type Lifetime = {waitUntil(task:Promise<void>):void};
+export async function handle(request: Request, env: Env, call: typeof fetch = fetch, ctx?:Lifetime) {
   const route=new URL(request.url).pathname;
   if(route==="/internal/usage"){
     const source=request.headers.get("Origin");
@@ -123,7 +126,8 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
       const result=await counter.fetch(new Request("https://internal/status",{headers:{limit:env.DAILY_REQUEST_LIMIT??"0"}}));
       if(result.ok)budget=await result.json();
     }
-    return Response.json({rows:await response.json(),budget,now:Date.now()},{headers});
+    const report=await response.json() as {rows:unknown[];consult:unknown[]} | unknown[];
+    return Response.json({...(Array.isArray(report)?{rows:report}:report),budget,now:Date.now()},{headers});
   }
   const origin = request.headers.get("origin");
   if (!origin || !env.ALLOWED_ORIGINS?.split(",").map(x=>x.trim()).includes(origin))
@@ -132,7 +136,20 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
     "Access-Control-Allow-Origin":origin, "Vary":"Origin", "Cache-Control":"no-store",
     "Access-Control-Allow-Headers":"Content-Type", "Access-Control-Allow-Methods":"POST, GET, OPTIONS",
   };
-  const fail = (status:number, error:string) => Response.json({error},{status,headers});
+  function record(event:Attempt){
+    if(ctx && env.USAGE && route==="/v1/glavier-consult" && request.method==="POST"){
+      ctx.waitUntil(recordAttempt(env,event).catch(()=>{console.warn("consult counter unavailable");}));
+    }
+  }
+  function fail(status:number,error:string,retryAfter?:string|null){
+    record(failureCode(error,status));
+    const response=Response.json({error},{status,headers});
+    if(retryAfter && retryAfter.length<64){
+      response.headers.set("Retry-After",retryAfter);
+      response.headers.set("Access-Control-Expose-Headers","Retry-After");
+    }
+    return response;
+  }
   const path = new URL(request.url).pathname;
   const shared = path.match(/^\/v1\/settings(?:\/([a-f0-9]{32}))?$/);
   if (shared) {
@@ -191,7 +208,7 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
     }
     data = JSON.parse(body + decoder.decode());
   } catch { return fail(400,"input"); }
-  const body = chat ? validConsultation(data) && consultPayload(data) : validRequest(data) && payload(data);
+  const body = chat ? validConsultation(data) && (data.planning ? planningPayload(data) : consultPayload(data)) : validRequest(data) && payload(data);
   if (!body) return fail(400,"input");
   const signal = AbortSignal.timeout(120000);
   try {
@@ -210,38 +227,54 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
       body:JSON.stringify(body),
     });
     if (!response.ok) {
-      if (response.status === 429) {
-        const info = await response.json() as {error?:{code?:string}};
-        return fail(429, info.error?.code === "insufficient_quota" ? "quota" : "limit");
+      if (response.status === 429 || response.status === 400) {
+        const info = await response.json().catch(()=>null) as {error?:{code?:string}} | null;
+        const code = info?.error?.code;
+        if(response.status===429)return fail(429,code==="insufficient_quota"?"quota":"limit");
+        if(chat && code==="context_length_exceeded")return fail(502,"context_length");
       }
-      return fail(502, response.status === 401 ? "auth" : "provider_"+response.status);
+      return fail(502, response.status === 401 ? "auth" : "provider_"+response.status,
+        chat && response.status>=500 ? response.headers.get("Retry-After") : null);
     }
     const result = await response.json() as {
       status: string;
       incomplete_details?: {reason?:string};
       output: Array<{type:string; name?:string;arguments?:string; content?: Array<{type:string;text?:string}>}>;
     };
+    if(chat && (result.incomplete_details?.reason==="content_filter" ||
+      result.output?.some(message=>message.content?.some(part=>part.type==="refusal")))){
+      return fail(502,"refusal");
+    }
     if (chat && result.status==="incomplete") {
       return fail(502,result.incomplete_details?.reason==="max_output_tokens"?"output_limit":"incomplete");
     }
-    const tool=result.output?.find(item=>item.type==="function_call");
+    const tools=result.output?.filter(item=>item.type==="function_call") ?? [];
+    const tool=tools[0];
     if(chat && tool){
-      if(result.status!=="completed" || tool.name!=="simulate_dps" || !validConsultation(data) || !data.catalog)
+      if(result.status!=="completed" || tools.length!==1 || !validConsultation(data) || !data.catalog)
         return fail(502,"invalid");
       const args:unknown=JSON.parse(tool.arguments??"");
-      if(!validScenarios(args,data.catalog.length)) return fail(502,"invalid");
+      if(data.planning && tool.name==="request_analysis" && isAnalysisResult({analysis:args})){
+        record("simulation");
+        return Response.json({analysis:args},{headers});
+      }
+      if(tool.name!=="simulate_dps" || !validScenarios(args,data.catalog.length)) return fail(502,"invalid");
+      record("simulation");
       return Response.json(args,{headers});
     }
+    if(chat && validConsultation(data) && data.planning) return fail(502,"invalid");
     const part = result.output?.find(x => x.type === "message")?.content?.find(x=>x.type === "output_text");
     if (result.status !== "completed" || !part?.text) return fail(502,"invalid");
     const advice: unknown = JSON.parse(part.text);
     if(chat && validConsultation(data)){
       const checked=checkReply(advice,data);
-      return checked.reply ? Response.json(checked.reply,{headers}) : fail(502,data.context ? checked.error : "invalid");
+      if(!checked.reply)return fail(502,data.context ? checked.error : "invalid");
+      record("reply");
+      return Response.json(checked.reply,{headers});
     }
     const accepted = !chat && validRequest(data) && validAdvice(advice,data);
     return accepted ? Response.json(advice,{headers}) : fail(502,"invalid");
   } catch (err) {
     return fail(signal.aborted ? 504 : 502, signal.aborted ? "timeout" : err instanceof SyntaxError ? "invalid" : "network"); }
 }
-export default { fetch: (request: Request, env: Env) => handle(request, env) };
+export default { fetch: (request: Request, env: Env, ctx:Lifetime) => handle(request, env, fetch, ctx) };

@@ -727,6 +727,19 @@ const comparison = {
 };
 const record = (uses:string,seconds:number)=>({build:"222" as const,seconds,rows:[{name:"적룡포",uses,back:"",cool:""}]});
 
+test("연격 비교는 실전 자료가 없으면 두 가정을 계산하고 기본 8.50과 구분한다",async()=>{
+  const fallback=await compareDragonCpm(comparison);
+  assert.match(fallback.answer,/5\.50 CPM.*미달/);
+  assert.match(fallback.answer,/6\.00 CPM.*우위/);
+  assert.match(fallback.answer,/계산기 이론 목표 8\.50 CPM/);
+  const manual=await compareDragonCpm({...comparison,target:5.77,manual:true});
+  assert.match(manual.answer,/직접 설정 기준/);
+  assert.match(manual.answer,/5\.77 CPM/);
+  assert.doesNotMatch(manual.answer,/레이드 가정/);
+  const real=await compareDragonCpm({...comparison,report:record("29",300)});
+  assert.match(real.answer,/5\.80 CPM/);
+  assert.doesNotMatch(real.answer,/레이드 가정/);
+});
 test("연격은 세 대안 중 최고 DPS와 동률을 넘은 첫 0.01을 찾고 목표를 실측으로 보지 않는다",async()=>{
   const a=await compareDragonCpm(comparison);
   assert.match(a.answer,/창식이 333 .*5\.83 CPM/);
@@ -1532,4 +1545,16 @@ test("한 사이클 질문은 현재 조건의 초 단위 결론을 먼저 제�
   assert.match(answer,/전체 구간 42\.93초/);
   assert.doesNotMatch(answer,/루메루스|프레임|9\.31 CPM/);
   assert.match(directTiming("한 사이클 시간 자세히",setup)!,/루메루스/);
+});
+
+test("연격 기본 추천에서 질증 제안을 거르고 직접 비교와 창식이는 유지한다",()=>{
+  const q={...exchange,question:"각인 이게 최선이야? 배치도 알려줘",style:"절정",grid:"222",
+    options:[{...exchange.options[0],change:"돌격대장 → 질량 증가 · 유물 4단계 / 슬롯 +1"}]};
+  const reply={answer:"돌대에서 질증으로 바꿔 보세요.",picks:["c0"],sources:[]};
+  assert.equal(checkReply(reply,q).error,"reference");
+  assert.equal(checkReply(reply,{...q,question:"질증 없이 세팅해줘"}).error,"reference");
+  assert.ok(checkReply(reply,{...q,question:"돌대 대신 질증 비교"}).reply);
+  assert.ok(checkReply(reply,{...q,grid:"333"}).reply);
+  assert.match(consultPayload(q).instructions,/질량 증가 신규 채용을 추천하지 않는다/);
+  assert.doesNotMatch(consultPayload({...q,grid:"333"}).instructions,/질량 증가 신규 채용을 추천하지 않는다/);
 });

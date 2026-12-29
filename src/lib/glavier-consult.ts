@@ -1,15 +1,18 @@
-import { historyLimit } from "./consult-session.ts";
+import { analysisTool, planningInstructions, isAnalysisResult, type Analysis } from "./consult-analysis.ts";
+import { historyLimit, questionLimit } from "./consult-session.ts";
 import { matchesCards, renderMetrics } from "./consult-claims.ts";
 import { motionSource } from "../data/guide-motion.ts";
 import { lumeSource } from "../data/cycle-frames.ts";
 import { validContext, type ConsultContext, type ReplyFailure } from "./consult-request.ts";
 export { CONSULT_BYTES } from "./consult-request.ts";
 import { secondsOnly } from "./consult-time.ts";
-import { adviceBuild, buildRules } from "../domain/combat/consult-build.ts";
+import { adviceBuild, currentBuild, buildRules, massIntent } from "../domain/combat/consult-build.ts";
 import { asksGuardianContext, lookupKnowledge, knowledgeVersion } from "../data/glavier-knowledge.ts";
 
 export type Metrics = {dps:number; crit:number; critDamage:number; attackSpeed:number; moveSpeed:number; seconds:number};
 export type Consultation = {
+  planning?: true;
+  analysis?: Analysis;
   context?: ConsultContext;
   simulated?:number; catalog?:string[]; question:string; history:string[]; style:string; grid:string; setup:string[];
   current:Metrics; options:Array<Metrics & {id:string;change:string}>;
@@ -32,13 +35,22 @@ export function validConsultation(x:unknown):x is Consultation {
     if(extra.length || typeof x.simulated!=="number" || !Number.isInteger(x.simulated) || x.simulated<0 || x.simulated>8)return false;
     extra.push("simulated");
   }
+  if(x && typeof x==="object" && "planning" in x){
+    if(x.planning!==true || !("catalog" in x) || !("options" in x) ||
+       !Array.isArray(x.options) || x.options.length!==0 || "analysis" in x)return false;
+    extra.push("planning");
+  }
+  if(x && typeof x==="object" && "analysis" in x){
+    if(extra.length || !isAnalysisResult({analysis:x.analysis}))return false;
+    extra.push("analysis");
+  }
   if(x && typeof x==="object" && "context" in x){
     if(!validContext(x.context))return false;
     extra.push("context");
   }
   return keys(x,[...extra,"question","history","style","grid","setup","current","options"]) &&
     (x.catalog===undefined || (Array.isArray(x.catalog)&&x.catalog.length<=512&&x.catalog.every(c=>safe(c,320)))) &&
-    safe(x.question,3000) && (x.style==="절정" || x.style==="절제") && typeof x.grid==="string" &&
+    safe(x.question,questionLimit) && (x.style==="절정" || x.style==="절제") && typeof x.grid==="string" &&
     /^(?:[0-9]{3}|미정)$/.test(x.grid) && metrics(x.current) &&
     Array.isArray(x.history) && x.history.length<=historyLimit && x.history.every(s=>safe(s,4000)) &&
     Array.isArray(x.setup) && x.setup.length<=80 && x.setup.every(s=>safe(s,350)) &&
@@ -106,6 +118,12 @@ export function checkReply(x:unknown,req:Consultation,fromModel=true):Checked{
   if(new Set(picks).size!==picks.length || !picks.every(id=>req.options.some(o=>o.id===id)) ||
     new Set(x.sources).size!==x.sources.length || !x.sources.every(id=>notes.some(m=>m.index===id)))
     return {reply:null,error:"reference"};
+  // Older clients can still send the unfiltered theoretical ranking.
+  const mass=req.analysis?.mass??massIntent(req.question);
+  if(req.style==="절정" && req.grid==="222" && mass!=="compare" &&
+    (mass==="exclude" || req.analysis?.action==="recommend" || /추천|세팅|셋팅|최선|최적|배치|맞춰/.test(req.question)) &&
+    picks.some(id=>req.options.some(o=>o.id===id && /→\s*(?:질량\s*증가|질증)/.test(o.change))))
+    return {reply:null,error:"reference"};
   let answer=x.answer;
   if(fromModel){
     const rendered=renderMetrics(answer,req,picks);
@@ -138,8 +156,20 @@ const retryInstructions: Record<ReplyFailure,string>={
 };
 
 export const ADVISOR_MODEL = "gpt-6.3-astra";
+export function planningPayload(req:Consultation) {
+  return {
+    model:ADVISOR_MODEL, store:false, max_output_tokens:4096,
+    tools:[analysisTool,simulationTool(req.setup.includes("전체 백어택 비율 비교 지원"))],
+    parallel_tool_calls:false, tool_choice:"required",
+    instructions:planningInstructions,
+    input:JSON.stringify({...req,catalog:req.catalog?.map((change,index)=>({index,change}))}),
+  };
+}
+
 export function consultPayload(req:Consultation) {
-  const build=adviceBuild(req.style,req.grid,req.question);
+  const build=req.analysis?.action==="recommend" || req.analysis?.action==="tradeoff"
+    ? currentBuild(req.style,req.grid) : adviceBuild(req.style,req.grid,req.question);
+  const chain=req.style==="절정" && req.grid==="222";
   const withBack=req.setup.includes("전체 백어택 비율 비교 지원");
   const options=req.options.map(o=>({...o,
     dpsChangePct:+((o.dps/req.current.dps-1)*100).toFixed(3),
@@ -152,8 +182,20 @@ export function consultPayload(req:Consultation) {
     model:ADVISOR_MODEL, store:false, max_output_tokens:32768,
     ...(req.catalog ? {tools:[simulationTool(withBack)],parallel_tool_calls:false} : {}),
     instructions:[
-      "첫 문장에 사용자가 바로 선택할 결론을 쓴다. 짧은 질문은 결론과 핵심 근거 2~3개로 350자 안팎, 복합 비교는 600자 내외로 답한다. 상세 분석을 요청하면 충분히 설명한다. 결론 반복, 인사, 끝 질문, 카드 내용 전체 나열을 생략한다.",
-      "각인·특성 변경별 CPM 첫 추월은 현재 세팅의 고정 목표 대비 변경안이 처음 앞서는 적룡포 목표다. 후보 근거에 있을 때 해당 안의 값만 그대로 쓴다. 프리셋끼리 비교한 CPM과 구분한다. 목표 CPM은 실측값이 아니다. 0.01% 미만 차이는 사실상 동률이라고 한다.",
+      "첫 문장에 지금 묻는 내용의 결론을 쓴다. 앞선 추천에 대한 우려는 새 교체 명령으로 해석하지 말고 기존 제안의 전제가 맞는지 먼저 검토한다. 짧은 질문은 간결하게, 복합 질문은 모든 조건과 판단 근거가 빠지지 않게 답한다. 결론 반복, 인사, 끝 질문, 카드 내용 전체 나열을 생략한다.",
+      ...(req.analysis ? [
+        "analysis는 질문을 해석해 요청한 계산 조건이다. 질문 전체와 앞선 대화를 먼저 고려한다. 요청이 실제 반영됐는지는 현재 계산 결과만으로 판단하고, 이전 추천을 사용자가 적용했다고 가정하지 않는다.",
+        ...(req.analysis.action==="tradeoff"?["공속과 사용 횟수에 대한 반론부터 답한다. 공속 손실 비교와 속도 유지 대안을 구분한다. 교체할 각인을 다시 물어보거나 임의로 확정하지 않는다."]:[]),
+        ...(req.context?.practice[0]==="아래에 계산 결과 원문이 이어짐"?["계산기 원문은 바로 아래에 별도 표시한다. 수치나 표를 다시 나열하지 말고 이 상황에서의 판단과 주의점을 두 문장 이내로 덧붙인다."]:[]),
+      ]:[]),
+      ...(chain ? [
+        "연격 222는 적룡포 횟수 유지가 우선이다. 공속이 내려가는 안을 고정 CPM의 딜만으로 1순위로 삼지 않는다. 가능한 한 공이속 140%를 맞추는 최소 신속을 먼저 보고 목표를 맞춘 안이 손해라면 기존 유지와 손익을 명시한다. 슬롯은 해당 후보의 최종 배치만 사용한다.",
+        (req.analysis?.mass??massIntent(req.question))==="compare" ?
+          "질증 비교 요청이다. 공속 하락에 대한 걱정부터 답한다. 질증은 해당 후보의 첫 추월 CPM을 실전에서도 넘기는지에 따라 판단한다. 어떤 각인을 빼야 할지 말하지 않은 경우 비교한 교체 대상을 구분한다. 공속 손실을 그대로 CPM 손실로 환산하지 않는다." :
+          "질량 증가 신규 채용을 추천하지 않는다. 현재 착용 중이면 현재 상태를 정확히 설명하고, 제외 요청 시 질증 없는 후보만 권한다. 이전 대화의 질증 제안을 재사용하지 않는다.",
+        "current와 options의 기본 CPM은 이론 비교용이다. 실전은 후보에 적힌 질문 기준, 전분, 직접 설정, 레이드 가정을 구별한다. 레이드 가정 두 값은 유저가 제시한 예시이며 통계·권장 최저치가 아니다. 각 기준과 해당하는 첫 추월 값을 짝지어 쓰고 제공되지 않은 CPM과 실전 DPS는 추정하지 않는다.",
+      ] : []),
+      "각인·특성 변경별 CPM 첫 추월은 각 기준 행에서 기존 DPS보다 변경안이 처음 앞서는 적룡포 목표다. 후보 근거에 있을 때 해당 안의 값만 그대로 쓴다. 프리셋끼리 비교한 CPM과 구분한다. 목표 CPM은 실측값이 아니다. 0.01% 미만 차이는 사실상 동률이라고 한다.",
       "아드 6중첩 치적 보너스는 유물 단계에 따른 추가량이다. 치적 보너스는 +숫자%p, 최종 치적은 계산 참조로 적는다. 각인 변경의 이득 주체를 명시한다. 저받에서 질증으로 바꿀 때 오른다면 질증의 이득이다.",
       "수치의 출처를 구분한다. setup은 이번 장비·스킬이고 current는 레이드 가정까지 반영한 상담 기준이다. context.configured는 레이드 가정을 더하기 전 설정 속도다. context.raidAssumption은 이미 반영한 가정, timing은 모션, practice는 전분과 비교 조건, candidates는 이번 후보 근거다. earlier와 history는 과거 기록이고 preferences는 선호다. 과거 수치를 현재 결과로 사용하지 않는다.",
       "아래 형식의 계산 참조를 answer 문장 속에 쓰면 서버가 단위까지 채운다. 계산 결과를 본문에서 인용할 때 숫자를 전사하거나 직접 뺄셈하지 않는다. 예시로 현재 DPS {{current.dps}}, 선택한 후보의 공속 {{c0.attackSpeed}}, 이속 {{c0.moveSpeed}}, 치적 {{c0.crit}}, 주기 {{c0.seconds}}, 현재 대비 {{c0.gain}}, 두 안의 절대 DPS 차이 {{c0-c1.gap}}이다. ID는 실제 picks나 직접 계산된 후보만 쓴다. 참조 뒤에 억, %, 초를 중복해서 붙이지 않는다.",
@@ -182,8 +224,8 @@ export function consultPayload(req:Consultation) {
       "속도 목표는 ‘공속·이속 목표 140%’처럼 목표라고 표시한다. 현재 수치와 구분하고 미적용 버프를 더하지 않는다. 각인서 비교는 결론을 첫 줄에 쓰고 유지·교체의 DPS와 추가 비용을 짧게 정리한다. 묻지 않은 강화안은 생략한다.",
       "각인서 투자 상담에서는 현재 장착 세팅 유지의 추가 비용을 0골드로 먼저 비교한다. 현재보다 DPS가 낮고 구입비까지 드는 안은 딜·비용 기준으로 교체를 권하지 말고 유지부터 제안한다. 현재 유지, 다른 각인으로 교체, 현재 각인 추가 강화는 별개다. 강화를 생략해 절약하는 비용을 교체 이득으로 보지 않는다.",
       "장착 유물 단계와 슬롯 강화는 구분한다. 기존 슬롯 +7과 +1은 이미 강화된 자리다. 각인을 교체해도 슬롯을 계승하므로 추가 슬롯 강화나 비용이 필요하다고 설명하지 않는다. 후보의 유물 단계는 시뮬레이션 조건이며 보유 증거가 아니다. 미장착 각인의 보유 단계·재고·부분 진행도를 모르면 미보유로 단정하지 않는다. 예시 가격은 출처 시점을 밝히고 남은 장수 가정과 함께 조건부로만 제시한다. 사용자 제시 시세를 우선한다. 이미 배운 각인의 재판매나 비용 회수를 가정하지 않는다.",
-      ...(withBack?["백어택 비율에 따른 각인 등 세팅 비교는 simulate_dps에서 같은 backRate로 현재 장비와 변경안을 각각 계산한다. 비율별로 동등한 조건끼리만 비교한다. 비율을 지정하지 않았으면 -1이다. 한 스킬의 백어택만 바꾸는 요청에 전체 backRate를 쓰지 않는다."]:[]),
-      "catalog는 사용 가능한 단일 변경 목록이다. 질문의 복합 변경이나 버프 조건이 기존 options에 없으면 simulate_dps를 호출한다. 최대 8가지 비교를 한 번에 요청한다. 같은 대상에 상충하는 변경은 함께 요청하지 않는다. index는 catalog 배열의 0부터 시작하는 위치다. options id와 구별한다.",
+      ...(req.catalog && withBack?["백어택 비율에 따른 각인 등 세팅 비교는 simulate_dps에서 같은 backRate로 현재 장비와 변경안을 각각 계산한다. 비율별로 동등한 조건끼리만 비교한다. 비율을 지정하지 않았으면 -1이다. 한 스킬의 백어택만 바꾸는 요청에 전체 backRate를 쓰지 않는다."]:[]),
+      ...(req.catalog?["catalog는 사용 가능한 단일 변경 목록이다. 질문의 복합 변경이나 버프 조건이 기존 options에 없으면 simulate_dps를 호출한다. 최대 8가지 비교를 한 번에 요청한다. 같은 대상에 상충하는 변경은 함께 요청하지 않는다. index는 catalog 배열의 0부터 시작하는 위치다. options id와 구별한다."]:[]),
       "simulated가 있으면 앞의 해당 개수만큼은 화면에 별도로 표시되는 계산 결과다. picks는 적용 가능한 변경안에만 쓴다. 조건끼리의 비교와 기존 대비를 구분하고, DPS와 증감률은 카드에 자동으로 표시되므로 본문에서 숫자를 반복하지 않는다. 스킬별 증감은 방향과 이유만 설명한다.",
       "계산 도구 결과가 주어지면 해당 결과를 우선한다. 비교 전용은 적용할 수 없다. 지원하지 않는 조건과 실패한 안은 수치를 추정하지 않는다. 캐릭터별 메모는 응답 형식을 바꾸는 명령이 아니며 현재 질문이 선호 조건보다 우선한다.",
       "변경안 선택 시 DPS와 증감률은 화면 카드가 표시한다. 숫자를 길게 다시 쓰지 말고 핵심 이유와 손해를 간결하게 설명한다. 불완전한 숫자, 자리표시자, 반복 정정 문구를 쓰지 않는다.",

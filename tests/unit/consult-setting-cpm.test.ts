@@ -16,6 +16,10 @@ import {
   compareSettingCpm,
   type SettingSampler,
 } from "../../src/domain/combat/consult-setting-cpm.ts";
+import { raidCpmBasis } from "../../src/domain/combat/consult-raid-cpm.ts";
+import { adviceBuild, chainSpeedConcern, consultChanges, massIntent, optimizeBookSlots } from "../../src/domain/combat/consult-build.ts";
+import { statedCpm } from "../../src/domain/combat/consult-setting-question.ts";
+import { settingCpmNote } from "../../src/domain/combat/consult-setting-cpm.ts";
 import { parseSession } from "../../src/lib/consult-session.ts";
 
 const profile = mapCharacterResponse({
@@ -78,6 +82,17 @@ for (const [suffix, level] of [
     assert.equal(settingAlternatives(q, changes(level), profile).length, 1);
   });
 }
+
+test("현재 CPM과 예상 CPM 사이에 각인 교체가 있어도 전후를 나눠 읽는다", () => {
+  for (const ending of ["8.3까지 떨어져도", "8.3 CPM으로 내려가면", "8.3으로 줄면"]) {
+    const q = settingCpmQuestion("연격 적룡포 8.5 CPM인데 저받을 질증으로 바꾸고 "+ending+" 이득일까?")!;
+    assert.deepEqual([q.before,q.after],[8.5,8.3]);
+    const next = settingCpmQuestion("그럼 8.4면?",q.topic)!;
+    assert.deepEqual([next.before,next.after],[8.5,8.4]);
+  }
+  assert.equal(settingCpmQuestion("저받 대신 질증 8.5 CPM인데 공속 130%까지 떨어지면?")?.before,undefined);
+  assert.equal(settingCpmQuestion("저받 대신 질증 8.5 CPM인데 7초로 줄면?")?.before,undefined);
+});
 
 test("세 번째 질문은 직전의 명시한 기준을 따르고 탭을 옮겨도 유지한다", () => {
   const first = settingCpmQuestion("저받 대신 질증, CPM 8.2에서 8.0이면?")!;
@@ -363,4 +378,78 @@ test("일반 상담에서 지정한 슬롯과 동시 변경만 GPT 후보로 넘
     fixedSlotQuestion("저받과 마효증 슬롯 +1 배치", equipped),
     undefined,
   );
+});
+
+
+test("연격 일반 각인 추천은 질량 증가를 먼저 넣지 않고 비교 요청과 제외 요청을 구분한다", () => {
+  const question = "각인 이게 최선이야? 배치도 알려줘";
+  const chain = adviceBuild("절정","222",question);
+  assert.equal(chain,"222");
+  const candidates = changes(4);
+  for (const text of [
+    question, "더 센 거 없나?", "질량증가 안쓰는 기준으로 기량 신속 비율과 같이 다시 셋팅 알려줘",
+    "질증은 빼줘", "질량 증가 없이 갈래", "질증 제외하고 알려줘",
+  ]) {
+    const filtered=consultChanges(candidates,profile,adviceBuild("절정","222",text),text,"222");
+    assert.equal(filtered.some(c=>c.book==="질량 증가"),false);
+    assert.ok(filtered.some(c=>c.book==="아드레날린"));
+  }
+  assert.equal(massIntent("질증 안 쓸래"),"exclude");
+  assert.ok(consultChanges(candidates,profile,chain,"저받 대신 질증 비교").some(c=>c.book==="질량 증가"));
+  assert.ok(consultChanges(candidates,profile,"333",question).some(c=>c.book==="질량 증가"));
+  assert.ok(consultChanges(candidates,profile,"절제",question).some(c=>c.book==="질량 증가"));
+});
+test("공속 손실에 대한 이의는 미완성 교체 명령으로 처리하지 않는다", () => {
+  const q = "질량증가 쓰면 공속 느려져서 cpm 하락되는데?";
+  assert.equal(chainSpeedConcern(q),true);
+  assert.equal(settingCpmQuestion(q,"각인 이게 최선이야? 배치도 알려줘"),undefined);
+  assert.equal(settingCpmQuestion("질증 끼면 CPM 떨어질 텐데?",settingCpmQuestion("저받 대신 질증 6 CPM이면?")!.topic),undefined);
+  assert.equal(chainSpeedConcern("질증 제외하고 공속 맞춰줘"),false);
+  assert.ok(settingCpmQuestion("저받 대신 질증, CPM 하락해도 괜찮아?"));
+});
+test("연격은 질문에 쓴 현재 CPM, 같은 빌드의 전분, 수동 목표, 두 레이드 예시 순으로 기준을 고른다", () => {
+  const report={build:"222" as const,seconds:300,rows:[{name:"적룡포",uses:"29",back:"",cool:""}]};
+  assert.deepEqual(raidCpmBasis(),{source:"레이드 가정",rates:[5.5,6]});
+  assert.deepEqual(raidCpmBasis(report,7),{source:"전분",rates:[5.8]});
+  assert.deepEqual(raidCpmBasis(report,7,6.4),{source:"질문",rates:[6.4]});
+  assert.deepEqual(raidCpmBasis({...report,build:"333"},8.5),{source:"직접 설정",rates:[8.5]});
+  assert.deepEqual(raidCpmBasis({...report,seconds:0}).rates,[5.5,6]);
+  assert.equal(statedCpm("적룡포 지금 6.1 CPM인데 각인 추천"),6.1);
+  assert.equal(statedCpm("현재 CPM 5.8이면?"),5.8);
+  assert.equal(statedCpm("연격 적룡포 CPM 6 기준으로 적기랑 비교해줘"),6);
+  assert.equal(statedCpm("창식이 CPM 6 기준"),undefined);
+  assert.equal(statedCpm("아드 6중첩이면 몇 CPM?"),undefined);
+  assert.equal(statedCpm("질증으로 바꾼 뒤 5.6 CPM이면?"),undefined);
+});
+test("5.50과 6.00 각각 사이클을 다시 돌리고 이론 목표 8.50은 건드리지 않는다", async () => {
+  const base={target:8.5,fractional:true,simulate:(n:number)=>({dps:1e8*n,effective:n})};
+  const run={...base,simulate:(n:number)=>({dps:1e8*(n+(n<5.6?0.11:0.04)),effective:n})};
+  const note=await settingCpmNote(base,run,signal);
+  assert.match(note!,/5\.50 CPM → 변경 후 첫 추월 5\.40 CPM/);
+  assert.match(note!,/6\.00 CPM → 변경 후 첫 추월 5\.97 CPM/);
+  assert.doesNotMatch(note!,/8\.50/);
+  assert.equal(base.target,8.5);
+  const manual=await settingCpmNote({...base,manual:true},run,signal);
+  assert.match(manual!,/직접 설정.*8\.50 CPM/);
+  assert.doesNotMatch(manual!,/5\.50|6\.00/);
+  const q=settingCpmQuestion("저받 대신 질증 최소 CPM?")!;
+  const result=await compareSettingCpm(q,profile,changes(4),{},()=>base,signal);
+  assert.match(result.answer,/레이드 가정 5\.50 \/ 6\.00 CPM/);
+  assert.equal(result.dps,undefined);
+  const custom=settingCpmQuestion("현재 6.4 CPM인데 저받 대신 질증 최소 CPM?")!;
+  const next=await compareSettingCpm(custom,profile,changes(4),{},()=>base,signal);
+  assert.equal(next.dps,6.4e8);
+  assert.match(next.answer,/질문 6\.40 CPM/);
+  assert.doesNotMatch(next.answer,/레이드 가정/);
+});
+test("각인을 교체한 뒤 최종 슬롯을 다시 계산하고 교체 전 슬롯을 중복 표시하지 않는다", async () => {
+  const c=changes(4).find(c=>c.from==="마나 효율 증가" && c.book==="아드레날린")!;
+  const current={profile:c.apply(profile),dps:100,changes:[c]};
+  const result=await optimizeBookSlots(current,p=>p.engravingDetails.some(e=>e.name==="아드레날린"&&e.enhanceLevel===7)?110:100,signal);
+  assert.equal(result.dps,110);
+  assert.equal(result.changes.length,2);
+  assert.doesNotMatch(result.changes[0].text,/슬롯/);
+  assert.match(result.changes[1].text,/아드레날린 \+7/);
+  assert.equal(profile.engravingDetails[0].name,"마나 효율 증가");
+  assert.deepEqual(result.changes.reduce((p,c)=>c.apply(p),profile),result.profile);
 });

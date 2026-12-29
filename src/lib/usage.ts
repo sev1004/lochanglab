@@ -1,5 +1,6 @@
 import type {Build,Phase} from "./build-usage.ts";
-type Action = "search" | "chat" | "222" | "333" | "113" | "122";
+import type { Outcome } from "./consult-health.ts";
+type Action = "search" | Outcome | "222" | "333" | "113" | "122";
 const key="lochanglab:daily-usage";
 export const koreanDay=(now:number)=>new Date(now+9*3600000).toISOString().slice(0,10);
 let send:(action:Action|"visit"|"time",seconds:number,now:number)=>void=()=>{};

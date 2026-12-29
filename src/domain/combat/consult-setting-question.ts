@@ -147,7 +147,12 @@ export function settingCpmQuestion(
     /^(?:그럼|그러면|근데)?\d+\.\d+/.test(q);
   const prior = resume ? continuation(q, previousInputs(previous)) : undefined;
   if (!hasCpm.test(q) && !prior) return;
-  return changeQuestion(text, prior);
+  const request = changeQuestion(text, prior);
+  // A concern about speed/CPM with just one book is a conversation, not
+  // an exact swap. Leave incomplete natural questions for the advisor.
+  if (request && !request.invalid && !request.problem &&
+      !request.transfer && request.swapNames.length < 2) return;
+  return request;
 }
 
 // The GPT path shares the same interpretation when the user fixes a slot.
@@ -261,6 +266,9 @@ function parseCpmRates(q: string) {
     .replace(/\.$/, "");
   const pair = clean.match(
     /(?<![\d.])(\d+(?:\.\d+)?)(?:cpm|회)?(?:에서|→|->|대비)(?:cpm)?(\d+(?:\.\d+)?)(?![.\d%p장단중초])/,
+  ) ?? clean.match(
+    // A gear change can sit between the current CPM and the projected one.
+    /(?<![\d.])(\d+(?:\.\d+)?)cpm(?:인데|이고|에서|이라|나오는데|정도인데).{0,80}?(?<![\d.+\-−])(\d+(?:\.\d+)?)(?=(?:cpm|회)?(?:까지|으로|로)(?:내려|떨어|밀|줄|낮|오르|올라|늘))/,
   );
   const single =
     clean.match(/^(?:그럼|그러면|근데)?(\d+(?:\.\d+)?)[?？]?$/) ??
@@ -271,14 +279,30 @@ function parseCpmRates(q: string) {
       /(?:cpm|분당)(?:이|은|을|가|를|는|약|:)?(\d+(?:\.\d+)?)(?![\d.%p장단중초])/,
     ) ??
     clean.match(/(?<![\d.])(\d+\.\d+)(?=로|은|면|까|일|에서|[?？]|$)/);
-  const before = pair ? Number(pair[1]) : undefined;
-  const after = pair ? Number(pair[2]) : single ? Number(single[1]) : undefined;
+  const current = !pair && (
+    clean.match(/(?:cpm(?:이|은|을|:)?|분당)(\d+(?:\.\d+)?)(?:회)?(?:를|을)?기준/) ??
+    clean.match(/(?:현재|지금|기존|내|평소|실전)(?:적룡포|적포)?(?:가|는|은|이)?(?:cpm(?:이|은|:)?|분당)(\d+(?:\.\d+)?)(?![\d.%p장단초])/) ??
+    clean.match(/(?:현재|지금|기존|내|평소|실전)(?:적룡포|적포)?(?:가|는|은|이)?(\d+(?:\.\d+)?)(?=cpm|회)/) ??
+    clean.match(/(?<![\d.])(\d+(?:\.\d+)?)cpm(?:기준|에서시작|나오는데|(?:인데|이고)(?=.{0,35}(?:대신|교체|바꿔|바꾸|옮기|각인|질증|질량증가|추천)))/)
+  );
+  const before = pair ? Number(pair[1]) : current ? Number(current[1]) : undefined;
+  const after = pair ? Number(pair[2]) : single && !current ? Number(single[1]) : undefined;
   const invalid =
     /(?:^|[^0-9])[-−]\d+(?:\.\d+)?(?:cpm|회)|cpm(?:이|은|을|:)?[-−]\d/.test(
       clean,
     ) || [before, after].some((rate) => rate != null && !validRate(rate));
   return { before, after, invalid };
 }
+// Standalone context such as "지금 6 CPM인데 각인 추천" is not a swap command.
+export function statedCpm(text: string) {
+  const q = compact(text);
+  if (!hasCpm.test(q)) return;
+  // Only a named red-dragon baseline can accompany a comparison with another build.
+  if (mentionsRival(q) && !/연격|적룡포|적포|222/.test(q)) return;
+  const rates = parseCpmRates(engravingSlot(q).text);
+  if (!rates.invalid) return rates.before;
+}
+
 export type SettingCpmQuery = NonNullable<
   ReturnType<typeof settingCpmQuestion>
 >;
