@@ -1,3 +1,6 @@
+import {bookLevels, compareOpportunity, followup, type ComparisonTopic} from "../domain/combat/consult-opportunity";
+import {adviceBuild, buildShortlist, consultChanges} from "../domain/combat/consult-build";
+import {secondsOnly} from "../lib/consult-time";
 import {CombatReport,type ReportControl} from "./combat-report";
 import {reportLines} from "../lib/combat-report";
 import {requestedPreset,presetNames} from "../lib/consult-preset";
@@ -7,20 +10,34 @@ import { trackUsage } from "../lib/usage";
 import { useEffect, useRef, useState } from "react";
 import type { CharacterProfile } from "../domain/character/character-mapper";
 import { rankFreeChanges, requestedPlans, type Change, type Plan } from "../domain/combat/free-optimizer";
-import { allocationNames, allocationScope, compareAllocations, supportSlotCases } from "../domain/combat/consult-allocation";
-import { knowledge } from "../data/glavier-knowledge";
+import { allocationNames, allocationScope, fixedBookComparison, compareAllocations, supportSlotCases, namedBooks } from "../domain/combat/consult-allocation";
+import { guideWaitUrl, knowledge } from "../data/glavier-knowledge";
+import { lumeSource } from "../data/cycle-frames";
+import { consultFrames, directTiming, motionContext, motionDelta, motionSource, frameSource, spinSource } from "../data/guide-motion";
+import {cooldownKey,reportCooldowns} from "../domain/combat/preset-cooldown";
+import { practiceAnswer, practiceComparison, practiceHints, practiceQuestion, practiceRequest } from "../domain/combat/consult-practice";
+import { waitRequest,waitQuestion,type WaitTopic } from "../domain/combat/consult-wait";
+import { formatConsultGain } from "../lib/consult-claims";
+import { fixedSlotQuestion, settingCpmQuestion, type SettingCpmTopic } from "../domain/combat/consult-setting-question";
+import { checkedSlotComparison, compareSettingCpm, cpmProfile, settingThreshold } from "../domain/combat/consult-setting-cpm";
+import { cpmQuestion, onlyCpmQuestion, wantsCpmCheck } from "../domain/combat/consult-cpm";
 import { raidSpeedPolicy } from "../domain/combat/consult-speed";
 import { simulationCandidate } from "../domain/combat/consult-simulation";
-import { historyLimit, parseSession, sessionKey, summarize, secretText, type RecordTurn } from "../lib/consult-session";
-import { CONSULT_BYTES, validScenarios, relevantOptions, material, validConsultation, validReply, type Consultation, type Metrics } from "../lib/glavier-consult";
+import { describeTurn, historyLimit, parseSession, sessionKey, summarize, secretText, type RecordTurn } from "../lib/consult-session";
+import { fitConsultation, replyFailures, simulatedRequest, type ReplyFailure } from "../lib/consult-request";
+import { validScenarios, relevantOptions, material, validConsultation, validReply, type Consultation, type Metrics } from "../lib/glavier-consult";
 import { endpoint, type Inspect } from "./setting-advisor";
 import "./glavier-consult.css";
 
 type Ranked = Awaited<ReturnType<typeof rankFreeChanges>>;
-type Card = { impact?:string; previewOnly?:boolean; plan?:Plan; stats:Metrics; label:string; kind?:string };
+type Card = { cpmNote?:string; impact?:string; previewOnly?:boolean; plan?:Plan; stats:Metrics; label:string; kind?:string };
 type Turn = {
   question:string; answer:string; sources:number[]; cards:Card[]; current:Metrics;
-  recap?:string; source?:CharacterProfile; constraints?:string; offline:boolean; calculated?:boolean; comparisons?:Awaited<ReturnType<typeof supportSlotCases>>;
+  comparison?:ComparisonTopic;
+  cpmQuestion?:string;
+  cpmTopic?:SettingCpmTopic;
+  waitTopic?:WaitTopic;
+  practiceBuild?:string; practiceTopic?:string; recap?:string; source?:CharacterProfile; constraints?:string; offline:boolean; calculated?:boolean; comparisons?:Awaited<ReturnType<typeof supportSlotCases>>;
 };
 const examples = ["기량을 신속으로 1~3P 옮기면 딜과 공이속이 얼마나 바뀌어?", "아드와 예둔 중 내 세팅에 맞는 건?", "내 사이클에서 주의할 점은?"];
 const dps = (n:number) => (n/1e8).toFixed(3)+"억";
@@ -37,12 +54,6 @@ function skillImpact(base:NonNullable<ReturnType<Inspect>>, next:NonNullable<Ret
   return [...delta].filter(([,v])=>Math.abs(v)>=1).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1]))
     .slice(0,2).map(([name,v])=>name+" "+Math.round(v).toLocaleString("ko-KR",{signDisplay:"always"})).join(" · ");
 }
-function description(turn:Turn) {
-  if(turn.recap) return turn.recap;
-  return [turn.question,...(turn.comparisons??[]).map(c=>c.label+" "+c.ranking[0].label+" DPS "+Math.round(c.ranking[0].dps)),turn.answer.slice(0,760),...turn.cards.map((c,i)=>
-    (i+1)+"안 "+c.label+" DPS "+c.stats.dps+" 공속 "+c.stats.attackSpeed+" 이속 "+c.stats.moveSpeed)].join("\n").slice(0,3600);
-}
-
 export type StarterPreview=(code:StarterCode,mode:FlurryMode)=>
   {error:string}|{skills:string;gems:number;notes:string[];apply:()=>void};
 
@@ -51,7 +62,7 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
   initialPlan?:Plan; starterPreview:StarterPreview;
   bookPreferences:Record<string,number|null>;
   profile:CharacterProfile; style:"절정"|"절제"|null; activeNames:Set<string>;
-  inspect:Inspect; ranking?:Ranked; constraints:string; candidates:()=>Change[];
+  inspect:Inspect; ranking?:Ranked; constraints:string; candidates:(levels:Record<string,number>)=>Change[];
   apply:(p:CharacterProfile)=>void; undo?:()=>void;
 }) {
   const planText=initialPlan?.changes.map(c=>c.text).join(" / ");
@@ -84,8 +95,10 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
     if(!ready)return;
     const records:RecordTurn[]=turns.map(t=>({
       question:t.question,answer:t.answer,offline:t.offline,calculated:t.calculated,current:t.current,
+      comparison:t.comparison,waitTopic:t.waitTopic,cpmQuestion:t.cpmQuestion,cpmTopic:t.cpmTopic,
+      practiceBuild:t.practiceBuild,practiceTopic:t.practiceTopic,
       sourceKeys:t.sources.map(i=>knowledge[i].url ?? knowledge[i].title),
-      recap:description(t),
+      recap:describeTurn(t),
     }));
     try {
       if(!records.length&&!memo&&!summary) localStorage.removeItem(key);
@@ -95,6 +108,7 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
   },[turns,key,memo,summary,ready]);
   function remember(t:Turn){
     if(turns.length>=historyLimit)setSummary(s=>summarize(s,turns[0]));
+    t.answer=secondsOnly(t.answer);
     scrollNext.current=true;
     update(prev=>[...prev.slice(1-historyLimit).map(x=>({...x,source:undefined,
       cards:x.cards.map(({plan,...card})=>card)})),t]);
@@ -126,9 +140,14 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
       return;
     }
     offer(undefined);
-    const raid=raidSpeedPolicy(prompt);
+    const query=style==="절정" && report.sampleSettingCpm
+      ? settingCpmQuestion(prompt,latest?.cpmTopic??latest?.cpmQuestion??latest?.question) : undefined;
+    const last=followup(prompt,latest?.comparison);
+    const wait=report.checkTurn && style==="절정" ? waitRequest(prompt,latest?.waitTopic) : undefined;
+    const raid=wait?.raid ?? query?.topic.raid ?? raidSpeedPolicy(prompt,last?.raid);
     const evaluate:Inspect=(p,crit)=>inspect(p,crit,p!==profile && profile.support && !p.support ? {...raid,support:false} : raid);
-    const base=evaluate(profile);
+    const comparisonBase=query && !wait?cpmProfile(profile,raid):profile;
+    const base=evaluate(comparisonBase);
     if(!style || !base?.dps) { fail("먼저 스킬과 사이클을 설정해 현재 DPS를 확인하세요.");return; }
     const text=prompt.trim();
     if(secretText(text)) {
@@ -139,15 +158,83 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
     task.current=controller;
     status("현재 세팅과 변경안을 계산하고 있어요…");fail("");
     try {
-      const keepSpec=base.grid==="333" && profile.arkPassive.stats?.some(s=>s.name==="특화" && s.level===16)
-        && !/특화/.test(text);
-      const changes=candidates().filter(c=>!keepSpec || c.group!=="특성" || c.from!=="특화");
-      const cache=new WeakMap<CharacterProfile,ReturnType<Inspect>>();
-      const score=(p:CharacterProfile)=>{
-        const x=evaluate(p);cache.set(p,x);return x?.dps ?? 0;
+      if(report.checkTurn && wait && base.grid==="222") {
+        const turn=await report.checkTurn(wait,signal);
+        if(signal.aborted)return;
+        remember({question:text,answer:[base.raidNote,turn??"적룡포·적룡필살과 연가심공이 모두 활성화되어야 비교할 수 있어요."].filter(Boolean).join("\n\n"),
+          waitTopic:turn ? {raid:wait.raid,cooldown:wait.cooldown} : undefined,
+          sources:turn?knowledge.flatMap((e,i)=>e.url===guideWaitUrl?[i]:[]):[],current:metrics(base),source:profile,constraints,cards:[],offline:false,calculated:true});
+        return;
+      }
+      const timing=directTiming(text,base.motion);
+      if(timing) {
+        remember({question:text,answer:timing,sources:knowledge.flatMap((e,i)=>((e.url===motionSource || e.url===frameSource) && !timing.includes("단독 시전 시간은") ||
+            e.url===lumeSource && timing.includes("루메루스") || e.url===spinSource && timing.includes("회선창"))?[i]:[]),
+          current:metrics(base),source:profile,constraints,cards:[],offline:true});
+        return;
+      }
+      const practice = base.exposure && practiceRequest(text,latest?.practiceBuild===report.build?latest.practiceTopic??"":"",
+        profile.skills.map(s=>s.name),report.build);
+      if(practice){
+        const rates=reportCooldowns(report.data,cooldownKey(report.build));
+        const rateNote=Object.keys(rates).length ? report.build+" 전분 쿨 활용률 반영 · "+Object.keys(rates).length+"개 스킬" : "";
+        const answer=practiceAnswer(base,practice,report.build,report.data);
+        remember({question:text,practiceBuild:report.build,practiceTopic:practice.back?(practice.skill??"")+"백어택":undefined,answer:[base.raidNote,rateNote,answer].filter(Boolean).join("\n\n"),
+          sources:[],current:metrics(base),source:profile,constraints,cards:[],offline:false,calculated:true});
+        return;
+      }
+      const grid=style==="절제"?"절제":base.grid??"미정";
+      const prior=last?.grid===grid?last:undefined;
+      const levels=query?.topic.levels ?? {
+        ...(prior?.level!=null?{[prior.book]:prior.level}:{}),...bookLevels(text,prior),
       };
-      const scope=allocationScope(text);
-      const focusPlan=initialPlan && planText && text.includes(planText)?initialPlan:undefined;
+      const hasLevels=Object.keys(levels).length>0;
+      const available=candidates(levels);
+      // Explicit target changes are local counterfactuals. Never send a
+      // same-CPM option as though it had been evaluated at the requested rate.
+      if(query && grid==="222" && report.sampleSettingCpm){
+        status("기존 세팅과 변경안을 적룡포 CPM별로 비교하고 있어요…");
+        const result=await compareSettingCpm(query,comparisonBase,available,bookPreferences,report.sampleSettingCpm,signal);
+        signal.throwIfAborted();
+        const current=metrics(base);
+        if(result.dps!=null)current.dps=Math.round(result.dps);
+        remember({question:text,cpmTopic:result.topic,answer:[result.answer,base.raidNote].filter(Boolean).join("\n\n"),
+          sources:[],current,source:profile,constraints,cards:[],offline:false,calculated:true});
+        return;
+      }
+      const fixedSlot=fixedSlotQuestion(text,profile.engravingDetails.map(e=>e.name));
+      const books=fixedSlot?undefined:fixedBookComparison(text,profile,available);
+      const build=books||fixedSlot?undefined:adviceBuild(style,base.grid,text);
+      const includeBenchmark=(!books && !build) || !!report.data || /쿨|전분|실전|cpm|사이클|손익|분기|분당|몇\s*회/i.test(text);
+      const benchmark = includeBenchmark && style==="절정" && base.grid==="222" && report.checkDragonCpm && wantsCpmCheck(text,!!report.data)
+        ? await report.checkDragonCpm(raid,signal) : undefined;
+      signal.throwIfAborted();
+      const recorded = reportCooldowns(report.data,cooldownKey(report.build));
+      const note = Object.keys(recorded).length ? report.build+" 전분 쿨 활용률 우선 · "+
+        Object.entries(recorded).map(([name,v])=>name+" "+v+"%").join(" · ") : "";
+      const withBenchmark = (answer:string) => [answer,base.raidNote,note,benchmark?.answer].filter(Boolean).join("\n\n");
+      if (benchmark && onlyCpmQuestion(text)) {
+        remember({question:text,answer:withBenchmark(""),sources:[],current:metrics(base),source:profile,
+          constraints,cards:[],offline:false,calculated:true});
+        return;
+      }
+      const changes=fixedSlot?[]:books?.changes??consultChanges(available,profile,build,text);
+      const cache=new WeakMap<CharacterProfile,ReturnType<Inspect>>();
+      const inspected=(p:CharacterProfile)=>{
+        if(!cache.has(p))cache.set(p,evaluate(p));
+        return cache.get(p) ?? null;
+      };
+      const score=(p:CharacterProfile)=>{
+        return inspected(p)?.dps ?? 0;
+      };
+      const confirmed=fixedSlot && checkedSlotComparison(fixedSlot,profile,available,bookPreferences,grid,raid,score);
+      if(fixedSlot && !confirmed){
+        remember({question:text,answer:fixedSlot.problem??"현재 세팅에서 요청한 슬롯 +"+fixedSlot.slotLevel+" 조건으로 변경할 수 없어요. 교체할 각인과 슬롯 강화를 확인해 주세요.",
+          sources:[],current:metrics(base),source:profile,constraints,cards:[],offline:false,calculated:true});
+        return;
+      }
+      const scope=confirmed?null:allocationScope(text,profile.engravingDetails.map(e=>e.name));
+      const focusPlan=!hasLevels && initialPlan && planText && text.includes(planText)?initialPlan:undefined;
       const direct=focusPlan?[{...focusPlan,dps:score(focusPlan.profile)}]:requestedPlans(profile,changes,text,score);
       const pair=direct.length===1 && direct[0].changes.length===2 &&
         direct[0].changes.some(c=>c.group==="특성") && direct[0].changes.some(c=>c.group==="각인" && !c.book);
@@ -197,33 +284,95 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
           ? knowledge.flatMap((entry,i)=>entry.url?.endsWith("/107056") ? [i] : []) : [];
         const next:Turn={question:text,answer:summary,sources,current,source:profile,constraints,
           cards,offline:false,calculated:true,comparisons};
-        if(base.raidNote) next.answer=base.raidNote+"\n\n"+next.answer;
+        next.answer=withBenchmark(next.answer);
         remember(next);
         return;
       }
-      const ranked=(base.raidNote || keepSpec ? undefined : ranking) ?? await rankFreeChanges(profile,base.dps,changes,score,signal);
+      const ranked=(hasLevels || books || base.raidNote || note || build || changes.length!==available.length ? undefined : ranking) ?? await rankFreeChanges(profile,base.dps,changes,score,signal);
       signal.throwIfAborted();
+      const opportunity=confirmed ?? (books || focusPlan || needsSimulation ? undefined :
+        compareOpportunity(text,profile,grid,raid,ranked.singles,base.dps,levels,prior));
+      const shortlist=!opportunity && build && !direct.length && !focusPlan ?
+        await buildShortlist(build,profile,base,ranked.plans,ranked.singles,inspected,signal):undefined;
+      // Keep requested single swaps visible even if a multi-edit plan ranks higher.
+      const names=namedBooks(text);
+      const swaps=!books && !shortlist && !focusPlan && !opportunity && !needsSimulation &&
+        names.length>=2 && names.length<=3 && !/슬롯|트포|코어|보석|중첩|동시|같이/.test(text)
+        ? ranked.singles.filter(({changes:[c]})=>c.book && names.includes(c.from) && names.includes(c.to))
+        : [];
+      const priority=books?ranked.singles:shortlist?[shortlist.best,shortlist.speed,shortlist.book].filter((p):p is Plan=>!!p):swaps;
       const pool=new Map<string,Card>();
-      for(const plan of [...direct,...relevantOptions([...ranked.plans,...ranked.singles],text)]){
+      const options=opportunity?opportunity.choices.map(x=>x.plan):books?priority:[...direct,...priority,...relevantOptions([...ranked.plans,...ranked.singles],text)];
+      for(const plan of options){
         const label=plan.changes.map(c=>c.text).join(" / ");
         if(pool.has(label)) continue;
-        const x=cache.get(plan.profile) ?? evaluate(plan.profile);
-        if(x && Math.round(x.dps)===Math.round(plan.dps)) pool.set(label,{plan,label,stats:metrics(x),impact:skillImpact(base,x)});
+        const x=inspected(plan.profile);
+        if(x && Math.round(x.dps)===Math.round(plan.dps)){
+          const tags=[];
+          const role=opportunity?.choices.find(x=>x.plan===plan)?.kind;
+          if(role)tags.push(role);
+          if(plan===shortlist?.best) tags.push("탐색 중 최고 DPS");
+          if(plan===shortlist?.speed) tags.push(build==="333"?"이속 목표 충족":"공이속 목표 충족");
+          if(plan===shortlist?.book) tags.push("같은 슬롯 각인 교체");
+          pool.set(label,{plan,label,stats:metrics(x),impact:skillImpact(base,x),kind:tags.join(" · ")||undefined});
+        }
         if(pool.size>=160) break;
       }
       const list=[...pool.values()];
+      const swapCards=list.filter(c=>swaps.some(p=>p.changes[0].text===c.label));
+      if(grid==="222" && report.sampleSettingCpm && (opportunity || swaps.length || books || shortlist || direct.length)){
+        // Only exact, displayable stat and engraving edits use this comparison.
+        // A different cooldown gets a new rotation, never a scaled copy of base DPS.
+        for(const card of list.slice(0,3)){
+          if(!card.plan || !card.plan.changes.every(c=>c.group==="특성" || c.group==="각인")) continue;
+          if(!(card.kind || swapCards.includes(card) || books || direct.includes(card.plan)))continue;
+          const run=report.sampleSettingCpm(card.plan.profile,raid);
+          if(!run)continue;
+          const same=run.simulate(run.target);
+          if(!same || Math.round(same.dps)!==card.stats.dps)continue;
+          const threshold=await settingThreshold(run,base.dps,signal);
+          if(threshold)card.cpmNote="기존 "+run.target.toFixed(2)+" CPM 대비 "+threshold.label+
+            (run.fractional?"":" · 정수 반복");
+        }
+      }
       const stats=profile.arkPassive.stats ?? [];
       const support=profile.support;
-      const setup=[
-        ...(report.current!=null?["계산기 연격 목표 "+report.current+" CPM · 횟수 처리 후 적룡포 "+(report.effective==null?"계산 불가":report.effective+" CPM")]:[]),
-        ...(report.data?reportLines(report.data):[]),
+      const measured=practiceComparison(base,report.build,report.data);
+      const redact=(s:string)=>[profile.name,support?.name].reduce<string>((v,n)=>n && n.length>=2?v.replaceAll(n,"캐릭터"):v,s);
+      const candidateNotes=[
+        ...(books?[books.note]:[]),
+        ...(opportunity ? [...opportunity.notes,...list.map((card,i)=>"c"+i+" "+card.kind)] : []),
+        ...(shortlist ? [
+          "세팅 진단 · "+build+" · "+(shortlist.best?"상승 후보 있음":"탐색 범위에서 현재 유지가 최고")+
+            (build==="222"||build==="333" ? " · 현재 특화 16P와 속도 목표 "+(shortlist.hasSpeed?"충족":"미충족"):""),
+          ...list.slice(0,3).flatMap((card,i)=>card.kind?["후보 진단 c"+i+" "+card.kind+" · 변경 후 "+
+            (card.plan?.profile.arkPassive.stats??[]).map(x=>x.name+" "+x.level+"P").join(" ")]:[]),
+        ]:[]),
         ...(focusPlan && list[0]?.label===planText ? ["사용자가 선택한 무료 추천은 c0이다. 이 안을 우선 설명하고 picks에 포함한다."] : []),
-        ...(base.raidNote ? [base.raidNote+" · current와 options 모두 반영 완료. 만찬 주스탯과 서폿 공증은 설정값 그대로."] : []),
-        ...(memo?"캐릭터 선호 조건 "+memo:"").match(/[\s\S]{1,320}/g)??[],
-        ...(summary?"과거 대화 발췌 (현재 수치 아님) "+summary:"").match(/[\s\S]{1,320}/g)??[],
-        ...list.slice(0,6).flatMap((c,i)=>c.impact ? ["c"+i+" 스킬 DPS 증감 상위 2개 "+c.impact] : []),
+        ...list.slice(0,6).flatMap((c,i)=>{
+          const motion=motionDelta(base.attackSpeed,c.stats.attackSpeed);
+          return [c.impact && "c"+i+" 스킬 DPS 증감 상위 2개 "+c.impact,
+            c.cpmNote && "c"+i+" 적룡포 "+c.cpmNote,
+            motion && "c"+i+" 공속만 비교 · "+motion].filter((v):v is string=>!!v);
+        }),
+      ];
+      const practiceData=[
+        ...(measured?.compared.length ? [
+          "전분 백어택만 대입한 별도 비교 · 현재 대비 "+(measured.delta/base.dps*100).toFixed(2)+"% · "+measured.compared.length+"개 스킬. current와 options에는 미반영.",
+          ...measured.compared.slice(0,3).map(r=>r.name+" 백어택 설정 "+r.from+"% → 전분 "+r.to+"% · 전체 DPS 영향 "+(r.delta/base.dps*100).toFixed(2)+"%"),
+        ]:[]),
+        ...(benchmark?[benchmark.context,...(benchmark.budget?[benchmark.budget]:[])]:[]),
+        ...(/백|청룡진|실전|손실|놓치|전분|사이클|옆|운용|딜각|빗나/.test(text)?practiceHints(base):[]),
+        ...(report.current!=null?["계산기 연격 목표 "+report.current+" CPM · 횟수 처리 후 적룡포 "+(report.effective==null?"계산 불가":report.effective+" CPM")]:[]),
+        ...(note?[note]:[]),
+        ...(report.data?.build===report.build?reportLines(report.data):[]),
+      ];
+      const setup=[
+        "전체 백어택 비율 비교 지원",
         "특성 포인트 "+stats.map(x=>x.name+" "+x.level).join(", "),
-        "미장착 각인서 사용자 설정 "+(Object.entries(bookPreferences).filter(([name])=>!profile.engravingDetails.some(e=>e.name===name))
+        ...Object.entries(levels).map(([name,stage])=>
+          "상담 요청 "+name+" 유물 "+stage+"단계 · 미장착 교체안에만 반영, 슬롯 강화 유지. 기존 세팅은 그대로."),
+        "미장착 각인서 사용자 설정 "+(Object.entries({...bookPreferences,...levels}).filter(([name])=>!profile.engravingDetails.some(e=>e.name===name))
           .map(([name,level])=>name+(level==null?" 미보유":" 유물 "+level+"단계")).join(", ")||"없음")+" · 미지정 유물 4단계는 가정이며 보유 미확인",
         "각인 "+profile.engravingDetails.map(x=>x.name+" "+(x.apiGrade??x.grade)+(x.apiLevel??x.level)+" 슬롯+"+x.enhanceLevel).join(", "),
         "코어 "+profile.arkGrid.cores.map(x=>x.name+" "+x.grade+" "+x.point+"P").join(", "),
@@ -232,27 +381,24 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
           key+" "+(support.uptime?.[key as keyof typeof support.enabled]??100)+"%").join(", ") : "서포터 미연결",
         ...profile.skills.filter(s=>activeNames.has(s.name)).map(s=>s.name+" Lv."+s.level+" "+s.tripods.map(t=>t.name).join(" / ")),
         ...(base.context??[]),
-      ].slice(0,65).map(s=>s.trim().slice(0,350)).filter(Boolean);
-      const redact=(s:string)=>[profile.name,support?.name].reduce<string>((v,n)=>n && n.length>=2?v.replaceAll(n,"캐릭터"):v,s);
-      const req:Consultation={
-        question:redact(text),history:turns.slice(-historyLimit).map(t=>redact(description(t)).slice(0,4000)),
-        catalog:changes.slice(0,512).map(c=>c.text),
-        style,grid:base.grid===null?"미정":base.grid??profile.arkGrid.shorthand??"미정",setup:setup.map(redact),current:metrics(base),
+      ];
+      let req:Consultation=fitConsultation({
+        question:redact(text),history:turns.slice(-historyLimit).map(t=>redact(describeTurn(t)).slice(0,4000)),
+        context:{
+          configured:base.configured?{attackSpeed:rounded(base.configured.attackSpeed),moveSpeed:rounded(base.configured.moveSpeed)}:null,
+          raidAssumption:base.raidNote??"",
+          timing:base.motion?[motionContext(base.motion),...consultFrames(text,base.motion,base.attackSpeed)].map(redact):[],
+          practice:practiceData.map(redact),candidates:candidateNotes.map(redact),
+          preferences:redact(memo).slice(0,1200),earlier:redact(summary).slice(-6500),
+        },
+        ...(opportunity?{}:{catalog:changes.slice(0,512).map(c=>c.text)}),
+        style,grid:base.grid===null?"미정":base.grid??profile.arkGrid.shorthand??"미정",
+        setup:setup.flatMap(s=>redact(s.trim()).match(/[\s\S]{1,350}/gu)??[]),current:metrics(base),
         options:list.map((c,i)=>({...c.stats,id:"c"+i,change:c.label})),
-      };
+      });
       if(!validConsultation(req)) throw Error("세팅 정보 형식을 확인할 수 없어 전송을 중단했어요.");
       const notes=material(req);
       const toolCards:Card[]=[];
-      let body=JSON.stringify(req);
-      while(new Blob([body]).size>CONSULT_BYTES && req.options.length>3){
-        req.options.length=Math.max(3,req.options.length-10);
-        body=JSON.stringify(req);
-      }
-      while(new Blob([body]).size>CONSULT_BYTES && req.history.some(h=>h.length>900)){
-        req.history=req.history.map(h=>h.slice(0,Math.max(900,Math.floor(h.length*0.75))));
-        body=JSON.stringify(req);
-      }
-      if(new Blob([body]).size>CONSULT_BYTES) throw Error("상담 내용이 너무 깁니다. 새 대화로 다시 시도하세요.");
       let next:Turn;
       const timer=setTimeout(()=>controller.abort("timeout"),125000);
       try{
@@ -260,32 +406,30 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
         const host=endpoint();
         if(!host) throw Error("disabled");
         let retried=false;
-        async function request(payload:string):Promise<unknown>{
+        async function request(payload:Consultation):Promise<unknown>{
           const response=await fetch(host+"/v1/glavier-consult",{
-            method:"POST",headers:{"Content-Type":"application/json"},body:payload,signal,credentials:"omit",redirect:"error",
+            method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload),signal,credentials:"omit",redirect:"error",
           });
           const result=await response.json();
-          const invalid=response.ok ? !(validReply(result,req) ||
-            (req.catalog && validScenarios(result,req.catalog.length))) : result.error==="invalid";
-          if(invalid && !retried && !signal.aborted){
+          const reason:ReplyFailure|undefined=response.ok ?
+            validReply(result,req) || (req.catalog && validScenarios(result,req.catalog.length)) ? undefined : "invalid"
+            : replyFailures.includes(result.error)?result.error:undefined;
+          if(reason && !retried && !signal.aborted && payload.context){
             retried=true;
             status("계산 결과와 답변을 다시 대조하고 있어요…");
-            const retry=JSON.parse(payload);
-            retry.setup.unshift("검증 재시도 · 숫자와 수치는 카드에 맡기고 변경 이유만 간단히 설명한다. picks에는 실제 옵션 id만 쓴다.");
-            const next=JSON.stringify(retry);
-            return request(new Blob([next]).size<=CONSULT_BYTES?next:payload);
+            return request(fitConsultation({...payload,context:{...payload.context,retry:reason}}));
           }
           if(!response.ok) throw Error(result.error);
           return result;
         }
-        let result=await request(body);
-        if(validScenarios(result,req.catalog!.length)){
+        let result=await request(req);
+        if(req.catalog && validScenarios(result,req.catalog.length)){
           status("GPT가 요청한 "+result.scenarios.length+"가지 조건을 사이클 계산기로 비교하고 있어요…");
           const reports:string[]=[];
           for(const [i,scenario] of result.scenarios.entries()){
             signal.throwIfAborted();
             const candidate=simulationCandidate(profile,changes,scenario);
-            const data=candidate && inspect(candidate.profile,candidate.crit,scenario.support==="off"?{...raid,support:false}:raid);
+            const data=candidate && inspect(candidate.profile,candidate.crit,scenario.support==="off"?{...raid,support:false}:raid,candidate.back);
             if(!candidate || !data || !Number.isFinite(data.dps) || data.dps<=0){
               reports.push("계산 불가 "+(i+1)+" · "+scenario.indices.map(n=>changes[n].text).join(" / ")+" · 충돌 또는 조건 미충족");
               continue;
@@ -293,51 +437,72 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
             const {changes:steps,profile:changed,label,previewOnly}=candidate;
             if(toolCards.some(c=>c.label===label))continue;
             const impact=skillImpact(base,data);
-            reports.push("계산 도구 결과 c"+toolCards.length+" · "+label+(impact?" · 주요 스킬 DPS 증감 "+impact:""));
+            const motion=motionDelta(base.attackSpeed,data.attackSpeed);
+            reports.push("계산 도구 결과 c"+toolCards.length+" · "+label+(impact?" · 주요 스킬 DPS 증감 "+impact:"")+
+              (motion?" · 공속만 비교 · "+motion:""));
             toolCards.push({label,stats:metrics(data),previewOnly,impact,kind:"직접 계산 "+(toolCards.length+1),
               plan:{profile:changed,changes:steps,dps:data.dps}});
           }
-          delete req.catalog;
-          req.simulated=toolCards.length;
-          req.setup=req.setup.filter(s=>!/^c\d+ 스킬 DPS/.test(s)).concat(reports.map(x=>redact(x).slice(0,350)));
           list.splice(0,list.length,...toolCards);
-          req.options=list.map((c,i)=>({...c.stats,id:"c"+i,change:c.label}));
-          if(!validConsultation(req)||new Blob([JSON.stringify(req)]).size>CONSULT_BYTES)throw Error("input");
+          req=simulatedRequest(req,list.map((c,i)=>({...c.stats,id:"c"+i,change:c.label})),reports.map(redact));
+          if(!validConsultation(req))throw Error("input");
           status("실제 계산 결과를 바탕으로 GPT가 차이를 설명하고 있어요…");
-          result=await request(JSON.stringify(req));
+          result=await request(req);
         }
         if(!validReply(result,req)) throw Error("invalid");
         trackUsage("chat");
         next={question:text,answer:result.answer,sources:result.sources,current:req.current,source:profile,
-          constraints,cards:[...new Set([...result.picks.map(id=>list[Number(id.slice(1))]),...toolCards])],offline:false};
+          constraints,cards:[...new Set([...result.picks.map(id=>list[Number(id.slice(1))]),...toolCards,...(opportunity ? list : toolCards.length ? [] : swapCards)])],offline:false};
       }catch(e){
         if(signal.aborted && signal.reason!=="timeout") return;
         const reason=e instanceof Error?e.message:"";
         const detail=reason==="output_limit"?"GPT 답변이 출력 한도에서 잘렸어요. 질문을 한 가지씩 나눠 보세요.":
           reason==="incomplete"?"GPT가 답변을 끝까지 생성하지 못했어요.":
-          reason==="invalid"?"상담 답변의 형식이나 수치를 검증하지 못했어요.":
+          reason==="answer_size"?"상담 본문이 15,000자를 넘었어요.":
+          reason==="metrics"?"상담에 나온 수치가 계산 결과와 일치하는지 확인할 수 없어요.":
+          reason==="reference"?"상담에서 선택한 변경안이나 출처를 확인할 수 없어요.":
+          reason==="input"?"세팅 정보를 전송할 수 없어요.":
+          reason==="invalid"?"상담 답변 형식을 확인할 수 없어요.":
           reason==="timeout"?"상담 응답 시간이 초과됐어요.":
           reason==="quota"?"GPT 사용 한도를 확인하세요.":reason==="limit"?"잠시 후 다시 질문해 주세요.":
           reason==="disabled"?(notes.some(x=>x.hits)?"관련 자료를 찾았어요.":"해당 키워드의 자료가 없어요. 다른 스킬명이나 코어명으로 검색하세요."):"GPT 답변을 받지 못했습니다.";
         const local=notes.filter(x=>x.hits>0).slice(0,3);
-        const rankedTools=[...toolCards].sort((a,b)=>b.stats.dps-a.stats.dps);
+        const localPlans=!toolCards.length ? books || opportunity ? list.slice(0,3) :
+          swapCards.length ? swapCards :
+          shortlist ? list.filter(c=>c.kind) : [] : [];
+        const rankedTools=(toolCards.length?[...toolCards]:[...localPlans]).sort((a,b)=>b.stats.dps-a.stats.dps);
         const best=rankedTools.find(c=>!c.previewOnly && c.stats.dps>base.dps);
-        const speed=base.grid==="222" && best && Math.min(best.stats.attackSpeed,best.stats.moveSpeed)<140
-          ? rankedTools.find(c=>!c.previewOnly && Math.min(c.stats.attackSpeed,c.stats.moveSpeed)>=140) : undefined;
-        const fallback=best && /최적|추천|세팅|셋팅/.test(text)
-          ? ["**계산기 비교**", "확인한 변경안 중 DPS가 가장 높은 건 "+best.label+"입니다.",
-            speed?"공이속 140%를 우선한다면 "+speed.label+"도 비교해 보세요.":"",detail].filter(Boolean).join("\n")
+        const speed=rankedTools.find(c=>!c.previewOnly && c!==best && c.kind?.includes("목표 충족"));
+        const fallback=shortlist && !toolCards.length
+          ? [best?"**계산상 가장 높은 변경안**\n"+best.label:"**현재 세팅 유지**\n확인한 변경안 중 지금보다 DPS가 높은 안은 없어요.",
+            speed?"속도를 우선하면 "+speed.label+"도 비교해 보세요.":"",
+            "현재 설정에서 계산한 결과예요. "+detail].filter(Boolean).join("\n\n")
           : "";
+        const comparison=opportunity && localPlans.length ? [
+          "**요청한 조건 비교**",
+          ...localPlans.map(c=>{
+            const pct=(c.stats.dps/req.current.dps-1)*100;
+            return "- "+c.label+" · "+dps(c.stats.dps)+" ("+formatConsultGain(pct)+")";
+          }),
+          best ? "각 안을 따로 비교하면 **"+best.label+"**의 DPS가 가장 높아요." :
+            "비교한 변경안 중 현재 DPS보다 높은 안은 없어 지금 세팅을 유지하는 편이 좋아요.",
+          detail,
+        ].join("\n") : "";
         const report=rankedTools.length
           ? "**직접 계산 결과**\n"+rankedTools.map(c=>"- "+c.label+" · "+dps(c.stats.dps)).join("\n")+
+            (swaps.length && !toolCards.length && rankedTools.some(c=>c.stats.attackSpeed!==req.current.attackSpeed) ? "\n모션 변화는 별도 환산했어요. 실전 이득은 변경 후에도 사용 횟수와 적중률을 유지할 수 있는지에 달려요." : "")+
             (rankedTools.length===2?"\n두 조건의 DPS 차이는 "+dps(rankedTools[0].stats.dps-rankedTools[1].stats.dps)+"입니다.":"")+"\n"+detail
           : "";
-        next={question:text,answer:fallback||report||[detail,...local.map(n=>n.entry.kind+" · "+n.entry.note)].join("\n\n"),
+        next={question:text,answer:comparison||fallback||report||[detail,...local.map(n=>n.entry.kind+" · "+n.entry.note)].join("\n\n"),
           sources:local.map(n=>n.index),current:req.current,source:profile,constraints,
-          cards:toolCards.length?toolCards:list.slice(0,Math.min(3,direct.length)),offline:true};
+          cards:toolCards.length?toolCards:localPlans.length?localPlans:list.slice(0,Math.min(3,direct.length)),offline:true};
       }finally{clearTimeout(timer);}
       if(task.current===controller){
-        if(base.raidNote) next.answer=base.raidNote+"\n\n"+next.answer;
+        const fixed=books?.changes.length===1 ? books.changes[0] : undefined;
+        next.comparison=opportunity?.topic ?? (fixed?.book
+          ? {grid,book:fixed.book,from:fixed.from,level:levels[fixed.book],raid}
+          : undefined);
+        next.answer=withBenchmark(next.answer);
         remember(next);
       }
     }catch(e){
@@ -355,7 +520,7 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
       <p>{endpoint() ? "GPT가 현재 계산값과 창술사 자료를 참고해 설명해요. 변경안은 직접 선택할 때만 적용됩니다." : "현재 계산기 자료 검색 모드입니다. 스킬이나 프리셋 이름으로 찾아보세요."}</p>
       <details className="consult-memory">
         <summary>이 캐릭터의 상담 기록 {turns.length}/{historyLimit} · 선호 조건</summary>
-        <p>이 브라우저에 최근 30회와 이전 대화 발췌·적용 이력 20건을 저장해요. 새 대화는 기록을 지우고 선호 조건을 남겨요.</p>
+        <p>이 브라우저에 최근 상담 {historyLimit}회와 이전 대화 발췌·적용 이력 20건을 저장해요. 새 대화는 기록을 지우고 선호 조건을 남겨요.</p>
         <textarea aria-label="캐릭터 선호 조건" maxLength={1200} rows={2} disabled={!ready||!!busy}
           value={memo} placeholder="예) 공이속 138% 이상 선호, 우회 베기 유지"
           onChange={e=>{
@@ -380,7 +545,7 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
             <article key={i}>
               <p className="consult-user">{turn.question}</p>
               <strong>{turn.calculated?"세팅 계산 결과":turn.offline?"계산기 참고 자료":"GPT 상담"} · 당시 DPS {dps(turn.current.dps)}</strong>
-              <ConsultAnswer text={turn.answer} />
+              <ConsultAnswer text={secondsOnly(turn.answer)} />
               {!!turn.comparisons?.length && (
                 <section className="slot-cases">
                   <h3>현재 특성 기준 · 각인 슬롯 비교</h3>
@@ -422,17 +587,22 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
                   <p>{turn.recap}</p>
                 </details>
               )}
-              {turn.cards.map(({label,stats,plan,kind,impact,previewOnly},n)=>{
+              {turn.cards.map(({label,stats,plan,kind,impact,previewOnly,cpmNote},n)=>{
                 const delta=(stats.dps/turn.current.dps-1)*100;
+                const motion=motionDelta(turn.current.attackSpeed,stats.attackSpeed);
                 const active=latest===turn && turn.source===profile && turn.constraints===constraints;
                 return (
                   <div className="consult-card" key={kind??label}>
                     <strong>{kind??(n+1)+"안"} · {label}</strong>
-                    <span>{dps(stats.dps)} ({delta>0?"+":""}{delta.toFixed(2)}%)</span>
+                    <span>{dps(stats.dps)} ({formatConsultGain(delta)})</span>
                     <span>공속 {stats.attackSpeed}% · 이속 {stats.moveSpeed}% · 치적 {stats.crit}%</span>
+                    {cpmNote && <small>적룡포 · {cpmNote}</small>}
+                    {motion && (
+                      <small>공속만 비교 · {motion} · 환산값은 DPS·CPM에 미반영</small>
+                    )}
                     {impact && <small>주요 스킬 DPS 증감 · {impact}</small>}
                     {active && plan && !previewOnly && <button type="button" disabled={!!busy} onClick={()=>{
-                      const checked=inspect(plan.profile,undefined,raidSpeedPolicy(turn.question));
+                      const checked=inspect(plan.profile,undefined,turn.comparison?.raid??raidSpeedPolicy(turn.question));
                       if(!checked || JSON.stringify(metrics(checked))!==JSON.stringify(stats)){
                         fail("조건이 달라졌어요. 다시 질문해 주세요.");return;
                       }
@@ -470,6 +640,19 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
         </button>
       )}
       <div className="consult-samples">
+        <button type="button" disabled={!!busy} onClick={()=>void ask(practiceQuestion)}>
+          실전 손실 진단
+        </button>
+        {report.checkTurn && (
+          <button type="button" disabled={!!busy} onClick={()=>void ask(waitQuestion)}>
+            적필 대기 vs 즉시 적룡포
+          </button>
+        )}
+        {report.checkDragonCpm && (
+          <button type="button" disabled={!!busy} onClick={()=>void ask(cpmQuestion)}>
+            연격 손익분기 CPM
+          </button>
+        )}
         <button type="button" disabled={!!busy} onClick={()=>void ask("연격 세팅해줘")}>연격 222로 변경</button>
         <button type="button" disabled={!!busy} onClick={()=>void ask("기량·신속과 각인 슬롯 동시 비교")}>
           기량·신속 + 각인 슬롯 비교
@@ -502,7 +685,7 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
         placeholder="예) 기량 2P를 신속으로 옮기면 딜이 얼마나 떨어져?" rows={3} maxLength={3000}
         onChange={e=>edit(e.target.value)} />
       <div className="consult-send">
-        {endpoint() && <small>상담 시 최근 30회 대화 요약·이전 발췌·선호 조건과 세팅을 전송합니다. 직접 계산은 최대 2회, 답변 검증 실패 시 1회 더 호출합니다. API 키나 개인정보를 입력하지 마세요.</small>}
+        {endpoint() && <small>상담 시 최근 최대 {historyLimit}회 대화 요약·이전 발췌·선호 조건과 세팅을 전송합니다. 직접 계산은 최대 2회, 답변 검증 실패 시 1회 더 호출합니다. API 키나 개인정보를 입력하지 마세요.</small>}
         {busy ? <button type="button" onClick={cancel}>중단</button> :
           <button type="button" disabled={!question.trim()} onClick={()=>void ask()}>{endpoint() ? "상담 보내기" : "자료 검색"}</button>}
       </div>

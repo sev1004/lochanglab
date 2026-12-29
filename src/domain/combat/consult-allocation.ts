@@ -2,8 +2,57 @@ import type { CharacterProfile } from "../character/character-mapper.ts";
 import type { Change, Plan } from "./free-optimizer.ts";
 import { setEngravingStage, supportsEngraving } from "./part-two-loadout.ts";
 
+export const bookAliases: Record<string,string> = {
+  원한:"원한", 아드:"아드레날린", 마효:"마나 효율 증가", 저받:"저주받은 인형", 질증:"질량 증가",
+  돌대:"돌격대장", 기습:"기습의 대가", 예둔:"예리한 둔기", 안상:"안정된 상태",
+};
+
+export function namedBooks(q:string) {
+  const text=q.replace(/\s/g,"");
+  return Object.entries(bookAliases).filter(([short,name])=>
+    text.includes(short)||text.includes(name.replace(/\s/g,""))).map(([,name])=>name);
+}
+
+// Whitespace between numbers separates inputs ("슬롯 +1 5장", "+7 8.3 CPM").
+export const compactSetting = (text:string) =>
+  text.replace(/(?<=\d)\s+(?=\d)/g,",").replace(/\s/g,"");
+
+// Read a number following "슬롯" before considering numbers on its left.
+// "유물 4단계 슬롯 +1" has two independent numbers. Keep the book level intact.
+export function engravingSlot(question:string) {
+  const q=compactSetting(question);
+  const suffix=/(?:슬롯|자리)(?:은|는|을|이|가)?\+?(\d+)(?![\d.])(?:강|레벨|단계)?/g;
+  const prefix=/(?<![\d.])\+?(\d+)(?:강|레벨|단계)?(?:슬롯|자리)/g;
+  const slots=new Set<number>();
+  const rest=q.replace(suffix,(_,n)=>{slots.add(Number(n));return "";})
+    .replace(/(?:(?:유물(?:각인서?)?|유각|각인서)\+?\d+(?:단계|칸|장)?)(?=슬롯|자리)/g,"$& ")
+    .replace(prefix,(_,n)=>{slots.add(Number(n));return "";});
+  const [level]=slots;
+  return {level,invalid:slots.size>1 || level>7,text:rest.replace(/\s/g,"")};
+}
+
+// A comparison at one fixed slot keeps every other book and enhancement in place.
+export function fixedBookComparison(question:string, profile:CharacterProfile, changes:Change[]){
+  const q=compactSetting(question);
+  const books=namedBooks(q);
+  if(books.length!==2 || !/(?:같은|동일한?|똑같은)(?:각인)?(?:슬롯|자리)|슬롯(?:은|을)?(?:고정|그대로|유지)/.test(q))return;
+  if(/특성|신속|기량|특화|치명|트포|코어|보석|세팅도|같이바|동시/.test(q))return;
+  const worn=profile.engravingDetails.filter(x=>books.includes(x.name));
+  const {level:slotLevel,invalid}=engravingSlot(q);
+  const eligible=invalid?[]:changes.filter(c=>c.book && books.includes(c.book) && c.slot!=null &&
+    (slotLevel==null||profile.engravingDetails[c.slot]?.enhanceLevel===slotLevel));
+  const choices=eligible.filter(c=>worn.length===1 ? c.from===worn[0].name :
+    worn.length===0 && eligible.some(other=>other.slot===c.slot && other.book!==c.book));
+  return {changes:choices,note:books.join(" / ")+" 같은 슬롯 비교 · "+
+    (!choices.length ? "해당 보유 조건에서 동일 슬롯의 교체안 없음. 다른 슬롯을 대신 추천하지 않는다." :
+     worn.length===1 ? "현재 "+worn[0].name+" 유지와 그 자리의 단일 교체만 비교한다." :
+     "두 각인이 모두 미장착이다. 같은 자리를 대체하는 두 후보끼리만 비교한다.")};
+}
+
 const names = ["치명", "특화", "신속", "기량"];
-export function allocationScope(question: string) {
+export function allocationScope(question: string, equipped?:readonly string[]) {
+  if(/(?:같은|동일한?|똑같은)\s*(?:각인\s*)?(?:슬롯|자리)|슬롯\s*(?:은|을)?\s*(?:고정|그대로|유지)/.test(question)) return null;
+  if(equipped && namedBooks(question).some(name=>!equipped.includes(name)))return null;
   const stats = names.filter(name => question.includes(name));
   const slots = /슬롯.*(?:서폿|서포터|공증)|(?:서폿|서포터|공증).*슬롯|각인\s*(?:슬롯|강화|배치|순서|위치)|슬롯\s*각인|슬롯.*(?:배치|비교|추천|변경|바꿔|효율|강화)|^슬롯$/.test(question);
   if (!slots || /대신|교체|미장착|트포|트라이포드|보석/.test(question)) return null;

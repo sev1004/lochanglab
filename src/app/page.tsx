@@ -1,5 +1,6 @@
 "use client";
 
+import { siteName, siteNameKo, siteUrl } from "../lib/site";
 import { ORIGINAL_REFERENCE } from "./setting-types";
 import { loadAttackSettings, saveAttackSettings } from "@/lib/attack-settings";
 import { attackFoods, isAttackFood } from "@/domain/combat/part-two-attack";
@@ -8,6 +9,14 @@ import type {
   CycleSection, CycleEntry, CycleDurationMode, CycleBuilderMode, CycleSkillRatioSettings,
   SavedSetting, SavedSettingComparisonSummary, SavedSettingSnapshot, StoneEffect,
 } from "./setting-types";
+import { cooldownKey, cooldownSetting, cooldownValue, reportCooldowns, restoreCooldowns, scenarioRates, type CooldownSetting, type CooldownSettings } from "../domain/combat/preset-cooldown";
+import { presetNames } from "../lib/consult-preset";
+import { addExposure, type ExposureMap } from "../domain/combat/consult-practice";
+import { describeWait, type TurnCheck, type TurnHit } from "../domain/combat/consult-wait";
+import { compareWaitWindow, reorderOpener, type WaitSample } from "../domain/combat/consult-wait-cycle";
+import { cpm as reportCpm } from "../lib/combat-report";
+import type { SettingSampler } from "../domain/combat/consult-setting-cpm";
+import { compareDragonCpm, unavailable, type CpmCheck } from "../domain/combat/consult-cpm";
 import { raidSpeedBonus, type RaidSpeedPolicy } from "../domain/combat/consult-speed";
 import { buildSummary } from "../lib/build-usage";
 import { koreanDay, trackBuild, startUsage, trackUsage, usageDisabled, setUsageDisabled } from "../lib/usage";
@@ -1323,11 +1332,9 @@ export default function Home() {
   const [cycleSkillRatioSettings, setCycleSkillRatioSettings] =
     useState<CycleSkillRatioSettings>({});
   const [allCycleBackAttack, setAllCycleBackAttack] = useState(true);
-  const [allCycleCooldown, setAllCycleCooldown] = useState(true);
+  const [presetCooldowns,setPresetCooldowns] = useState<CooldownSettings>({});
   const [backAttackInput, setAllCycleBackAttackRate] = useState("100");
-  const [cooldownInput, setAllCycleCooldownRate] = useState("95");
   const allCycleBackAttackRate = String(cycleRate(backAttackInput, 100));
-  const allCycleCooldownRate = String(cycleRate(cooldownInput, 95));
   const [cycleDurationMode, setCycleDurationMode] =
     useState<CycleDurationMode>("guideline");
   const [manualCycleSeconds, setManualCycleSeconds] = useState("");
@@ -1516,8 +1523,7 @@ export default function Home() {
     setManualCycleCpm("8.50");
     setAllCycleBackAttack(true);
     setAllCycleBackAttackRate("100");
-    setAllCycleCooldown(true);
-    setAllCycleCooldownRate("95");
+    setPresetCooldowns({});
     setCriticalRateSynergyEnabled(false);
     setAttackMoveSpeedSynergyEnabled(false);
     automaticCycleKeyRef.current=null;
@@ -1664,6 +1670,12 @@ export default function Home() {
   const arkGridShorthand = character
     ? deriveGridShorthand(character.arkGrid.cores, classEngraving)
     : null;
+  const rateKey = cooldownKey(classEngraving==="절정" ? arkGridShorthand : null);
+  const reportBuild = classEngraving==="절제" ? "절제" : arkGridShorthand==="222" ? "222" :
+    rateKey==="other" ? "기타" : rateKey;
+  const currentCooldown = cooldownSetting(presetCooldowns,rateKey);
+  const allCycleCooldown = !Object.keys(currentCooldown.skills).length;
+  const allCycleCooldownRate = currentCooldown.base;
   const isClassSkillVisible = (skill: SkillProfile) =>
     !character?.partTwo && classEngraving === "절제" && skill.name === "연가비기";
   const styleSkills = character?.skills.filter((skill) =>
@@ -2225,6 +2237,7 @@ export default function Home() {
   const buildSequence = (
     unifiedSimulation: CycleSimulation,
     preset?: { entries: CycleEntry[]; id: string },
+    targetCpm = target222,
   ) => {
     if ((!preset && cycleBuilderMode !== "sequence") || classEngraving !== "절정" || !unifiedSimulation) return null;
     const sequence = preset?.entries ?? cycle;
@@ -2235,7 +2248,6 @@ export default function Home() {
       const focus = sequence.filter((entry) => entry.section === "repeat-focus");
       const cooldownOf = (skillName: string) => Object.values(unifiedSimulation.skills).find((entry) => entry.calculation.skill.name === skillName)?.cooldown?.cooldownSeconds ?? 0;
       const finisherCooldown = cooldownOf("적룡필살");
-      const targetCpm = target222;
       const cycleCount = cpmRounds(targetCpm, finisherCooldown, fractionalCasts);
       if (!cycleCount || encounter.length === 0 || flurryOne.length === 0 || flurryTwo.length === 0 || focus.length === 0) return null;
       const repeatCount = Math.max(0, cycleCount - 1);
@@ -2379,12 +2391,9 @@ export default function Home() {
       : 0;
   const castLog: Array<Cast & {time:number;name:string;damage:number}> = [];
   const cycleRatioFor = (skillName: string, key: "backAttackRate" | "cooldownRate", cpm = isJeoljeong222) => {
-    if (key === "cooldownRate" && cpm) return 100;
-    const back = key === "backAttackRate";
-    const global = Number(back ? allCycleBackAttackRate : allCycleCooldownRate);
-    return (back ? allCycleBackAttack : allCycleCooldown)
-      ? global
-      : cycleRate(cycleSkillRatioSettings[skillName]?.[key], global);
+    if (key === "cooldownRate") return cpm ? 100 : cooldownValue(currentCooldown,skillName);
+    const global = Number(allCycleBackAttackRate);
+    return allCycleBackAttack ? global : cycleRate(cycleSkillRatioSettings[skillName]?.backAttackRate,global);
   };
   const calculateCycleDamageRows = (
     simulation: typeof unifiedSimulation,
@@ -2392,6 +2401,10 @@ export default function Home() {
     seconds = cycleSeconds,
     presetSkills?: SkillProfile[],
     presetCpm = false,
+    cache = new Map<string, SingleSkillCalculationResult>(),
+    utilization: CooldownSetting = currentCooldown,
+    exposure?: ExposureMap,
+    consultBackRate?: number,
   ) => {
     const mode = presetSkills ? "sequence" : cycleBuilderMode;
     const cpm = presetSkills ? presetCpm : isJeoljeong222;
@@ -2432,7 +2445,6 @@ export default function Home() {
       const on = preview?.(name,entry.yeongaSimGong,[],0,0).active ?? entry.yeongaSimGong;
       if (on) automaticX.set(name,(automaticX.get(name) ?? 0) + units);
     }
-    const cache = new Map<string, SingleSkillCalculationResult>();
     // The editor contains no timestamps. Spread actions over the selected
     // window by relative cast duration; report cooldown conflicts separately.
     const duration = (name:string) => 1/(1+(part?.skillGems[name]?.castSpeed??0)/100);
@@ -2445,8 +2457,8 @@ export default function Home() {
       if (!skill) return;
       const simulationSkill = simulation.skills[skill.id];
       if (!simulationSkill) return;
-      const backAttackRate = cycleRatioFor(skill.name, "backAttackRate");
-      const cooldownRate = cycleRatioFor(skill.name, "cooldownRate", cpm);
+      const backAttackRate = consultBackRate ?? cycleRatioFor(skill.name, "backAttackRate");
+      const cooldownRate = cpm ? 100 : cooldownValue(utilization,skill.name);
       const time = scheduled ?? elapsed;
       const total = totals.get(skill.name) ?? 0;
       const target = resolveBuffOverride(cycleSkillRatioSettings[skill.name]?.yeongaCount,
@@ -2503,12 +2515,27 @@ export default function Home() {
         const y = part ? (part.combatRules.yeonga && part.combatRules.gauge
           ? buffWeight(yeonga, current.yeongaCount ?? 0, current.count, target)
           : 0) : Number(entry.yeongaSimGong);
-        let expected = 0;
+        let expected = 0, backGain = 0, blueGain = 0, forced = 0, freeBack = 0;
         for (const blue of [false, true]) for (const x of [false, true]) {
           const probability = (blue ? a : 1 - a) * (x ? y : 1 - y);
-          if (probability) expected += probability * damage(blue, x);
+          if (!probability) continue;
+          const value = damage(blue, x);
+          expected += probability * value;
+          if (exposure) {
+            const front = scenarioFor(false,blue,x);
+            const back = scenarioFor(true,blue,x);
+            if ((front?.backAttackDamageMultiplier??1)>1) forced += probability;
+            else if (front && back) {
+              freeBack += probability * back.averageDamage;
+              backGain += probability * (back.averageDamage - front.averageDamage);
+            }
+            if (blue) blueGain += probability * (value - damage(false,x));
+          }
         }
-        current.totalDamage += expected * (cooldownRate / 100) * useCount;
+        const uses = (cooldownRate / 100) * useCount;
+        current.totalDamage += expected * uses;
+        if (exposure) addExposure(exposure,skill.name,backAttackRate,uses,expected*uses,
+          backGain*uses,blueGain*uses,a*uses,forced*uses,freeBack*uses);
         if (cast && !countFate && simulation === unifiedSimulation)
           castLog.push({ ...cast, time, name: skill.name, damage: expected });
       });
@@ -2540,7 +2567,22 @@ export default function Home() {
       : null;
   const limitSwiftness = arkGridShorthand === "222" ||
     (cycleBuilderMode === "sequence" && cyclePresetId === "jeoljeong-222");
-  function scorePinnaclePreset(candidate: CharacterProfile, inventory: GemProfile[], roster?: SkillProfile[]) {
+  function applyRaidSpeed(snapshot: ReturnType<typeof buildUnifiedCombatSnapshot>, candidate: CharacterProfile, raid?: RaidSpeedPolicy) {
+    let raidNote = "";
+    if (raid && snapshot.partTwo) {
+      const {bonus,note} = raidSpeedBonus(raid, snapshot.partTwo.supportBoth,
+        attackMoveSpeedSynergyEnabled ? Math.max(0,Number(attackMoveSpeedSynergyValue)) : 0,
+        snapshot.partTwo.selectedBanquet);
+      const attack = candidate.partTwo?.attackSpeed == null;
+      const move = candidate.partTwo?.moveSpeed == null;
+      if (attack) snapshot.attackSpeedPercent += bonus;
+      if (move) snapshot.moveSpeedPercent += bonus;
+      if (bonus && (attack || move)) raidNote = "레이드 가정 · "+note+" ("+
+        (attack && move ? "공이속" : attack ? "공속" : "이속")+"만 +"+bonus+"%p 반영)";
+    }
+    return raidNote;
+  }
+  function scorePinnaclePreset(candidate: CharacterProfile, inventory: GemProfile[], roster?: SkillProfile[], raid?: RaidSpeedPolicy) {
     const is222 = !!roster && candidate.arkGrid.shorthand === "222";
     const preset = is222 ? createCyclePresets("절정","222",false,false,roster)[0] : cyclePresets.find(x => x.id === "jeoljeong-blunt");
     if (!preset) return null;
@@ -2552,6 +2594,7 @@ export default function Home() {
       criticalRateSynergyEnabled, criticalRateSynergyValue, 0,
       !!roster && attackMoveSpeedSynergyEnabled, roster ? attackMoveSpeedSynergyValue : "",
     );
+    if (roster && raid) applyRaidSpeed(snapshot,candidate,raid);
     // Preset ranking standardizes external speed to 14%, including an existing banquet.
     if (!roster) {
       const meal = snapshot.partTwo?.selectedBanquet;
@@ -2565,11 +2608,21 @@ export default function Home() {
     }));
     const sequence = buildSequence(simulation, {id: preset.id, entries});
     if (!sequence?.seconds) return null;
-    const rows = calculateCycleDamageRows(simulation, sequence.entries, sequence.seconds, active, is222);
-    return { move: snapshot.moveSpeedPercent,
-      dps: rows.reduce((sum, row) => sum + row.totalDamage, 0) / sequence.seconds };
+    const key = cooldownKey(candidate.arkGrid.shorthand);
+    const setting = cooldownSetting(presetCooldowns,key,raid ? combatLog : undefined);
+    const cache = new Map<string,SingleSkillCalculationResult>();
+    const score = (rates:CooldownSetting) => {
+      const rows = calculateCycleDamageRows(simulation,sequence.entries,sequence.seconds,active,is222,cache,rates);
+      return rows.reduce((sum,row)=>sum+row.totalDamage,0)/sequence.seconds;
+    };
+    const recorded = raid ? reportCooldowns(combatLog,key) : {};
+    const applied = active.filter(s=>recorded[s.name]!=null).length;
+    const custom = active.filter(s=>setting.skills[s.name]!=null && recorded[s.name]==null).length;
+    return { move: snapshot.moveSpeedPercent, dps:score(setting),
+      label:[setting.base+"%",custom?"개별 "+custom+"개":"",applied?"전분 "+applied+"개":""].filter(Boolean).join(" · "),
+      scenarios:raid && !is222 ? scenarioRates.map(base=>score({base:String(base),skills:{}})) : undefined };
   }
-  function inspectFreeSetting(candidate: CharacterProfile, inventory = gems, unrestricted = false, critSynergy?:number, raid?:RaidSpeedPolicy) {
+  function inspectFreeSetting(candidate: CharacterProfile, inventory = gems, unrestricted = false, critSynergy?:number, raid?:RaidSpeedPolicy, consultBackRate?:number) {
     const grid = deriveGridShorthand(candidate.arkGrid.cores, classEngraving);
     if (cycleBuilderMode === "sequence" && (grid === "222") !== (arkGridShorthand === "222")) return null;
     const snapshot = buildUnifiedCombatSnapshot(
@@ -2577,18 +2630,8 @@ export default function Home() {
       critSynergy==null ? criticalRateSynergyEnabled : critSynergy>0, critSynergy==null ? criticalRateSynergyValue : String(critSynergy), 0,
       attackMoveSpeedSynergyEnabled, attackMoveSpeedSynergyValue,
     );
-    let raidNote = "";
-    if (raid && snapshot.partTwo) {
-      const {bonus,note} = raidSpeedBonus(raid, snapshot.partTwo.supportBoth,
-        attackMoveSpeedSynergyEnabled ? Math.max(0,Number(attackMoveSpeedSynergyValue)) : 0,
-        snapshot.partTwo.selectedBanquet);
-      const attack = candidate.partTwo?.attackSpeed == null;
-      const move = candidate.partTwo?.moveSpeed == null;
-      if (attack) snapshot.attackSpeedPercent += bonus;
-      if (move) snapshot.moveSpeedPercent += bonus;
-      if (bonus && (attack || move)) raidNote = "레이드 가정 · "+note+" ("+
-        (attack && move ? "공이속" : attack ? "공속" : "이속")+"만 +"+bonus+"%p 반영)";
-    }
+    const configured = {attackSpeed:snapshot.attackSpeedPercent,moveSpeed:snapshot.moveSpeedPercent};
+    const raidNote = applyRaidSpeed(snapshot,candidate,raid);
     if (!unrestricted && (limitSwiftness || grid === "222") && character &&
         !meets222SpeedFloor(character, candidate, snapshot)) return null;
     const active = candidate.skills.filter(s => visibleSkills.some(v => v.id === s.id));
@@ -2600,8 +2643,33 @@ export default function Home() {
       cycleBuilderMode === "sequence" ? sequence?.seconds :
       calculateGuidelineCycleSeconds(simulation);
     if (!seconds || seconds <= 0) return null;
-    const rows = calculateCycleDamageRows(simulation, sequence?.entries ?? countCycle, seconds);
+    const key = cooldownKey(classEngraving==="절정" ? grid : null);
+    const utilization = cooldownSetting(presetCooldowns,key,raid ? combatLog : undefined);
+    const exposure: ExposureMap | undefined = raid && candidate === character ? new Map() : undefined;
+    const spin = exposure && active.find(s=>s.name==="회선창");
+    const rows = calculateCycleDamageRows(simulation, sequence?.entries ?? countCycle, seconds,undefined,false,undefined,utilization,exposure,consultBackRate);
     return {
+      exposure: exposure && [...exposure.values()],
+      // Keep the configured speed separate from the consultation's hypothetical raid buffs.
+      configured,
+      motion: raid && candidate===character && snapshot.partTwo ? {
+        attackSpeed: configured.attackSpeed,
+        skills: active,
+        cycle: {
+          entries: sequence ? cycle : [],
+          uses: rows,
+          seconds,
+          paired: isJeoljeong222 && grid==="222",
+          target: isJeoljeong222 && grid==="222" ? target222 : undefined,
+          dragonCount: rows.find(row=>row.skillName==="적룡포")?.count ?? 0,
+        },
+        spin: spin && {
+          level:spin.level, combo:spin.level>=10 && spin.tripods.some(t=>t.name==="연속 회전"),
+        },
+        gems: inventory.flatMap((g,i) => g.slot==="가속" && g.skill && canEquipGem(g.skill) &&
+          inventory.findIndex(other=>other.slot==="가속" && other.skill===g.skill)===i
+          ? [{skill:g.skill,level:g.level,castSpeed:snapshot.partTwo?.skillGems[g.skill]?.castSpeed}] : []),
+      } : undefined,
       raidNote,
       context: [
         "전투 특성 " + Object.entries(snapshot.partTwo?.attributes ?? {}).map(([k,v])=>k+" "+(v??"미확인")).join(" · "),
@@ -2617,7 +2685,7 @@ export default function Home() {
           ["적룡포","유성강천","굉열파","맹룡열파"].includes(calculation.skill.name) && cooldown?.cooldownSeconds
             ? [calculation.skill.name+" 현재 쿨타임 "+cooldown.cooldownSeconds.toFixed(2)+"초"] : []),
         "보석 " + inventory.map(g=>g.skill+" "+g.slot+g.level).join(", "),
-        ...rows.slice(0,16).map(row=>row.skillName+" DPS "+Math.round(row.totalDamage/seconds)+" · 사용 "+row.count.toFixed(2)+"회 · 백어택 설정 "+cycleRatioFor(row.skillName,"backAttackRate")+"% · 청룡진 "+(row.azureCount??0)+"회 · 연가심공 "+(row.yeongaCount??0)+"회"),
+        ...rows.map(row=>row.skillName+" DPS "+Math.round(row.totalDamage/seconds)+" · 사용 "+row.count.toFixed(2)+"회"+(isJeoljeong222?"":" · 적용 쿨 "+cooldownValue(utilization,row.skillName)+"%")+" · 백어택 설정 "+cycleRatioFor(row.skillName,"backAttackRate")+"% · 청룡진 "+Number((row.azureCount??0).toFixed(3))+"회 · 연가심공 "+Number((row.yeongaCount??0).toFixed(3))+"회"),
       ],
       grid,
       supportGain: snapshot.partTwo?.supportGain,
@@ -2774,11 +2842,20 @@ export default function Home() {
     key: "backAttackRate" | "cooldownRate",
     value: string,
   ) {
-    const back = key === "backAttackRate";
-    const global = back ? allCycleBackAttackRate : allCycleCooldownRate;
-    const wasGlobal = back ? allCycleBackAttack : allCycleCooldown;
-    if (back) setAllCycleBackAttack(false);
-    else setAllCycleCooldown(false);
+    if (key==="cooldownRate") {
+      setPresetCooldowns(prev=>{
+        const setting=cooldownSetting(prev,rateKey);
+        const skills={...setting.skills};
+        const normalized=value==="" ? "" : String(cycleRate(value,Number(setting.base)));
+        if (normalized===setting.base) delete skills[skillName];
+        else skills[skillName]=normalized;
+        return {...prev,[rateKey]:{...setting,skills}};
+      });
+      return;
+    }
+    const global = allCycleBackAttackRate;
+    const wasGlobal = allCycleBackAttack;
+    setAllCycleBackAttack(false);
     setCycleSkillRatioSettings(current => {
       const next = { ...current };
       // Older snapshots may contain individual rates hidden by global mode.
@@ -2788,9 +2865,8 @@ export default function Home() {
       }
       next[skillName] = {
         ...next[skillName],
-        backAttackRate: next[skillName]?.backAttackRate ?? allCycleBackAttackRate,
         cooldownRate: next[skillName]?.cooldownRate ?? allCycleCooldownRate,
-        [key]: value === "" ? "" : String(cycleRate(value, Number(global))),
+        backAttackRate: value === "" ? "" : String(cycleRate(value, Number(global))),
       };
       return next;
     });
@@ -2877,6 +2953,7 @@ export default function Home() {
         (visibleSkillIds.includes(skill.id) || alwaysVisibleSkills.has(skill.name) || skill.name === "연가비기")
       ).map((skill) => skill.id));
       setCycleSkillRatioSettings({});
+      setPresetCooldowns({});
       setCycleDurationMode("guideline");
       setMessage(target + " 기본 세팅을 적용했습니다. 스킬 레벨과 트라이포드를 확인해주세요.");
     }
@@ -2900,6 +2977,12 @@ export default function Home() {
       delete next[skill.name];
       return next;
     });
+    setPresetCooldowns(prev=>{
+      const setting=cooldownSetting(prev,rateKey);
+      const skills={...setting.skills};
+      delete skills[skill.name];
+      return {...prev,[rateKey]:{...setting,skills}};
+    });
     selectName(visibleSkills.find((other) => other !== skill && GLAVIER_SKILL_BY_NAME[other.name])?.name ?? "");
   }
 
@@ -2917,8 +3000,8 @@ export default function Home() {
       setAllCycleBackAttackRate(value);
       setAllCycleBackAttack(true);
     } else {
-      setAllCycleCooldownRate(value);
-      setAllCycleCooldown(true);
+      setPresetCooldowns(prev=>({...prev,[rateKey]:{base:value,skills:{}}}));
+      return;
     }
     setCycleSkillRatioSettings(current => Object.fromEntries(
       Object.entries(current).map(([name, rates]) => [name, { ...rates, [key]: value }]),
@@ -3011,11 +3094,12 @@ export default function Home() {
       manualCycleCpm,
       custom222:selected222,
       fractionalCasts,
+      presetCooldowns,
       cycleSkillRatioSettings: Object.fromEntries(
-        Object.entries(cycleSkillRatioSettings).map(([name, rates]) => [name, {
-          ...rates,
-          backAttackRate: String(cycleRate(rates.backAttackRate, Number(allCycleBackAttackRate))),
-          cooldownRate: String(cycleRate(rates.cooldownRate, Number(allCycleCooldownRate))),
+        [...new Set([...Object.keys(cycleSkillRatioSettings),...Object.keys(currentCooldown.skills)])].map(name => [name, {
+          ...cycleSkillRatioSettings[name],
+          backAttackRate: String(cycleRate(cycleSkillRatioSettings[name]?.backAttackRate, Number(allCycleBackAttackRate))),
+          cooldownRate: String(cooldownValue(currentCooldown,name)),
         }]),
       ),
       allCycleBackAttack,
@@ -3207,9 +3291,10 @@ export default function Home() {
     setManualCycleCpm(snapshot.manualCycleCpm ?? "8.50");
     setCycleSkillRatioSettings(snapshot.cycleSkillRatioSettings);
     setAllCycleBackAttack(snapshot.allCycleBackAttack);
-    setAllCycleCooldown(snapshot.allCycleCooldown);
+    const restoredStyle = glavierClassEngraving(restored);
+    setPresetCooldowns(restoreCooldowns(snapshot,cooldownKey(restoredStyle==="절정"
+      ? deriveGridShorthand(restored.arkGrid.cores,restoredStyle) : null)));
     setAllCycleBackAttackRate(String(cycleRate(snapshot.allCycleBackAttackRate, 100)));
-    setAllCycleCooldownRate(String(cycleRate(snapshot.allCycleCooldownRate, 95)));
     if (!characterWithClassSkill.partTwo) setLegacySupportRage(snapshot.supportRageBuff ?? false);
     setCriticalRateSynergyEnabled(snapshot.criticalRateSynergyEnabled);
     setCriticalRateSynergyValue(snapshot.criticalRateSynergyValue);
@@ -3330,6 +3415,118 @@ export default function Home() {
       result.gems.some(g => g.skill === s.name));
     return { before, source, result, active };
   }
+  const checkTurn:TurnCheck|undefined=isJeoljeong222 && arkGridShorthand==="222" && character?.partTwo
+    ? async (input,signal)=>{
+      // Build a private consultation snapshot. The live simulation owns the editor's cast log.
+      const {raid}=input;
+      const snapshot=buildUnifiedCombatSnapshot(character,avatarGrades,stoneEffects,gems,supportRageBuff,
+        criticalRateSynergyEnabled,criticalRateSynergyValue,0,attackMoveSpeedSynergyEnabled,attackMoveSpeedSynergyValue);
+      applyRaidSpeed(snapshot,character,raid);
+      const sim=buildSimulationForSnapshot(snapshot);
+      const rules=snapshot.partTwo?.combatRules;
+      if(!sim || !rules?.yeonga || !rules.gauge)return null;
+      // Both casts stay inside the same stance/weakness window. Blue is varied explicitly.
+      const single:TurnHit=(name,blue,x)=>{
+        const skill=visibleSkills.find(s=>s.name===name);
+        const action=skill&&sim.skills[skill.id];
+        if(!action)return NaN;
+        const rotate=createRotation(rules,false);
+        rotate("청룡진",false,[],0,0);
+        rotate("유성강천",false,[],0,0);
+        if(!x)rotate(name==="적룡포"?"적룡필살":"적룡포",true,[],0,0);
+        const cast=rotate(name,x,action.selectedTripodNames,0,0);
+        const {scenarios}=action.resolveCast(cast);
+        const hit=(back:boolean)=>scenarios.find(({conditions:c})=>c.azureDragonBuff===blue &&
+          c.yeongaSimGong===x && c.backAttack===back)?.averageDamage;
+        const rate=cycleRatioFor(name,"backAttackRate")/100;
+        const front=hit(false)??NaN;
+        return front*(1-rate)+(hit(true)??front)*rate;
+      };
+      const logRow=combatLog?.build==="222" && combatLog.rows.find(row=>row.name==="적룡포");
+      const speedGem=(name:string)=>gems.find(g=>g.slot==="가속" && g.skill===name)?.level;
+      const context={
+        attackSpeed:snapshot.attackSpeedPercent,
+        dragonGem:speedGem("적룡포"), meteorGem:speedGem("유성강천"),
+        recorded:logRow && combatLog ? reportCpm(logRow.uses,combatLog.seconds) : null,
+      };
+      const customBuffs=["적룡포","적룡필살"].some(name=>{
+        const setting=cycleSkillRatioSettings[name];
+        return setting?.azureCount!=null || setting?.yeongaCount!=null;
+      });
+      if(customBuffs || (cycleSkillRatioSettings["유성강천"]?.yeongaCount??0)>0)return describeWait(single,input,context,null,
+        "청룡진·연가심공 횟수가 직접 지정돼 있어 순서별 CPM 비교는 생략했어요. 위 피해는 첫 스킬에 연가심공을 쓴 가정이에요.");
+      if(!["유성강천","청룡진"].every(name=>visibleSkills.some(s=>s.name===name && sim.skills[s.id])))
+        return describeWait(single,input,context,null,"유성강천과 청룡진이 모두 있는 조우를 가정했어요. 현재 스킬로는 순서별 CPM을 비교할 수 없어요.");
+      const cache=new Map<string,SingleSkillCalculationResult>();
+      const samples=new Map<string,WaitSample>();
+      const windowResult=await compareWaitWindow({
+        target:target222, fractional:fractionalCasts, afterCpm:input.afterCpm, signal,
+        simulate:(rate,order,blue)=>{
+          const seq=buildSequence(sim,undefined,rate);
+          if(!seq?.seconds)return null;
+          const key=[order,blue,seq.cycleCount].join("/");
+          const prior=samples.get(key);
+          if(prior)return prior;
+          const entries=reorderOpener(seq.entries,order,blue);
+          if(!entries)return null;
+          const rows=calculateCycleDamageRows(sim,entries,seq.seconds,undefined,true,cache);
+          const dragon=rows.find(r=>r.skillName==="적룡포");
+          const finisher=rows.find(r=>r.skillName==="적룡필살");
+          if(!dragon || Math.abs(dragon.count-seq.cycleCount)>1e-6 || finisher?.count!==1 ||
+              finisher.yeongaCount!==(order==="wait"?1:0))return null;
+          const sample={dps:rows.reduce((sum,r)=>sum+r.totalDamage,0)/seq.seconds,
+            seconds:seq.seconds,count:dragon.count};
+          samples.set(key,sample);
+          return sample;
+        },
+      });
+      return describeWait(single,input,context,windowResult);
+    }:undefined;
+  // One private sampler per consultation profile. Reuse only the single-hit
+  // cache for that profile, rebuilding the actual rotation at each CPM.
+  const sampleSettingCpm: SettingSampler | undefined = isJeoljeong222 && arkGridShorthand === "222" && character?.partTwo
+    ? (candidate,raid) => {
+      if(deriveGridShorthand(candidate.arkGrid.cores,classEngraving)!=="222")return;
+      const snapshot = buildUnifiedCombatSnapshot(candidate,avatarGrades,stoneEffects,gems,supportRageBuff,
+        criticalRateSynergyEnabled,criticalRateSynergyValue,0,attackMoveSpeedSynergyEnabled,attackMoveSpeedSynergyValue);
+      applyRaidSpeed(snapshot,candidate,raid);
+      const active = candidate.skills.filter(s => visibleSkills.some(v => v.id === s.id));
+      const simulation = buildSimulationForSnapshot(snapshot,true,active);
+      const dragons = cycle.filter(entry=>entry.skillName==="적룡포");
+      if (!simulation || dragons.length !== 2 || !dragons.some(e=>e.section==="encounter") ||
+          !dragons.some(e=>e.section==="repeat-focus")) return;
+      const cache = new Map<string,SingleSkillCalculationResult>();
+      const rounds = new Map<number,{dps:number;effective:number}>();
+      return {
+        fractional:fractionalCasts, target:target222,
+        simulate:target=>{
+          const seq = buildSequence(simulation,undefined,target);
+          if (!seq?.seconds) return null;
+          const prior = rounds.get(seq.cycleCount);
+          if (prior) return prior;
+          const rows = calculateCycleDamageRows(simulation,seq.entries,seq.seconds,undefined,true,cache);
+          const count = rows.find(row=>row.skillName==="적룡포")?.count;
+          if (!count || Math.abs(count-seq.cycleCount)>1e-6) return null;
+          const sample = { dps:rows.reduce((sum,row)=>sum+row.totalDamage,0)/seq.seconds,
+            effective:count*60/seq.seconds };
+          rounds.set(seq.cycleCount,sample);
+          return sample;
+        },
+      };
+    } : undefined;
+  const checkDragonCpm: CpmCheck | undefined = sampleSettingCpm && character
+    ? async (raid,signal) => {
+      const run=sampleSettingCpm(character,raid);
+      if(!run)return unavailable("조우와 집중 반복에 적룡포를 한 번씩 넣어 주세요.");
+      return compareDragonCpm({
+        ...run, signal, report:combatLog,
+        compare:code=>{
+          const plan = prepareStarter(code);
+          if (!plan || spentPoints(plan.active)>MAX_SKILL_POINTS) return null;
+          return scorePinnaclePreset(plan.result.profile,plan.result.gems,plan.active,raid);
+        },
+      });
+    } : undefined;
   function chooseStarter(code: StarterCode, mode: FlurryMode = "auto") {
     const plan = prepareStarter(code,mode);
     if (!plan) return;
@@ -3392,7 +3589,7 @@ export default function Home() {
     const initial = base ?? current;
     if (!base) setBaseline(initial);
     void writeDraft(character.name,current,initial,comparisonSettingId).catch(()=>setMessage("편집본을 저장할 수 없습니다."));
-  },[character,gems,baseline,comparisonSettingId,cyclePresetId,sequenceCycle,countCycle,cycleSkillRatioSettings,cycleBuilderMode,cycleDurationMode,manualCycleSeconds,manualCycleCpm,custom222,fractionalCasts,allCycleBackAttack,allCycleCooldown,allCycleBackAttackRate,allCycleCooldownRate,supportRageBuff,criticalRateSynergyEnabled,criticalRateSynergyValue,attackMoveSpeedSynergyEnabled,attackMoveSpeedSynergyValue,visibleSkillIds]);
+  },[character,gems,baseline,comparisonSettingId,cyclePresetId,sequenceCycle,countCycle,cycleSkillRatioSettings,cycleBuilderMode,cycleDurationMode,manualCycleSeconds,manualCycleCpm,custom222,fractionalCasts,allCycleBackAttack,allCycleCooldown,allCycleBackAttackRate,allCycleCooldownRate,presetCooldowns,supportRageBuff,criticalRateSynergyEnabled,criticalRateSynergyValue,attackMoveSpeedSynergyEnabled,attackMoveSpeedSynergyValue,visibleSkillIds]);
   const sequenceSections: { key: CycleSection; label: string; required: boolean }[] = [
     { key: "encounter", label: "조우 사이클", required: false },
     { key: "repeat-flurry", label: "난무 사이클", required: true },
@@ -3404,12 +3601,18 @@ export default function Home() {
 
   return (
     <main className="shell simulator-shell" data-battle="">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify({
+          "@context":"https://schema.org", "@type":"WebSite", name:siteName, alternateName:siteNameKo, url:siteUrl, inLanguage:"ko-KR",
+        }) }}
+      />
       <header className="topbar">
         <div className="brand">
-          <span className="brand-mark">G</span>
+          <span className="brand-mark" aria-hidden="true" />
           <div>
-            <strong>창술사 DPS</strong>
-            <small>시뮬레이터 · v{appVersion}</small>
+            <strong title={siteNameKo}>{siteName}</strong>
+            <small>창술사 DPS · v{appVersion}</small>
           </div>
         </div>
         <nav className="main-menu">
@@ -3738,6 +3941,9 @@ export default function Home() {
 
               <details className="ratio-settings" key={"ratios:" + character.name}>
                 <summary>전투 조건(백어택 적중률)</summary>
+                {rateKey!=="other" && (
+                  <small>{presetNames[rateKey]} · 쿨 활용률은 이 프리셋에만 저장돼요.</small>
+                )}
                 <div className="ratio-fields">
                   <div className="rate-actions" data-ui-width-group="전투 조건 일괄 변경">
                     {(["backAttackRate", "cooldownRate"] as const).map(key => {
@@ -3749,7 +3955,7 @@ export default function Home() {
                       const custom = targets.filter(skill => cycleRatioFor(skill.name, key) !== Number(current));
                       return (
                         <BulkRate
-                          key={key + rateSession + classEngraving + cycleBuilderMode}
+                          key={key + rateSession + classEngraving + cycleBuilderMode + rateKey}
                           label={back ? "백어택" : "쿨 활용률"}
                           current={current}
                           count={targets.length}
@@ -3779,7 +3985,8 @@ export default function Home() {
                             return <span key={key} className="rate-value" data-label="백 %" title="백어택 미적용">—</span>;
                           const all = back ? allCycleBackAttack : allCycleCooldown;
                           const global = back ? allCycleBackAttackRate : allCycleCooldownRate;
-                          const value = all ? global : cycleSkillRatioSettings[skill.name]?.[key] ?? global;
+                          const value = all ? global : (back ? cycleSkillRatioSettings[skill.name]?.backAttackRate :
+                            currentCooldown.skills[skill.name]) ?? global;
                           return (
                             <span className="rate-value" key={key} data-label={back ? "백 %" : "쿨 %"}>
                               <input
@@ -3907,9 +4114,16 @@ export default function Home() {
                         <FreeOptimizer
                           consultOnly={screen==="AI 상담"}
                           report={{data:combatLog,attach:attachLog,draft:consultDraft.current,
-                            current:isJeoljeong222 ? target222:undefined,
+                            checkDragonCpm,sampleSettingCpm,checkTurn,build:reportBuild,
+                            applyCooldowns:(code,skills)=>{
+                              setPresetCooldowns(prev=>{
+                                const setting=cooldownSetting(prev,code);
+                                return {...prev,[code]:{...setting,skills:{...setting.skills,...skills}}};
+                              });
+                            },
+                            current:isJeoljeong222 && arkGridShorthand === '222' ? target222:undefined,
                             effective:actualDragonCpm,
-                            apply:isJeoljeong222 ? value=>{
+                            apply:checkDragonCpm ? value=>{
                               setCustom222(true);
                               setManualCycleCpm(String(value));
                               setCycleDurationMode("manual");
@@ -3932,7 +4146,7 @@ export default function Home() {
                           }}
                           key={JSON.stringify([character.name, classEngraving, cycle, cycleDurationMode,
                             manualCycleSeconds, manualCycleCpm, fractionalCasts, cycleSkillRatioSettings, allCycleBackAttack,
-                            allCycleCooldown, backAttackInput, cooldownInput, visibleSkillIds, gems,
+                            allCycleCooldown, backAttackInput, presetCooldowns, visibleSkillIds, gems,
                             criticalRateSynergyEnabled, criticalRateSynergyValue,
                             attackMoveSpeedSynergyEnabled, attackMoveSpeedSynergyValue])}
                           profile={character}
@@ -3940,7 +4154,7 @@ export default function Home() {
                           base={expectedDps}
                           limitSwiftness={limitSwiftness}
                           score={scoreFreeSetting}
-                          inspect={(p,crit,raid)=>inspectFreeSetting(p,gems,false,crit,raid)}
+                          inspect={(p,crit,raid,back)=>inspectFreeSetting(p,gems,false,crit,raid,back)}
                           activeNames={new Set(cycleSkillCards.map(s => s.name))}
                           apply={p => {
                             restoreSavedCycleRef.current = true;
@@ -4350,18 +4564,12 @@ export default function Home() {
               </div>
 
             </section>
-          ) : restoringProfile ? (
-            <div className="profile-restoring" role="status">
-              저장한 세팅을 불러오는 중…
-            </div>
           ) : (
             <section className="empty-start">
-              <span>01</span>
-              <h1>시뮬레이션 시작</h1>
-              <p>
-                개인 API 키를 입력하면 해당 키를 우선 사용하고, 키가 없으면 운영
-                조회 기능으로 장비, 아크 시스템, 스킬과 보석을 불러옵니다.
-              </p>
+              <h1>로스트아크 창술사 DPS 계산기</h1>
+              <p>캐릭터명을 검색해 절정·절제 세팅을 불러오세요. 특성, 각인, 보석과 아크그리드를 바꾸며 예상 DPS를 비교할 수 있어요.</p>
+              <p>사이클 분석에서 스킬 순서와 백어택 비율을 조정하거나, AI 상담에서 연격·창식이·적기 프리셋을 비교해 보세요.</p>
+              {restoringProfile && <p role="status">저장한 세팅을 불러오는 중…</p>}
             </section>
           )}
         </>

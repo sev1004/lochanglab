@@ -1,5 +1,6 @@
 export type ReportLine={name:string;uses:string;back:string;cool:string};
-export type ReportData={seconds:number;rows:ReportLine[]};
+export type ReportBuild="222"|"333"|"113"|"122"|"절제"|"기타";
+export type ReportData={build?:ReportBuild;seconds:number;rows:ReportLine[]};
 export function reportSeconds(time:string){
   const a=time.trim().split(":");
   if(a.length>3||a.some((x,i)=>!/^\d{1,5}$/.test(x)||i>0&&Number(x)>=60))return 0;
@@ -14,8 +15,8 @@ export function validReport(rows:ReportLine[],names:string[]){
     rows.every(r=>names.includes(r.name)&&/^\d{1,4}$/.test(r.uses)&&
       [r.cool,r.back].every(n=>!n||(/^\d{1,3}(\.\d{1,2})?$/.test(n)&&+n<=100)));
 }
-export function reportLines({seconds,rows}:ReportData){
-  return ["사용자 확인 전투 분석기 · 전투 "+seconds+"초 · 실전 CPM은 스킬별 분당 사용 횟수",
+export function reportLines({seconds,rows,build}:ReportData){
+  return ["사용자 확인 전투 분석기 · "+(build??"세팅 미확인")+" · 전투 "+seconds+"초 · 실전 CPM은 스킬별 분당 사용 횟수",
     ...rows.map(r=>r.name+" "+r.uses+"회 · "+cpm(r.uses,seconds)+" CPM"+
     (r.cool?" · 쿨타임 비율 "+r.cool+"%":"")+(r.back?" · 백어택 "+r.back+"%":""))];
 }

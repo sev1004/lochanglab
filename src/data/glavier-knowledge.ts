@@ -1,9 +1,13 @@
+import { focusNotes, lumeCadence, lumePair, lumeSource } from "./cycle-frames.ts";
+import { guideTiming, motionScope, motionSource, frameSource, spinSource, spinScope } from "./guide-motion.ts";
 import { pinnacleSuggestions, presetTradeoffs } from "./pinnacle-suggestions.ts";
 
 const board = "https://www.inven.co.kr/board/lostark/5434/";
 type Entry = {
   title:string; tags:string; note:string; kind:"계산 규칙"|"게임 툴팁"|"유저 경험"|"공식 공지";
-  evidence?:string; authorGroup?:string; url?:string; chain?:boolean; chang?:boolean; guardian?:boolean; style?:"절정"|"절제";
+  // 운용 질문의 구체적인 구문이 빌드명만 맞는 자료에 밀리지 않도록 한다.
+  specificTopic?:boolean;
+  raid?: "세르카" | "벨가르딘"; build?: "333"|"113"|"122"; evidence?:string; authorGroup?:string; url?:string; chain?:boolean; chang?:boolean; guardian?:boolean; style?:"절정"|"절제";
 };
 // Group by public byline within this review only. Multiple posts can share one experiment.
 const reviewed = {
@@ -33,8 +37,14 @@ function post(id:keyof typeof reviewed,title:string,tags:string,note:string):Ent
     chain:style==="절정" && id!==131438};
 }
 
+const ramel="https://www.youtube.com/watch?v=5ixj-r0_524&t=";
+const ttuppa="https://www.youtube.com/watch?v=QyrcDB9J2X4&t=";
+export const guideWaitUrl=ramel+"1066s";
+const chainGuide={specificTopic:true,kind:"유저 경험",authorGroup:"C",style:"절정",chain:true,evidence:"라멜이얌의 연격 운용 예시 · 인벤 125259와 같은 작성자"} as const;
+const introGuide={specificTopic:true,kind:"유저 경험",authorGroup:"P",evidence:"뚜빠의 12/29 입문 설명 · 도식 자료, 프레임 측정 및 세팅 순위 근거로 사용하지 않음"} as const;
+
 // Review notes only. Community opinions never supply multipliers to the damage engine.
-export const knowledgeVersion = "2026-12-29.1";
+export const knowledgeVersion = "2026-12-29.7";
 export const knowledge:Entry[] = [
   {kind:"공식 공지",title:"2부 전투 개편",url:"https://lostark.game.onstove.com/News/Notice/Views/13623",
     tags:"2부 백어택 백치적 초각성 도약",note:"백어택 기본 피해 보너스 5%는 적용하고 예전 백 치적 10%p는 더하지 않는다. 초각성 스킬 개편 피해와 구 도약을 중복 적용하지 않는다."},
@@ -116,7 +126,58 @@ export const knowledge:Entry[] = [
     "선풍참혼·철량추와 반월섬·청룡진을 나눠 쓴 아드레날린 채용 사례다. 이 글의 4난무는 계산기 4난무와 구성이 다르다. 작성자도 패치 전후 우열을 확정하지 않았다."),
   post(131438,"돌대와 원한의 슬롯 교환","슬롯 77111 풀속 풀이속 돌대 돌격대장 원한",
     "돌격대장 슬롯을 올릴 때의 이득은 실제 이동속도 증가량에 따라 달라진다. 원한과 교환 전후를 같은 버프와 유물 단계에서 계산한다. 게시글의 고정 순위나 이속 기준을 그대로 사용하지 않는다."),
+  ...raidReports(),
+  {kind:"유저 경험",authorGroup:"C",url:motionSource,title:"라멜이얌 · 난무 시전 시간 비교표 6분 34초",tags:"프레임 모션 시전시간",
+    evidence:"절제 스킬 DB 공속 140% 기본 행과 대조",note:motionScope},
+  {kind:"유저 경험",authorGroup:"A",url:frameSource,title:"절제 스킬 DB · 공속과 가속 보석 조건",tags:"가속보석프레임",
+    evidence:"실측 우선 · 시전 속도 10% 환산 참고 · 질풍 룬 별도",note:motionScope},
+  {kind:"유저 경험",authorGroup:"A",url:spinSource,title:"회선창 · 연속 회전 종료 시점",tags:"회선창 연속회전",
+    specificTopic:true,evidence:"이동 거리와 무력화가 완주 기록과 일치 · 타이밍 표에는 횟수 미표기",note:spinScope},
+  {...chainGuide,url:ramel+"713s",title:"라멜이얌 · 연격 진입과 심공",tags:"오프너 진입 첫사이클 시작순서 유성공중 라멜",
+    note:"반월섬과 청룡진으로 시작해 유성강천 도중 연가심공을 켜고, 준비된 적룡필살에 먼저 쓰는 예시다. 게이지가 이미 충분하면 적필부터 쓰는 선택도 있다."},
+  {...chainGuide,url:ramel+"791s",title:"라멜이얌 · 교차 난무와 설명란 정정",tags:"교차 맹룡선풍 선풍맹룡 난무순서 신속전진 라멜",
+    evidence:"12/26 영상 설명란 정정 우선 · 13분 11초 본문은 이전 순서",
+    note:"반월섬+청룡진과 맹룡열파+선풍참혼을 번갈아 쓴다. 정정된 두 번째 난무는 심공 → 맹룡열파 → 선풍참혼(신속 전진) 순서이며 반월섬 피해 보석 대신 선풍 가속을 제안한다. 회선창을 쓰는 4난무나 기본형에 그대로 적용하지 않는다."},
+  {...chainGuide,url:ramel+"942s",title:"라멜이얌 · 유성 빗나감과 백 추격",tags:"유성빗 유성미스 빗나가 아덴부족 복구 백추격 백잡",
+    note:"유성이 빗나가 게이지가 부족하면 사용 가능한 난무기로 먼저 보충한다. 매 타격 백을 쫓다 순환이 밀리면 유성으로 위치를 잡고 적필과 적룡포의 백 적중을 우선하는 방법이 있다."},
+  {...chainGuide,url:guideWaitUrl,title:"라멜이얌 · 청룡진과 적필 대기",tags:"적필대기 적필기다 적룡필살대기 적필쿨 심공타이밍 난무심공",
+    note:"청룡진에 적필을 맞추려다 한 턴이 밀리면 순환을 우선한다. 영상에서 언급한 남은 쿨은 상황 예시다. 대기 여부는 버프 종료와 실제 사용 횟수 손실로 나눠 판단한다. 난무 심공은 반월섬 우선, 여의치 않으면 청룡진을 쓰는 예시도 있다."},
+  {...introGuide,style:"절정",chain:true,url:ttuppa+"318s",title:"뚜빠 · 연격의 쿨 회복 조건",tags:"쿨초 쿨회복 쿨감원리 남은쿨 운명발동 집중강화",
+    note:"집중 강화 달 14P와 적룡연격 해 14P를 확인한다. 심공으로 운명이 발동할 때 이미 재사용 대기 중인 일반 집중기의 남은 시간을 줄인다. 준비된 스킬이나 초각성 스킬에 상시 쿨감으로 적용하지 않는다."},
+  {...introGuide,style:"절제",url:ttuppa+"347s",title:"뚜빠 · 절제 232 표식과 난무 순환",tags:"표식 연가비기 232사이클 232운용 232입문 뚜빠",
+    note:"절제 232(연가일섬·연환 타격·환영) 예시다. 연가비기를 맞혀 표식을 유지하고 연환섬·청룡출수·열공참·선풍참혼을 이어 쓴다. 절정의 스탠스 교체나 심공 순서를 이 구성에 섞지 않는다."},
+  {...introGuide,url:ttuppa+"468s",title:"뚜빠 · 플레이 방식으로 고르기",tags:"절정절제 절제절정 입문 직업선택 난이도 초보 뚜빠",
+    note:"스탠스 전환과 심공 타이밍이 부담되면 난무를 꾸준히 적중시키는 절제를, 짧은 공격 기회에 주요 스킬을 몰고 싶으면 청룡진을 활용하는 절정 333을 비교한다. 영상 점수로 DPS 우열을 정하지 않는다."},
+  {kind:"유저 경험",style:"절정",chain:true,specificTopic:true,authorGroup:"Q",
+    url:"https://www.youtube.com/watch?v=0czXd3Um_RY&t=17s",title:"토마또 · 루메루스 연격 4난무 교대 사례",
+    tags:"토마또 루메 4난무 회선청룡 회선창청룡진 맹룡반월 맹룡열파반월섬 회선창가속",
+    evidence:"공속 140% 제보 · 17~24초 스킬창과 40~47초 쿨 표시 대조 · 허수 한 사례",
+    note:"특16 기11 신5. 맹룡열파(빠른 준비·우회 베기·각성)와 반월섬이 한 턴, 회선창과 청룡진이 한 턴으로 보인다. 계산기 기본 4난무와 짝이 다르다. 회선창 가속 9, 나머지 세 난무기 가속 10. 확인한 다른 스킬이 480P 중 456P라 회선창은 최대 7레벨로 기본 1회 회전이다. 연속 회전 2회나 1회 중단 프레임의 근거로 쓰지 않는다. 183초 허수 기록에서 실전 CPM을 추정하지 않는다."},
+  {kind:"유저 경험",style:"절정",authorGroup:"Q",url:lumeSource,
+    title:"토마또 · 연격 4난무 조우와 적룡포 간격",tags:"루메루스프레임",
+    evidence:"공속 140% 제보 · 32~57초 화면 탐색 · 스킬 시작 간격 · 가속 포함",
+    note:[lumeCadence,lumePair,...focusNotes].join("\n")},
 ];
+
+// Only rows with the cooldown column visible. Keep repeated runs by one author grouped.
+function raidReports():Entry[] {
+  const records = [
+    [129619,"K","세르카","333","1관 두 판 60.24 / 70.35, 62.51 / 75.34. 2관 두 판 71.26 / 84.31, 69.49 / 79.19"],
+    [129177,"L","세르카","333","2관 78.37 / 88.36"],
+    [125074,"M","세르카","333","1관 88.88 / 84.61. 작성자가 고점으로 평가한 판"],
+    [130145,"N","벨가르딘","333","1관 70.73 / 88.16"],
+    [130157,"N","벨가르딘","333","2관 78.78 / 80.56"],
+    [130037,"O","벨가르딘","113","2관 79.25 / 79.58"],
+    [130159,"O","벨가르딘","113","2관 80.88 / 84.01. 작성자가 기믹을 맡지 않았다고 밝힘"],
+  ] as const;
+  return records.map(([id,authorGroup,raid,build,detail])=>({
+    raid,build,authorGroup,url:board+id,style:"절정",kind:"유저 경험",
+    title:raid+" 나이트메어 "+(build==="333"?"창식이 333":"적기 113")+" 전분 · "+detail.slice(0,2),
+    tags:raid+" 전분 쿨비 쿨타임 활용률 "+build,
+    evidence:"2026년 2부 이전 전분 캡처. 특정 파티의 사례이며 현행 기본값이나 모집단 평균이 아님",
+    note:raid+" 나이트메어 "+build+"의 적룡포 / 적룡필살 순서로 본 쿨타임 비율(%). "+detail+". 다른 관문이나 적기 122로 대체하지 않는다.",
+  }));
+}
 
 export function asksGuardianContext(question:string) {
   return /에아달린|가디언|프론티어|가토|노신속|신속0|0신속|신속제로/.test(question.replace(/\s/g,""));
@@ -127,14 +188,36 @@ export function lookupKnowledge(question:string,style:string,grid:string) {
   const target=text.includes("절제")!==text.includes("절정") ? (text.includes("절제")?"절제":"절정") : style;
   const forChain = target==="절정" && (/연격|222/.test(text) || (grid==="222" && !/113|122|333|창식|적기/.test(text)));
   const forChang = target==="절정" && (/333|창식/.test(text) || (grid==="333" && !/222|연격|113|122|적기/.test(text)));
+  const serka=/세르카|나르카/.test(text);
+  const belgard=/벨가/.test(text);
+  const specific=/333|창식|적기|에겐포|113|122/.test(text);
+  const gates=[...text.matchAll(/([12])관/g)].map(m=>m[0]);
+  const timing=guideTiming(question);
+  const focused=timing?.includes("단독 시전 시간은");
+  const cadence=forChain && /프레임|사이클|cpm|딜각|적필대기|적룡필살대기/i.test(text) && (!timing || /사이클|cpm/i.test(text)) && !/난무스킬별/.test(text);
   const ranked = knowledge.map((entry,index)=>{
+    if(entry.url===lumeSource) {
+      const include=target==="절정" && (focused || cadence || timing?.includes("루메루스"));
+      return {entry:focused && !cadence?{...entry,note:timing!}:entry,index,score:include?(focused?26:18):0,hits:include?1:0};
+    }
+    if(focused && entry.url===motionSource)
+      return {entry,index,score:0,hits:0};
+    if(entry.url===motionSource) return {entry:timing?{...entry,note:timing}:entry,index,score:timing?25:0,hits:timing?1:0};
+    if (entry.raid) {
+      const match=target==="절정" && (entry.raid==="세르카"?serka:belgard) &&
+        /전분|활용|쿨|실전|손익|감당|소화/.test(text) &&
+        (!gates.length || gates.some(gate=>entry.note.includes(gate))) &&
+        (specific ? (entry.build==="333"?/333|창식/.test(text):/113/.test(text)||(!/122/.test(text)&&/적기|에겐포/.test(text)))
+          : entry.build===grid || grid==="222");
+      return {entry,index,score:match?24:0,hits:match?1:0};
+    }
     if ((entry.chang && !forChang) || (entry.chain && !forChain) || (entry.guardian && !asksGuardianContext(question))) return {entry,index,score:0,hits:0};
     const hits=entry.tags.split(" ").filter(tag=>text.includes(tag)).length +
       Number(/장단점|프리셋|내세팅/.test(text) && entry.tags.split(" ").includes(grid) && !(entry.chain && /333|창식|113|122|적기/.test(text)));
     const opposite=target==="절제"?"절정":"절제";
     const mismatch=(entry.style===opposite || entry.title.includes(opposite)) && !text.includes(opposite);
     const relevant=entry.title.includes(target) || entry.tags.split(" ").includes(grid);
-    return {entry,index,score:mismatch ? 0 : hits*5 + ((entry.chain || entry.chang) && !entry.url && hits ? 6:0) + (relevant ? 1:0) + (hits && entry.kind==="계산 규칙" ? 2:0),hits};
+    return {entry,index,score:mismatch ? 0 : hits*5 + (entry.specificTopic && hits ? 8:0) + ((entry.chain || entry.chang) && !entry.url && hits ? 6:0) + (relevant ? 1:0) + (hits && entry.kind==="계산 규칙" ? 2:0),hits};
   }).filter(x=>x.score>0 && (x.hits || x.entry.kind!=="유저 경험"));
   return ranked.sort((a,b)=>b.score-a.score).slice(0,8);
 }

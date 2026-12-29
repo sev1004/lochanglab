@@ -28,8 +28,10 @@ export function simulationCandidate(p:CharacterProfile,available:Change[],scenar
   }
   const crit=scenario.critSynergy===-1?undefined:scenario.critSynergy;
   if(crit!=null) labels.push("치적 시너지 "+crit+"%");
-  const previewOnly=crit!=null || scenario.support!=="current" || scenario.stacks!==-1 || !changes.length;
+  const back=scenario.backRate===-1?undefined:scenario.backRate;
+  if(back!=null) labels.push("백어택 "+back+"%");
+  const previewOnly=back!=null || crit!=null || scenario.support!=="current" || scenario.stacks!==-1 || !changes.length;
   const label=(previewOnly?"비교 전용 · ":"")+(labels.join(" / ")||"현재 세팅");
   if(label.length>320)return null;
-  return {changes,profile,crit,previewOnly,label};
+  return {changes,profile,crit,back,previewOnly,label};
 }

@@ -110,6 +110,6 @@ export function presetReference(s:SavedSettingSnapshot) {
     durationMode:s.cycleDurationMode, seconds:s.manualCycleSeconds, cpm:s.manualCycleCpm,
     fractionalCasts:s.fractionalCasts, rates:s.cycleSkillRatioSettings,
     allBack:s.allCycleBackAttack, backRate:s.allCycleBackAttackRate,
-    allCooldown:s.allCycleCooldown, cooldownRate:s.allCycleCooldownRate,
+    allCooldown:s.allCycleCooldown, cooldownRate:s.allCycleCooldownRate, presetCooldowns:s.presetCooldowns,
   };
 }
