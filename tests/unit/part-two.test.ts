@@ -2765,6 +2765,60 @@ test("연격 CPM은 토글에 따라 마지막 부분 반복을 제외하고 조
   assert.equal(cpmRounds(Number.NaN,42.93,false),0);
 });
 
+test("절제 232는 공유본의 스킬과 트포를 채우고 보유 자원만 재배치한다",async()=>{
+  const {applyControlBuild}=await import("../../src/domain/combat/control-apply.ts");
+  const {GLAVIER_SKILL_TRIPODS}=await import("../../src/data/generated/glavier-skill-data.ts");
+  const {requestedPreset}=await import("../../src/lib/consult-preset.ts");
+  assert.deepEqual(requestedPreset("절제 232 프리셋으로 해줘"),{code:"232",mode:"auto"});
+  assert.equal(requestedPreset("절제 232랑 연격 비교해 줘"),undefined);
+  const current=setGridCore(pinnacleFixture(),1,{grade:"유물",point:14});
+  const api=mapCharacterResponse({
+    apiVersion:11,
+    arkPassive:{Stats:["치명","특화","신속","기량"].map((Name,i)=>({Name,Point:[0,16,5,11][i]}))},
+    engravings:{Effects:["원한","기습의 대가","아드레날린","저주받은 인형","돌격대장"].map((Name,i)=>({
+      Name,Grade:"유물",Level:[4,3,2,1,4][i],EnhanceLevel:[1,7,1,7,1][i],
+    }))},
+  });
+  current.arkPassive.stats=api.arkPassive.stats;
+  current.raw.arkPassive=api.raw.arkPassive;
+  current.engravingDetails=api.engravingDetails;
+  current.skills=[];
+  let inventory=selectGem([], "유성강천","피해",10);
+  inventory=selectGem(inventory,"적룡포","피해",12);
+  inventory=selectGem(inventory,"유성강천","가속",11);
+  const original=structuredClone({current,inventory});
+  const plan=applyControlBuild(current,inventory)!;
+  const p=plan.profile;
+  assert.equal(p.simulatedStyle,"절제");
+  assert.equal(p.arkGrid.shorthand,"232");
+  const cores=gridSlots(p.arkGrid);
+  assert.deepEqual(cores.slice(0,3).map(c=>c?.name),["연가일섬","연환 타격","환영"]);
+  assert.equal(cores[1]?.point,14);
+  assert.equal(cores[1]?.grade,"유물");
+  assert.deepEqual(cores.slice(3),gridSlots(current.arkGrid).slice(3));
+  assert.deepEqual(p.arkGrid.effects,current.arkGrid.effects);
+  assert.deepEqual(p.equipment,current.equipment);
+  assert.deepEqual(p.arkPassive.stats?.map(s=>s.level),[15,0,13,4]);
+  assert.deepEqual(p.engravingDetails.map(e=>e.enhanceLevel),[1,7,1,7,1]);
+  assert.deepEqual(p.engravingDetails.map(e=>[e.name,e.apiLevel]),[
+    ["기습의 대가",3],["아드레날린",2],["돌격대장",4],["예리한 둔기",1],["원한",4],
+  ]);
+  const active=p.skills.filter(s=>plan.priority.includes(s.name));
+  assert.equal(active.length,10);
+  assert.equal(spentPoints(active),480);
+  assert.equal(active.find(s=>s.name==="일섬각")?.level,8);
+  assert.equal(active.find(s=>s.name==="철량추")?.level,7);
+  for(const skill of active) {
+    if(skill.name==="맹룡난무")assert.deepEqual(skill.tripods.map(t=>t.name),["강인한 타격"]);
+    else skill.tripods.forEach((t,i)=>assert.ok(GLAVIER_SKILL_TRIPODS[skill.name][i].includes(t.name)));
+  }
+  assert.deepEqual(plan.gems.map(g=>[g.skill,g.slot,g.level]),[
+    ["연환섬","피해",10],["반월섬","피해",12],["연환섬","가속",11],
+  ]);
+  assert.deepEqual({current,inventory},original);
+  assert.equal(applyControlBuild({...current,arkGrid:{...current.arkGrid,cores:[]}},inventory),null);
+});
+
 function pinnacleFixture() {
   return [0, 1, 2].reduce((p, slot) => setGridCore(p, slot, {grade: "고대"}), bossFixture());
 }

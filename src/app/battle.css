@@ -1851,6 +1851,7 @@ body:has(.simulator-shell[data-battle]) {
   background:none; border:0; color:#a4caff; font-size:13px; padding:3px 0;
 }
 .preset-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:7px}
+.preset-actions button:last-child {grid-column:1/-1}
 [data-battle] .preset-actions button {
   min-width:0; padding:7px 2px; font-size:14px; font-weight:600;
   color:#e4ecfb; background:#222838; border:1px solid #3a4356; border-radius:8px;

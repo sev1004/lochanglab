@@ -28,6 +28,8 @@ import { DpsTools, type Tool, type OptionRow } from "./dps-tools";
 import { resolveSetting } from "@/lib/share-setting";
 import { pointMoves, gemUpgrades } from "@/domain/combat/upgrade-options";
 import { applyPinnacleBuild, type StarterCode } from "@/domain/combat/pinnacle-apply";
+import { applyControlBuild } from "@/domain/combat/control-apply";
+import { combatPresets } from "@/domain/combat/part-two-grid";
 import { FreeOptimizer } from "./free-optimizer";
 import { SettingComparison } from "./setting-comparison";
 import { railKey, BattleEditor, GrowthEditor, ResultRail, PinnaclePicker, CycleReport, CycleSummary } from "./battle-editor";
@@ -44,7 +46,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { changeCombatStyle, ensureStyleFinisher, fixedPassives, supportsStyleSkill } from "@/domain/combat/part-two-style";
+import { changeCombatStyle, ensureControlIdentity, ensureStyleFinisher, fixedPassives, supportsStyleSkill } from "@/domain/combat/part-two-style";
 import { canEquipGem } from "@/domain/combat/part-two-loadout";
 import {
   mapCharacterResponse, type CharacterProfile,
@@ -301,8 +303,6 @@ function glavierClassEngraving(
   return null;
 }
 
-const JEOLJE_SKILL_ICON =
-  "https://cdn-lostark.game.onstove.com/efui_iconatlas/ark_passive_lm/ark_passive_lm_6.png";
 const FIXED_LEVEL_ONE_SKILLS = new Set([
   "맹룡난무",
   "적룡필살",
@@ -311,26 +311,8 @@ const FIXED_LEVEL_ONE_SKILLS = new Set([
 
 function ensureStyleSkills(profile: CharacterProfile): CharacterProfile {
   const character = ensureStyleFinisher(profile, glavierClassEngraving(profile));
-  const characterWithYeongaSkill =
-    glavierClassEngraving(character) !== "절제" ||
-    character.skills.some((skill) => skill.name === "연가비기")
-      ? character
-      : {
-          ...character,
-          skills: [
-            ...character.skills,
-            {
-              id: "skill-jeolje-yeonga-vigui",
-              name: "연가비기",
-              level: 1,
-              type: "일반",
-              icon: JEOLJE_SKILL_ICON,
-              tripods: [],
-              rune: null,
-              gems: [],
-            },
-          ],
-        };
+  const characterWithYeongaSkill = glavierClassEngraving(character) === "절제"
+    ? ensureControlIdentity(character) : character;
   return {
     ...characterWithYeongaSkill,
     skills: characterWithYeongaSkill.skills.map((skill) =>
@@ -2249,7 +2231,8 @@ export default function Home() {
     preset?: { entries: CycleEntry[]; id: string },
     targetCpm = target222,
   ) => {
-    if ((!preset && cycleBuilderMode !== "sequence") || classEngraving !== "절정" || !unifiedSimulation) return null;
+    // A comparison can preview a pinnacle rotation while the editor is on 절제.
+    if (!unifiedSimulation || (!preset && (cycleBuilderMode !== "sequence" || classEngraving !== "절정"))) return null;
     const sequence = preset?.entries ?? cycle;
     const encounter = sequence.filter((entry) => entry.section === "encounter");
     if (preset ? preset.id === "jeoljeong-222" : isJeoljeong222) {
@@ -2410,14 +2393,14 @@ export default function Home() {
     entries = dpsCycleEntries,
     seconds = cycleSeconds,
     presetSkills?: SkillProfile[],
-    presetCpm = false,
+    presetCpm: boolean | "count" = false,
     cache = new Map<string, SingleSkillCalculationResult>(),
     utilization: CooldownSetting = currentCooldown,
     exposure?: ExposureMap,
     consultBackRate?: number,
   ) => {
-    const mode = presetSkills ? "sequence" : cycleBuilderMode;
-    const cpm = presetSkills ? presetCpm : isJeoljeong222;
+    const mode = presetSkills ? (presetCpm === "count" ? "count" : "sequence") : cycleBuilderMode;
+    const cpm = presetSkills ? presetCpm === true : isJeoljeong222;
     if (!simulation || entries.length === 0) return [];
     const rows = new Map<
       string,
@@ -2590,9 +2573,25 @@ export default function Home() {
     }
     return raidNote;
   }
+  function scoreControlPreset(candidate: CharacterProfile, inventory: GemProfile[], roster: SkillProfile[]) {
+    const preset = createCyclePresets("절제","232",false,false).find(p => p.id === "jeolje-232-count");
+    if (!preset?.guidanceSeconds) return null;
+    const snapshot = buildUnifiedCombatSnapshot(
+      candidate, avatarGrades, stoneEffects, inventory, supportRageBuff,
+      criticalRateSynergyEnabled, criticalRateSynergyValue, 0,
+      attackMoveSpeedSynergyEnabled, attackMoveSpeedSynergyValue,
+    );
+    const simulation = buildSimulationForSnapshot(snapshot, true, roster);
+    if (!simulation) return null;
+    const entries = preset.entries.map((e,i) => ({ ...e, id: String(i), useCount: e.useCount ?? 1 }));
+    const rows = calculateCycleDamageRows(simulation,entries,preset.guidanceSeconds,roster,"count",
+      new Map(),cooldownSetting(presetCooldowns,"other"));
+    return rows.length ? rows.reduce((sum,row)=>sum+row.totalDamage,0)/preset.guidanceSeconds : null;
+  }
   function scorePinnaclePreset(candidate: CharacterProfile, inventory: GemProfile[], roster?: SkillProfile[], raid?: RaidSpeedPolicy) {
     const is222 = !!roster && candidate.arkGrid.shorthand === "222";
-    const preset = is222 ? createCyclePresets("절정","222",false,false,roster)[0] : cyclePresets.find(x => x.id === "jeoljeong-blunt");
+    const presets = createCyclePresets("절정",candidate.arkGrid.shorthand,false,false,roster);
+    const preset = is222 ? presets[0] : presets.find(x => x.id === "jeoljeong-blunt");
     if (!preset) return null;
     const names = new Set(preset.entries.map(e => e.skillName));
     const active = candidate.skills.filter(s => names.has(s.name));
@@ -3407,6 +3406,12 @@ export default function Home() {
     // Consecutive previews share one inventory. A manual edit starts a new series.
     const source = appliedStarter?.after === character && appliedStarter.afterGems === gems
       ? appliedStarter.source : before;
+    if (code === "232") {
+      const result = applyControlBuild(source.character, source.gems);
+      if (!result) return;
+      const active = result.profile.skills.filter(s => result.priority.includes(s.name));
+      return { before, source, result, active };
+    }
     const switchingStyle = glavierClassEngraving(source.character) === "절제";
     const input = switchingStyle
       ? ensureStyleSkills(changeCombatStyle(source.character,"절정")) : source.character;
@@ -3538,7 +3543,10 @@ export default function Home() {
     } : undefined;
   function chooseStarter(code: StarterCode, mode: FlurryMode = "auto") {
     const plan = prepareStarter(code,mode);
-    if (!plan) return;
+    if (!plan) {
+      setMessage("프리셋을 적용할 수 없습니다. 질서 코어와 스킬 구성을 확인해 주세요.");
+      return;
+    }
     const { before, source, result, active } = plan;
     if (spentPoints(active) > MAX_SKILL_POINTS) {
       setMessage("스킬 포인트 483P를 초과해 적용할 수 없습니다.");
@@ -3549,8 +3557,8 @@ export default function Home() {
     setCharacter(result.profile);
     setGems(result.gems);
     setVisibleSkillIds(active.map(s => s.id));
-    selectName("적룡포");
-    trackUsage(code);
+    selectName(code === "232" ? "반월섬" : "적룡포");
+    if (code !== "232") trackUsage(code);
     setAppliedStarter({ before, source, after: result.profile, afterGems: result.gems,
       report: [(mode === "auto" ? code : flurryLabels[mode].split(" · ")[0]) + " 적용됨", ...result.notes].join(" · ") });
   }
@@ -3566,15 +3574,16 @@ export default function Home() {
       label, dps: preview(character,inventory), apply: () => setGems(inventory),
     }));
     const rows: OptionRow[] = [];
-    for (const code of ["222","333","113","122"] as const) {
+    for (const {code,label} of combatPresets) {
       await new Promise(resolve => setTimeout(resolve,0));
       const plan = prepareStarter(code);
       const valid = plan && spentPoints(plan.active) <= MAX_SKILL_POINTS;
       rows.push({
         notes:presetTradeoffs[code],
         label: code==="222" ? "연격 222 · 목표 "+target222.toFixed(2)+" CPM" :
-          ({333:"창식이",113:"적기",122:"적기"})[code] + " " + code,
-        dps: valid ? scorePinnaclePreset(plan.result.profile,plan.result.gems,plan.active)?.dps ?? null : null,
+          label + " " + code,
+        dps: !valid ? null : code === "232" ? scoreControlPreset(plan.result.profile,plan.result.gems,plan.active) :
+          scorePinnaclePreset(plan.result.profile,plan.result.gems,plan.active)?.dps ?? null,
         apply: () => chooseStarter(code),
       });
     }
@@ -4064,10 +4073,11 @@ export default function Home() {
                       move={sharedCombatSnapshot.moveSpeedPercent}
                       speed={sharedCombatSnapshot.attackSpeedPercent}
                     >
-                      {classEngraving === "절정" && (
+                      {classEngraving && (
                         <PinnaclePicker
                           profile={character}
-                          starter={arkGridShorthand}
+                          starter={classEngraving === "절제" ? (arkGridShorthand === "232" ? "232" : null) :
+                            (arkGridShorthand === "232" ? null : arkGridShorthand)}
                           chooseStarter={chooseStarter}
                           compare={() => toolRef.current?.("프리셋 비교")}
                           applied={appliedStarter?.after === character && appliedStarter.afterGems === gems ? {
@@ -4150,7 +4160,7 @@ export default function Home() {
                             const {active,result}=plan;
                             if(spentPoints(active)>MAX_SKILL_POINTS)return {error:"스킬 포인트가 483P를 초과해 적용할 수 없어요."};
                             return {
-                              skills:active.filter(s=>s.level>=7 || s.name==="적룡필살").map(s=>s.name+" "+s.level).join(" · "),
+                              skills:active.filter(s=>s.level>=7 || FIXED_LEVEL_ONE_SKILLS.has(s.name)).map(s=>s.name+" "+s.level).join(" · "),
                               gems:result.gems.length,
                               notes:[...result.notes],
                               apply:()=>{chooseStarter(code,mode);setScreen("전투 세팅");},

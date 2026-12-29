@@ -1331,6 +1331,20 @@ test("상담용 환산 합계는 단독 모션 미확인 스킬을 표시하고 
   assert.deepEqual(setup,before);
 });
 
+test("세팅 점검 질문은 현재 빌드에서 특성·각인·트포·코어를 함께 검토한다",async()=>{
+  const {adviceBuild,consultChanges,setupCheckQuestion}=await import("../../src/domain/combat/consult-build.ts");
+  for(const code of ["222","333","113","122"]) {
+    assert.equal(adviceBuild("절정",code,setupCheckQuestion),code);
+  }
+  assert.equal(adviceBuild("절제",null,setupCheckQuestion),"절제");
+  const profile=mapCharacterResponse({apiVersion:11});
+  const changes=(["특성","각인","트포","코어"] as const).map(group=>({
+    group,slot:0,from:"기존",to:"후보",text:group,apply:()=>profile,
+  }));
+  const checked=consultChanges(changes,profile,"222",setupCheckQuestion);
+  assert.deepEqual(checked,changes);
+});
+
 test("세팅 진단은 특화 16P를 지키고 222와 333의 속도 목표 및 각인 대안을 분리한다",async()=>{
   const {adviceBuild,consultChanges,buildShortlist}=await import("../../src/domain/combat/consult-build.ts");
   const {rankFreeChanges}=await import("../../src/domain/combat/free-optimizer.ts");

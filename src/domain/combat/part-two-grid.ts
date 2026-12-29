@@ -167,6 +167,11 @@ export const pinnaclePresets = [
   { code: "122", label: "적기", cycle: "청맹적" },
 ] as const;
 
+export const combatPresets = [
+  ...pinnaclePresets,
+  { code: "232", label: "절제", cycle: "횟수" },
+] as const;
+
 export function pinnaclePreset(p: CharacterProfile, code: typeof pinnaclePresets[number]["code"]) {
   const slots = gridSlots(p.arkGrid);
   if (slots.slice(0, 3).some(core => !core?.grade || core.point == null)) return null;

@@ -4,15 +4,15 @@ import { GLAVIER_SKILL_TRIPODS } from "../../data/generated/glavier-skill-data.t
 import { specialFlurry, ironPartnerSetup, type FlurryMode } from "./flurry-cycle.ts";
 import { freeChanges } from "./free-optimizer.ts";
 import { withPinnacleSkills } from "./part-two-style.ts";
-import { pinnaclePresets, pinnaclePreset } from "./part-two-grid.ts";
+import { combatPresets, pinnaclePresets, pinnaclePreset } from "./part-two-grid.ts";
 import { canEquipGem, replaceEngraving } from "./part-two-loadout.ts";
 
-export type StarterCode = typeof pinnaclePresets[number]["code"];
+export type StarterCode = typeof combatPresets[number]["code"];
 const focus = ["적룡포", "굉열파", "유성강천", "사두룡격"];
 const dragon = ["적룡포", "맹룡열파", "굉열파", "유성강천"];
 
 export function applyPinnacleBuild(
-  current: CharacterProfile, inventory: GemProfile[], code: StarterCode,
+  current: CharacterProfile, inventory: GemProfile[], code: typeof pinnaclePresets[number]["code"],
   score?: (candidate: CharacterProfile, gems: GemProfile[]) => { move: number; dps: number } | null,
   mode: FlurryMode = "auto",
   switchingStyle = false,

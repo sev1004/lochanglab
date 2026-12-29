@@ -4,6 +4,10 @@ import { compareAllocations } from "./consult-allocation.ts";
 
 type Score = { attackSpeed: number; moveSpeed: number; dps: number };
 export type Build = "222" | "333" | "113" | "122" | "절제";
+export const setupCheckQuestion =
+  "현재 세팅을 점검해 줘. 특성·각인·트포·아크그리드 코어 중 잘 맞는 부분과 먼저 손볼 부분을 짚어 줘. " +
+  "계산한 개선안이 있으면 우선순위대로 최대 3개까지 현재 대비 DPS 증감과 실전 단점을 알려 줘. 지금 세팅이 더 좋으면 유지할 이유를 알려 줘.";
+
 export function currentBuild(style: string, grid?: string | null): Build | undefined {
   if (style === "절제") return "절제";
   if (style === "절정" && (grid === "222" || grid === "333" || grid === "113" || grid === "122")) return grid;
