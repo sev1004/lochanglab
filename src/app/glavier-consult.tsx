@@ -1,5 +1,6 @@
 import {bookLevels, compareOpportunity, followup, type ComparisonTopic} from "../domain/combat/consult-opportunity";
 import {adviceBuild, currentBuild, buildShortlist, chainSpeedConcern, consultChanges, massIntent, optimizeBookSlots} from "../domain/combat/consult-build";
+import {consultTableAt} from "../lib/consult-table";
 import {secondsOnly} from "../lib/consult-time";
 import {CombatReport,type ReportControl} from "./combat-report";
 import {reportLines} from "../lib/combat-report";
@@ -708,7 +709,7 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
             <article key={i}>
               <p className="consult-user">{turn.question}</p>
               <strong>{turn.calculated?"세팅 계산 결과":turn.offline?"계산기 참고 자료":turn.recovered?"GPT 상담 · 자동 복구":"GPT 상담"} · 당시 DPS {dps(turn.current.dps)}</strong>
-              <ConsultAnswer text={secondsOnly(turn.answer)} />
+              <ConsultAnswer turn={turn} />
               {!!turn.comparisons?.length && (
                 <section className="slot-cases">
                   <h3>현재 특성 기준 · 각인 슬롯 비교</h3>
@@ -885,12 +886,46 @@ function emphasis(text:string) {
   );
 }
 
-function ConsultAnswer({text}:{text:string}) {
-  const lines=text.trim().split(/\r?\n/);
+function AnswerTable({headers,rows}:{headers:string[];rows:string[][]}) {
+  return (
+    <div className="consult-table-wrap" role="region" aria-label={headers.join(" · ")} tabIndex={0}>
+      <table className="consult-table">
+        <thead>
+          <tr>
+            {headers.map((cell,i)=>(
+              <th scope="col" key={i}>{emphasis(cell)}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([label,...values],i)=>(
+            <tr key={i}>
+              <th scope="row">{emphasis(label)}</th>
+              {values.map((cell,j)=>(
+                <td key={j}>{emphasis(cell)}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function ConsultAnswer({turn}:{turn:Turn}) {
+  const lines=secondsOnly(turn.answer).trim().split(/\r?\n/);
+  let compared=false;
   const nodes=[];
   for(let i=0;i<lines.length;i++) {
     const line=lines[i].trim();
     if(!line) continue;
+    const table=consultTableAt(lines,i);
+    if(table){
+      nodes.push(<AnswerTable key={i} headers={table.headers} rows={table.rows} />);
+      compared ||= table.headers.length>=3;
+      i=table.end-1;
+      continue;
+    }
     const heading=line.match(/^#{1,4}\s+(.+)/);
     const bullet=/^[-*•]\s+/;
     const number=/^\d+[.)]\s+/;
@@ -901,7 +936,7 @@ function ConsultAnswer({text}:{text:string}) {
       const List=marker===bullet?"ul":"ol";
       const start=i;
       const items=[];
-      while(i<lines.length && marker.test(lines[i].trim())) {
+      while(i<lines.length && marker.test(lines[i].trim()) && (i===start || !consultTableAt(lines,i))) {
         items.push(<li key={i}>{emphasis(lines[i].trim().replace(marker,""))}</li>);
         i++;
       }
@@ -911,5 +946,24 @@ function ConsultAnswer({text}:{text:string}) {
       nodes.push(<p key={i}>{emphasis(line)}</p>);
     }
   }
-  return <div className="consult-answer">{nodes}</div>;
+  if(!compared && turn.cards.length===1){
+    const a=turn.current,b=turn.cards[0].stats;
+    const rows=[["DPS",dps(a.dps),dps(b.dps)]];
+    const both=a.attackSpeed===a.moveSpeed && b.attackSpeed===b.moveSpeed;
+    if(a.attackSpeed!==b.attackSpeed)rows.push([both?"공이속":"공속",a.attackSpeed+"%",b.attackSpeed+"%"]);
+    if(!both && a.moveSpeed!==b.moveSpeed)rows.push(["이속",a.moveSpeed+"%",b.moveSpeed+"%"]);
+    if(a.crit!==b.crit)rows.push(["치적",a.crit+"%",b.crit+"%"]);
+    if(a.seconds!==b.seconds)rows.push(["사이클 시간",a.seconds+"초",b.seconds+"초"]);
+    if(rows.length>1)nodes.push(
+      <section className="consult-metrics" key="calculated">
+        <h3>{turn.cards[0].label}</h3>
+        <AnswerTable headers={["항목","현재","변경 후"]} rows={rows} />
+      </section>
+    );
+  }
+  return (
+    <div className="consult-answer">
+      {nodes}
+    </div>
+  );
 }

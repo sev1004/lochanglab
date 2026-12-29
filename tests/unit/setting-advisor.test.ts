@@ -1,3 +1,4 @@
+import { consultTableAt } from "../../src/lib/consult-table.ts";
 import { requestedPreset } from "../../src/lib/consult-preset.ts";
 import { motionChanges, flurryRows, flurryIndex, gaugeReferenceRow } from "../../src/data/flurry-gauge.ts";
 import assert from "node:assert/strict";
@@ -1557,4 +1558,45 @@ test("연격 기본 추천에서 질증 제안을 거르고 직접 비교와 창
   assert.ok(checkReply(reply,{...q,grid:"333"}).reply);
   assert.match(consultPayload(q).instructions,/질량 증가 신규 채용을 추천하지 않는다/);
   assert.doesNotMatch(consultPayload({...q,grid:"333"}).instructions,/질량 증가 신규 채용을 추천하지 않는다/);
+});
+
+test("상담 비교표는 열 개수와 구분 행을 확인하고 일반 문장을 보존한다",()=>{
+  const lines=["설명","| 항목 | 현재 | 변경 후 |","| :--- | ---: | ---: |","| 공이속 | 137.45% | **140.88%** |","| DPS | 27.014억 | 26.174억 |","다음 문장"];
+  assert.deepEqual(consultTableAt(lines,1), {
+    headers:["항목","현재","변경 후"],
+    rows:[["공이속","137.45%","**140.88%**"],["DPS","27.014억","26.174억"]],end:5,
+  });
+  assert.equal(consultTableAt(["현재 | 변경","조건 | 설명","1 | 2"],0),undefined);
+  assert.equal(consultTableAt(["현재 | 변경","--- | ---","1 | 2","3 | 4 | 5"],0),undefined);
+  assert.equal(consultTableAt(["현재 | 변경","--- | ---"],0),undefined);
+});
+test("이전 상담에서 동일한 지표의 쌍을 이동량 추정 없이 표로 읽는다",()=>{
+  const lines=[
+    "- **현재:** 신속 3P / 기량 8P, 공이속 137.45%, DPS 27.014억",
+    "- 변경: 신속 5P / 기량 6P, 공이속 140.88%, DPS 26.174억",
+    "- 계산기 전체 구간: 43.83초 → 41.72초",
+    "다른 지표",
+    "- 현재 5.50 CPM이라면 → 5.69 CPM",
+    "- 현재 6.00 CPM → 6.22 CPM",
+  ];
+  assert.deepEqual(consultTableAt(lines,0)?.rows,[
+    ["신속","3P","5P"],["기량","8P","6P"],["공이속","137.45%","140.88%"],
+    ["DPS","27.014억","26.174억"],["계산기 전체 구간","43.83초","41.72초"],
+  ]);
+  assert.deepEqual(consultTableAt(lines,4)?.rows,[["5.50 CPM","5.69 CPM"],["6.00 CPM","6.22 CPM"]]);
+  assert.equal(consultTableAt([lines[0],lines[1].replace("신속","치명")],0),undefined);
+  assert.equal(consultTableAt([lines[0],lines[1]+" (추정)"],0),undefined);
+});
+
+test("상담 표의 현재값과 변경값은 각 열에서 동일한 계산 결과만 인용한다",async()=>{
+  const {normalizeReply}=await import("../../src/lib/glavier-consult.ts");
+  const req={...consult,current:{...metrics,dps:2701400000},options:[
+    {...consult.options[0],dps:2617400000,attackSpeed:140,moveSpeed:140},
+    {...consult.options[0],id:"c1",dps:2600000000,attackSpeed:129,moveSpeed:129},
+  ]};
+  const answer="| 항목 | 현재 | 변경 후 |\n|---|---|---|\n|DPS|{{current.dps}}|{{c0.dps}}|\n|공이속|{{current.attackSpeed}}|{{c0.attackSpeed}}|";
+  const check=(s:string)=>normalizeReply({answer:s,picks:["c0","c1"],sources:[]},req);
+  assert.ok(check(answer));
+  assert.equal(check(answer.replace("c0.attackSpeed","c1.attackSpeed")),null);
+  assert.equal(check(answer.replace("{{current.attackSpeed}}","140%")),null);
 });

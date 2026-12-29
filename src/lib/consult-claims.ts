@@ -1,3 +1,4 @@
+import { consultTableAt } from "./consult-table.ts";
 import type { Consultation, Metrics } from "./glavier-consult.ts";
 
 function displayed(req: Consultation, picks: string[]) {
@@ -140,6 +141,35 @@ function adrenalineBonus(
   return levels.some((level) => Number(raw) === 14 + 1.5 * level);
 }
 
+// A vertical comparison must describe a single computed setup per column.
+// The prose checks below cannot associate a label and values across pipes.
+function matchesTables(answer: string, rows: Metrics[]) {
+  if (!answer.includes("|")) return true;
+  const lines = answer.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].includes("|")) continue;
+    const table = consultTableAt(lines, i);
+    if (!table) continue;
+    i = table.end - 1;
+    if (!/^(항목|구분|지표)$/.test(table.headers[0])) continue;
+    for (let j = 1; j < table.headers.length; j++) {
+      const candidates = /^현재(?: 세팅)?$/.test(table.headers[j]) ? rows.slice(0,1) : rows;
+      const matches = candidates.some(row => table.rows.every(cells => {
+        const label = cells[0], value = cells[j].match(/^(\d+(?:\.\d+)?)\s*(%|억|초)$/);
+        if (!value) return true;
+        if (label === "DPS" && value[2] === "억") return near(value[1], row.dps / oneHundredMillion);
+        if (/^(사이클 시간|계산기 전체 구간)$/.test(label) && value[2] === "초")
+          return near(value[1], row.seconds);
+        if (/^(공이속|공속|이속|공격\s*속도|이동\s*속도|치적|치명타 적중률)$/.test(label) && value[2] === "%")
+          return matchesRate(row, label, value[1]);
+        return true;
+      }));
+      if (!matches) return false;
+    }
+  }
+  return true;
+}
+
 export function matchesCards(
   text: string,
   req: Consultation,
@@ -148,6 +178,7 @@ export function matchesCards(
 ) {
   const answer = text.replaceAll("**", "");
   const rows = displayed(req, ids);
+  if (!matchesTables(answer, rows)) return false;
   const gain = (r: Metrics) => (r.dps / req.current.dps - 1) * 100;
   const gaps = new Set<number>();
   for (const a of rows)
