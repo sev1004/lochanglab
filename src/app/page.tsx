@@ -4175,6 +4175,18 @@ export default function Home() {
                       </SettingComparison>
                     ) : (
                       <CycleSummary
+                        motion={{
+                          skills: visibleSkills,
+                          attackSpeed: sharedCombatSnapshot.attackSpeedPercent,
+                          gems: motionGems(gems, sharedCombatSnapshot.partTwo),
+                          cycle: {
+                            seconds: cycleSeconds,
+                            entries: cycleBuilderMode === "sequence" ? cycle : [],
+                            uses: cycleDamageRows,
+                            paired: isJeoljeong222,
+                            dragonCount: cycleDamageRows.find((r) => r.skillName === "적룡포")?.count ?? 0,
+                          },
+                        }}
                         dps={expectedDps}
                         seconds={cycleSeconds}
                         damage={cycleTotalDamage}

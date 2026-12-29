@@ -1112,6 +1112,45 @@ test("모션 표본은 실제 공속·트포·가속을 모두 확인하고 청�
   assert.equal(matchFrames({...setup,skills:skills.map(s=>({...s,rune:"질풍"}))},"맹룡열파"),undefined);
 });
 
+test("집중 5개는 원본 시작 간격으로 합산하고 공격속도와 보석을 한 번만 적용한다", async () => {
+  const {clipSample, focusTiming, cycleFrameData, frameRate, matchFrames}=await import("../../src/data/cycle-frames.ts");
+  const {directTiming, durationAt}=await import("../../src/data/guide-motion.ts");
+  const names=["유성강천","적룡필살","적룡포","굉열파","사두룡격"];
+  const skills=names.map(name=>({name,level:name==="적룡필살"?1:14,tripods:[]}));
+  const gems=["유성강천","적룡포","굉열파"].map(skill=>({skill,level:10,castSpeed:10}));
+  const setup={attackSpeed:140,skills,gems,cycle:{
+    seconds:60,paired:false,dragonCount:2,
+    entries:names.map(skillName=>({skillName,section:"repeat-focus"})),
+    uses:names.map(skillName=>({skillName,count:2})),
+  }};
+  const original=structuredClone(setup);
+  const expected=46*223/1626;
+  const regular=35*223/1626;
+  assert.deepEqual(names.map(n=>durationAt(setup,n,140)!.label),
+    ["1.78","1.51","0.96","1.23","0.82"].map(t=>"영상 실측 "+t+"초"));
+  const total=focusTiming(setup);
+  assert.ok(Math.abs(total.all! / frameRate-expected)<1e-10);
+  assert.ok(Math.abs(total.regular! / frameRate-regular)<1e-10);
+  assert.equal(total.converted,false);
+  assert.equal(matchFrames(setup,"적룡포"),undefined);
+  const data=cycleFrameData(setup)!;
+  assert.equal(data.windowMotion?.total,null);
+  assert.ok(Math.abs(data.projected!.subtotal/frameRate-expected*2)<1e-10);
+  assert.ok(Math.abs(data.turns[0].projected!.subtotal/frameRate-expected)<1e-10);
+  assert.match(directTiming("집중 스킬 시전 시간",setup)!,/6\.31초.*4\.80초/);
+  assert.match(directTiming("전체 시전 시간",setup)!,/6\.31초.*4\.80초/);
+  const omit=directTiming("적룡필살 제외 사이클 시전 시간",setup)!;
+  assert.match(omit,/4\.80초/);
+  assert.doesNotMatch(omit,/6\.31초|1\.51초/);
+  const dragon=clipSample(setup,"적룡포")!.frames;
+  assert.equal(clipSample({...setup,attackSpeed:148},"적룡포")!.frames,dragon);
+  assert.equal(clipSample({...setup,gems:[]},"적룡포")!.frames,dragon*1.1);
+  assert.equal(clipSample({...setup,attackSpeed:100},"적룡포")!.frames,dragon*1.4);
+  assert.equal(clipSample({...setup,gems:[{skill:"적룡포",level:10}]},"적룡포"),undefined);
+  assert.equal(clipSample({...setup,skills:[{name:"적룡필살",level:1,tripods:[{name:"내지르기"}]}]},"적룡필살"),undefined);
+  assert.deepEqual(setup,original);
+});
+
 test("연격 조우와 교차 두 턴, 소수 횟수 및 미확인 모션을 GPT 자료까지 추적",async()=>{
   const {cycleFrameData,lumeTurns,lumeFocus,lumePair,frameBudget}=await import("../../src/data/cycle-frames.ts");
   const {directTiming,consultFrames}=await import("../../src/data/guide-motion.ts");

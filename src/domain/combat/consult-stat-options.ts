@@ -2,6 +2,9 @@ import type { Inspect } from "../../app/setting-advisor.tsx";
 import type { CharacterProfile } from "../character/character-mapper.ts";
 import {
   cycleFrameData,
+  focusTiming,
+  fourFlurryReference,
+  videoScope,
   motionSeconds,
   motionTimeRatio,
 } from "../../data/cycle-frames.ts";
@@ -75,19 +78,22 @@ function repeatTimes(base: Reading, speeds: number[], omitFinisher: boolean) {
   const entries = cycle.entries.filter(
     (e) => !omitFinisher || e.skillName !== "적룡필살",
   );
+  const focus = speeds.map((attackSpeed) => focusTiming({ ...setup, attackSpeed }));
+  let video = false;
   const columns = speeds.map((attackSpeed) => {
     const data = cycleFrameData({
       ...setup,
       attackSpeed,
       cycle: { ...cycle, entries },
     });
+    if (data?.hasClips) video = true;
     return data?.turns.filter((t) => t.label.startsWith("반복")) ?? [];
   });
   const turns = columns[0];
   if (!turns?.length) return "반복 순서 미확인";
   const tableRow = (values: string[]) => "| " + values.join(" | ") + " |";
   const lines = [
-    "**스킬 시전 시간** · " + (omitFinisher ? "적룡필살 제외 · " : "") + "대기와 전환 제외",
+    "**스킬 시전 시간** · " + (omitFinisher ? "적룡필살 제외 · " : "") + (video ? "집중 영상 간격 포함" : "대기와 전환 제외"),
     "",
     tableRow(["반복 스킬", ...speeds.map((s) => "공속 " + capped(s)),
       ...(speeds.length === 2 ? ["증감"] : [])]),
@@ -112,18 +118,27 @@ function repeatTimes(base: Reading, speeds: number[], omitFinisher: boolean) {
       const samples = columns.map((col) => {
         const skill = col[i].skills[j];
         const frames = skill.frames ?? skill.estimate;
-        return frames == null ? undefined : { frames, estimated: skill.estimate != null };
+        return frames == null ? undefined : { frames, estimated: skill.estimate != null && !skill.videoMeasured };
       });
       if (samples.every((s) => !s)) unknown.push(name);
       else add(name, samples);
     });
   });
   if (unknown.length < seen.size) {
+    if (video) {
+      for (const key of omitFinisher ? ["regular"] as const : ["regular", "all"] as const) {
+        if (focus.every((f) => f[key] != null)) {
+          add(key === "all" ? "집중 5개 합계" : "집중 4개 (적필 제외)",
+            focus.map((f) => ({ frames: f[key]!, estimated: f.converted })));
+        }
+      }
+    }
     turns.forEach((turn, i) => {
       const samples = columns.map((col) => {
         const t = col[i];
         const frames = t.projected?.subtotal ?? t.subtotal;
-        return frames ? { frames, estimated: !!t.projected } : undefined;
+        const estimated = t.skills.some((s) => s.estimate != null && !s.videoMeasured);
+        return frames ? { frames, estimated } : undefined;
       });
       if (!samples.some(Boolean)) return;
       const partial = columns.some((col) => (col[i].projected ?? col[i]).missing.length);
@@ -133,8 +148,11 @@ function repeatTimes(base: Reading, speeds: number[], omitFinisher: boolean) {
   } else {
     lines.splice(1);
   }
+  if (video) lines.push("", videoScope);
+  const reference = fourFlurryReference(setup);
+  if (reference) lines.push("", reference);
   if (unknown.length) {
-    lines.push("", unknown.join("·") + " 미확인 · 단독 시전 시간이 없어 전체 시간은 확정할 수 없어요.");
+    lines.push("", unknown.join("·") + " 미확인 · 해당 스킬은 합계에서 제외했어요.");
   }
   return lines.join("\n");
 }
