@@ -22,7 +22,6 @@ import { compareDragonCpm, unavailable, type CpmCheck } from "../domain/combat/c
 import { raidSpeedBonus, type RaidSpeedPolicy } from "../domain/combat/consult-speed";
 import { buildSummary } from "../lib/build-usage";
 import { koreanDay, trackBuild, startUsage, trackUsage, usageDisabled, setUsageDisabled } from "../lib/usage";
-import { meets222SpeedFloor } from "../domain/combat/free-optimizer";
 import { createJeoljeong222SectionedEntries, type FlurryMode, flurryLabels } from "@/domain/combat/flurry-cycle";
 import { presetTradeoffs } from "@/data/pinnacle-suggestions";
 import { DpsTools, type Tool, type OptionRow } from "./dps-tools";
@@ -2567,8 +2566,6 @@ export default function Home() {
       ? cycleDamageRows.reduce((total, row) => total + row.totalDamage, 0) /
         cycleSeconds
       : null;
-  const limitSwiftness = arkGridShorthand === "222" ||
-    (cycleBuilderMode === "sequence" && cyclePresetId === "jeoljeong-222");
   function applyRaidSpeed(snapshot: ReturnType<typeof buildUnifiedCombatSnapshot>, candidate: CharacterProfile, raid?: RaidSpeedPolicy) {
     let raidNote = "";
     if (raid && snapshot.partTwo) {
@@ -2624,7 +2621,7 @@ export default function Home() {
       label:[setting.base+"%",custom?"개별 "+custom+"개":"",applied?"전분 "+applied+"개":""].filter(Boolean).join(" · "),
       scenarios:raid && !is222 ? scenarioRates.map(base=>score({base:String(base),skills:{}})) : undefined };
   }
-  function inspectFreeSetting(candidate: CharacterProfile, inventory = gems, unrestricted = false, critSynergy?:number, raid?:RaidSpeedPolicy, consultBackRate?:number) {
+  function inspectFreeSetting(candidate: CharacterProfile, inventory = gems, critSynergy?:number, raid?:RaidSpeedPolicy, consultBackRate?:number) {
     const grid = deriveGridShorthand(candidate.arkGrid.cores, classEngraving);
     if (cycleBuilderMode === "sequence" && (grid === "222") !== (arkGridShorthand === "222")) return null;
     const snapshot = buildUnifiedCombatSnapshot(
@@ -2634,8 +2631,6 @@ export default function Home() {
     );
     const configured = {attackSpeed:snapshot.attackSpeedPercent,moveSpeed:snapshot.moveSpeedPercent};
     const raidNote = applyRaidSpeed(snapshot,candidate,raid);
-    if (!unrestricted && (limitSwiftness || grid === "222") && character &&
-        !meets222SpeedFloor(character, candidate, snapshot)) return null;
     const active = candidate.skills.filter(s => visibleSkills.some(v => v.id === s.id));
     const simulation = buildSimulationForSnapshot(snapshot, true, active);
     if (!simulation) return null;
@@ -3408,12 +3403,7 @@ export default function Home() {
     const switchingStyle = glavierClassEngraving(source.character) === "절제";
     const input = switchingStyle
       ? ensureStyleSkills(changeCombatStyle(source.character,"절정")) : source.character;
-    const result = applyPinnacleBuild(input, source.gems, code,
-      candidate => meets222SpeedFloor(source.character, candidate, buildUnifiedCombatSnapshot(
-        candidate, avatarGrades, stoneEffects, source.gems, supportRageBuff,
-        criticalRateSynergyEnabled, criticalRateSynergyValue, 0,
-        attackMoveSpeedSynergyEnabled, attackMoveSpeedSynergyValue,
-      )), scorePinnaclePreset, mode, switchingStyle);
+    const result = applyPinnacleBuild(input, source.gems, code, scorePinnaclePreset, mode, switchingStyle);
     if (!result) return;
     const active = result.profile.skills.filter(s =>
       (result.preserveRoster && source.visibleSkillIds.includes(s.id)) ||
@@ -3558,7 +3548,7 @@ export default function Home() {
       report: [(mode === "auto" ? code : flurryLabels[mode].split(" · ")[0]) + " 적용됨", ...result.notes].join(" · ") });
   }
   function preview(p: CharacterProfile, inventory = gems) {
-    return inspectFreeSetting(p,inventory,true)?.dps ?? null;
+    return inspectFreeSetting(p,inventory)?.dps ?? null;
   }
   async function compareOptions(tool: Tool, target: number): Promise<OptionRow[]> {
     if (!character) return [];
@@ -4165,9 +4155,8 @@ export default function Home() {
                           profile={character}
                           style={classEngraving}
                           base={expectedDps}
-                          limitSwiftness={limitSwiftness}
                           score={scoreFreeSetting}
-                          inspect={(p,crit,raid,back,direct)=>inspectFreeSetting(p,gems,direct,crit,raid,back)}
+                          inspect={(p,crit,raid,back)=>inspectFreeSetting(p,gems,crit,raid,back)}
                           activeNames={new Set(cycleSkillCards.map(s => s.name))}
                           apply={p => {
                             restoreSavedCycleRef.current = true;

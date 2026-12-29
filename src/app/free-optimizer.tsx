@@ -24,13 +24,12 @@ const relative = (value: number, base: number) =>
 const billions = (n: number) => (n / 1e8).toFixed(3) + "억";
 type Ranking = Awaited<ReturnType<typeof rankFreeChanges>>;
 
-export function FreeOptimizer({ report,consultOnly,openConsult,starterPreview,profile, base, style, activeNames, score, inspect, apply, limitSwiftness }: {
+export function FreeOptimizer({ report,consultOnly,openConsult,starterPreview,profile, base, style, activeNames, score, inspect, apply }: {
   report:import("./combat-report").ReportControl;
   consultOnly:boolean;
   openConsult:()=>void;
   starterPreview:StarterPreview;
   profile: CharacterProfile;
-  limitSwiftness: boolean;
   base: number | null;
   style: GlavierClassEngraving | null;
   activeNames: Set<string>;
@@ -71,7 +70,7 @@ export function FreeOptimizer({ report,consultOnly,openConsult,starterPreview,pr
     setRunning(false);
     setError("");
     return () => task.current?.abort();
-  }, [profile, base, owned, limitSwiftness, preferences]);
+  }, [profile, base, owned, preferences]);
   async function compare() {
     if (!base || running) return;
     const controller = new AbortController();
@@ -105,8 +104,8 @@ export function FreeOptimizer({ report,consultOnly,openConsult,starterPreview,pr
         activeNames={activeNames}
         inspect={inspect}
         ranking={ranking}
-        constraints={JSON.stringify([books,[...owned],limitSwiftness,base])}
-        candidates={levels => freeChanges(profile,activeNames,style,owned,{...books,...levels})}
+        constraints={JSON.stringify([books,[...owned],base])}
+        candidates={(levels,scope) => freeChanges(profile,activeNames,style,owned,{...books,...levels},scope)}
         apply={preview}
         undo={last?.after === profile ? () => {apply(last.before);setLast(undefined);} : undefined}
       /> : <>
@@ -114,7 +113,7 @@ export function FreeOptimizer({ report,consultOnly,openConsult,starterPreview,pr
         <div>
           <h2>무료 세팅 추천</h2>
           <small>
-            {limitSwiftness ? "222 신속 감소 시 공속·이속 각각 136% 이상 · " : ""}현재 사이클·전투 조건 유지 · 특성 환산 추정 포함 · 트포별 시전 시간과 아덴 수급 미검증
+            현재 사이클·전투 조건 유지 · 특성 환산 추정 포함 · 트포별 시전 시간과 아덴 수급 미검증
           </small>
         </div>
         <button type="button" disabled={!base || running} onClick={compare}>

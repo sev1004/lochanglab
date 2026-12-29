@@ -13,7 +13,6 @@ const dragon = ["적룡포", "맹룡열파", "굉열파", "유성강천"];
 
 export function applyPinnacleBuild(
   current: CharacterProfile, inventory: GemProfile[], code: StarterCode,
-  speedAllowed: (candidate: CharacterProfile) => boolean,
   score?: (candidate: CharacterProfile, gems: GemProfile[]) => { move: number; dps: number } | null,
   mode: FlurryMode = "auto",
   switchingStyle = false,
@@ -176,7 +175,6 @@ export function applyPinnacleBuild(
     for (const change of changes().reverse()) {
       if (change.group !== "특성" || change.from !== from || change.to !== to || change.points! > points - leave) continue;
       const next = change.apply(profile);
-      if (code === "222" && from === "신속" && !speedAllowed(next)) continue;
       profile = next;
       break;
     }

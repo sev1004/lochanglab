@@ -35,7 +35,7 @@ function recent(data: Consultation): Consultation {
 }
 
 function repair(data: Consultation, reason: Failure) {
-  if (reason === "provider" || reason === "network") return data;
+  if (reason === "provider" || reason === "network" || reason === "timeout") return data;
   if (reason === "context_length") {
     if (data.history.length <= 1 && !data.context?.earlier) return;
     return recent(data);
@@ -53,8 +53,7 @@ function repair(data: Consultation, reason: Failure) {
   });
 }
 
-// One recovery allowance and one wall-clock deadline per user question, shared
-// by the optional tool round and the final explanation. Never replay the tool.
+// The planning and explanation calls each get one retry within the shared deadline.
 export function consultTransport(
   host: string,
   signal: AbortSignal,
@@ -66,6 +65,7 @@ export function consultTransport(
   let retried = false;
   let reduced = false;
   async function request(data: Consultation): Promise<unknown> {
+    let attemptedRepair = false;
     let payload = reduced ? recent(data) : data;
     for (;;) {
       signal.throwIfAborted();
@@ -106,10 +106,10 @@ export function consultTransport(
         if (!(e instanceof TypeError)) throw e;
         reason = "network";
       }
-      if (retried || !Number.isFinite(delay) || delay > 5000)
+      if (attemptedRepair || !Number.isFinite(delay) || delay > 5000)
         throw Error(reason);
       const next = repair(payload, reason);
-      const transient = reason === "provider" || reason === "network";
+      const transient = reason === "provider" || reason === "network" || reason === "timeout";
       if (transient) delay = Math.max(delay, 600 + Math.random() * 400);
       if (!next || deadline - Date.now() < 10000 + delay) throw Error(reason);
       status(
@@ -122,8 +122,8 @@ export function consultTransport(
       if (delay > 0) await wait(delay, signal);
       signal.throwIfAborted();
       if (deadline - Date.now() < 10000) throw Error(reason);
-      retried = true;
-      reduced = reason === "context_length";
+      attemptedRepair = retried = true;
+      reduced ||= reason === "context_length";
       payload = next;
     }
   }

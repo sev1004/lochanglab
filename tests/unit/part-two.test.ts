@@ -552,11 +552,11 @@ test("상담은 무공 음식 대신 축복을 적용하고 신속 유지부터 
   };
   const base=read(profile);
   const args={request,profile,question,base,changes,raid:{support:true,meal:true},signal:new AbortController().signal,
-    inspect:(p:typeof profile,_c?:number,r?:{support:boolean;meal:boolean},_b?:number,direct?:boolean)=>{assert.equal(direct,true);return read(p,r);}};
+    inspect:(p:typeof profile,_c?:number,r?:{support:boolean;meal:boolean})=>read(p,r)};
   const result=await foodComparison(args);
   assert.ok("rows" in result);
   assert.deepEqual(result.rows.map(r=>r.label),["5 / 11","4 / 12","3 / 13","2 / 14","1 / 15","0 / 16"]);
-  assert.deepEqual(result.rows.map(r=>r.eligible),[true,true,false,false,false,false]);
+  assert.match(result.answer,/변경안 중 최고 DPS.*0 \/ 16/);
   assert.ok(result.rows.every(r=>r.reading.food==="blessing" && r.reading.attack!<base.attack));
   assert.equal(result.rows[1].reading.attackSpeed.toFixed(2),"140.19");
   assert.equal(result.rows[1].reading.moveSpeed.toFixed(2),"137.19");
@@ -573,7 +573,7 @@ test("상담은 무공 음식 대신 축복을 적용하고 신속 유지부터 
   assert.equal(fixed.rows[0].profile.engravingDetails[0].name,"아드레날린");
   assert.equal(fixed.rows[0].profile.engravingDetails[0].enhanceLevel,1);
   assert.equal(fixed.rows[0].reading.moveSpeed.toFixed(2),"127.47");
-  assert.ok(!fixed.rows[0].eligible);
+  assert.doesNotMatch(fixed.answer,/136%|기준에 미달/);
   assert.equal(foodRequest("질증 대신 아드로 교체할까?"),undefined);
 });
 
@@ -2570,8 +2570,8 @@ test("무료 추천은 신속·치명 간 직접 이동과 유성강천의 게�
   }
 });
 
-test("222 추천은 신속 감소 시 최종 공속·이속 136%를 각각 검사하고 다른 특성은 양방향 비교한다", async () => {
-  const { freeChanges, meets222SpeedFloor } = await import("../../src/domain/combat/free-optimizer.ts");
+test("222 추천은 속도 하한 없이 비교하고 신속과 치명의 직접 교환은 명시한 경우만 허용한다", async () => {
+  const { freeChanges } = await import("../../src/domain/combat/free-optimizer.ts");
   const names = ["기량", "치명", "특화", "신속"];
   const p = mapCharacterResponse({
     ...fixture,
@@ -2581,17 +2581,13 @@ test("222 추천은 신속 감소 시 최종 공속·이속 136%를 각각 검�
   });
   assert.equal(p.arkGrid.shorthand, "222");
   const changes = freeChanges(p, new Set(), "절정", new Set()).filter(c => c.group === "특성");
-  const passes = (q: typeof p, attackSpeedPercent: number, moveSpeedPercent: number) =>
-    meets222SpeedFloor(p, q, { attackSpeedPercent, moveSpeedPercent });
+  const direct=freeChanges(p,new Set(),"절정",new Set(),{},"explicit");
+  assert.equal(changes.some(c=>c.from==="신속" && c.to==="치명"),false);
+  assert.ok(direct.some(c=>c.from==="신속" && c.to==="치명" && c.points===3));
   assert.equal(changes.filter(c => !c.text.includes("신속")).length, 6 * 8);
   assert.ok(changes.some(c => c.text.startsWith("신속 −")));
   for (const c of changes) {
     const q = c.apply(p);
-    const reduced = c.text.startsWith("신속 −");
-    assert.equal(passes(q, 136, 136), true);
-    assert.equal(passes(q, 140, 135.999), !reduced);
-    assert.equal(passes(q, 135.999, 140), !reduced);
-    assert.equal(passes(q, 125, 125), !reduced);
     assert.equal(q.arkPassive.stats!.reduce((n,x) => n + (x.level ?? 0), 0), 32);
   }
 });
@@ -2921,7 +2917,7 @@ test("절정 프리셋은 현재 스킬과 보석을 재배치하고 장비와 �
   const original = structuredClone(p);
   for (const code of ["222","333","113","122"] as const) {
     const edited = pinnaclePreset(p,code)!;
-    const { profile, gems } = applyPinnacleBuild(p,p.gems,code,()=>false)!;
+    const { profile, gems } = applyPinnacleBuild(p,p.gems,code)!;
     assert.deepEqual(profile.skills.find(s=>s.name==="사두룡격")?.tripods.map(t=>t.name),
       [code==="222" ? "화력 조절" : "재빠른 손놀림","그림자 찌르기","약점 포착"]);
     assert.deepEqual(profile.engravingDetails.map(e=>[e.level,e.enhanceLevel]),
@@ -2949,7 +2945,7 @@ test("절정 프리셋은 현재 스킬과 보석을 재배치하고 장비와 �
     assert.equal(profile.equipment,p.equipment);
     assert.equal(profile.raw,p.raw);
     assert.equal(profile.support,p.support);
-    const again = applyPinnacleBuild(profile,gems,code,()=>false)!;
+    const again = applyPinnacleBuild(profile,gems,code)!;
     assert.deepEqual(again.gems,gems);
     assert.deepEqual(again.profile,profile);
     assert.deepEqual(p, original);
@@ -3299,7 +3295,7 @@ test("청맹적 보석 순위는 피해와 가속을 분리하고 극특 이속 
     ...p.gems[0],id:slot+i,slot,skill:"test"+i,level:7+i,
   })));
   for(const code of ["333","113","122"] as const){
-    const result=applyPinnacleBuild(p,inv,code,()=>true)!;
+    const result=applyPinnacleBuild(p,inv,code)!;
     const byLevel=(slot:string)=>result.gems.filter(g=>g.slot===slot).sort((a,b)=>b.level!-a.level!).map(g=>g.skill);
     assert.deepEqual(byLevel("피해"),code==="122"
       ?["적룡포","굉열파","유성강천","사두룡격","맹룡열파","반월섬"]
@@ -3381,7 +3377,7 @@ test("창식이 7스킬 조회본에서 연격으로 바꾸면 질풍참까지 �
   p.skills = mapCharacterResponse({apiVersion:11,skills:
     ["적룡포","굉열파","사두룡격","유성강천","맹룡열파","반월섬","청룡진"]
       .map((Name,i)=>({Name,Level:[14,14,14,14,14,12,10][i]}))}).skills;
-  const result = applyPinnacleBuild(p,p.gems,"222",()=>true)!;
+  const result = applyPinnacleBuild(p,p.gems,"222")!;
   const active=result.profile.skills.filter(s=>result.priority.includes(s.name));
   assert.equal(active.length,8);
   assert.equal(active.find(s=>s.name==="질풍참")?.level,7);
@@ -3392,7 +3388,7 @@ test("창식이 7스킬 조회본에서 연격으로 바꾸면 질풍참까지 �
 test("절제에서 전환하며 생성한 222 코어는 기존 연격 스냅샷으로 취급하지 않는다", async () => {
   const {applyPinnacleBuild} = await import("../../src/domain/combat/pinnacle-apply.ts");
   const p = pinnaclePreset(pinnacleFixture(),"222")!;
-  const result = applyPinnacleBuild(p,p.gems,"222",()=>true,undefined,"auto",true)!;
+  const result = applyPinnacleBuild(p,p.gems,"222",undefined,"auto",true)!;
   assert.ok(!result.preserveRoster);
   assert.deepEqual(result.profile.equipment,p.equipment);
   assert.deepEqual(result.gems.map(g=>g.level),p.gems.map(g=>g.level));
@@ -3410,7 +3406,7 @@ test("절제 조회본에 집중 스킬이 없어도 절정 프리셋의 레벨�
   const before=structuredClone(input);
   for(const code of ["222","333","113","122"] as const) {
     for(const mode of (code==="222"?["auto","basic","four","iron"] as const:["auto"] as const)){
-      const plan=applyPinnacleBuild(input,p.gems,code,()=>true,undefined,mode,true)!;
+      const plan=applyPinnacleBuild(input,p.gems,code,undefined,mode,true)!;
       const active=plan.profile.skills.filter(s=>plan.priority.includes(s.name));
       assert.equal(active.length,plan.priority.length);
       assert.equal(spentPoints(active),code==="222"?(mode==="iron"?432:452):468);
@@ -3429,7 +3425,7 @@ test("절제 조회본에 집중 스킬이 없어도 절정 프리셋의 레벨�
       assert.deepEqual(input,before);
     }
   }
-  const direct=applyPinnacleBuild(input,p.gems,"222",()=>true)!;
+  const direct=applyPinnacleBuild(input,p.gems,"222")!;
   assert.equal(spentPoints(direct.profile.skills.filter(s=>direct.priority.includes(s.name))),452);
 });
 
@@ -3438,7 +3434,7 @@ test("연격 세부 프리셋은 장비와 특성, 보석 수량을 유지하고
   const original = pinnacleFixture();
   const p = pinnaclePreset(original,"222")!;
   for(const mode of ["basic","iron","four"] as const) {
-    const result=applyPinnacleBuild(p,p.gems,"222",()=>true,undefined,mode)!;
+    const result=applyPinnacleBuild(p,p.gems,"222",undefined,mode)!;
     const active=result.profile.skills.filter(s=>result.priority.includes(s.name));
     assert.deepEqual(result.profile.equipment,p.equipment);
     assert.deepEqual(result.profile.arkPassive.stats,p.arkPassive.stats);
