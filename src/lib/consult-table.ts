@@ -58,5 +58,69 @@ export function consultTableAt(lines: string[], start: number): ConsultTable | u
     rows.push([pair[1]+" CPM",pair[2]+" CPM"]);
     end++;
   }
-  if (rows.length >= 2) return {headers:["현재","변경 후"],rows,end};
+  if (rows.length >= 2) return {headers:["현재 CPM","첫 추월 CPM"],rows,end};
+}
+
+type Delta = { text: string; tone: "gain" | "loss" | "same" | "needed" | "neutral" };
+type DpsSource = { current: number; options: number[] };
+
+// Keep parsing and validation of the original answer separate from presentation.
+const clean = (s: string) => s.replace(/\*\*|\s/g, "");
+function quantity(cell: string) {
+  const m = clean(cell).match(/^((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(억|만|%|초|P|CPM|회)?$/i);
+  if (!m) return;
+  const value = Number(m[1].replaceAll(",", ""));
+  if (Number.isFinite(value) && value <= Number.MAX_SAFE_INTEGER)
+    return { value, unit: m[2]?.toUpperCase() ?? "" };
+}
+
+function delta(label: string, from: string, to: string, threshold: boolean, source?: DpsSource): Delta | undefined {
+  const a = quantity(from), b = quantity(to);
+  if (!a || !b || a.unit !== b.unit) return;
+  const name = clean(label);
+  let diff = b.value - a.value;
+  let unit = a.unit;
+  let tone: Delta["tone"] = diff > 0 ? "gain" : "loss";
+  if (threshold) {
+    if (unit && unit !== "CPM") return;
+    unit = " CPM";
+    tone = "needed";
+  } else if (/DPS/i.test(name) && ["억","만",""].includes(unit)) {
+    if (!a.value) return;
+    // Prefer the original calculation over subtracting rounded display numbers.
+    const matches = source && unit === "억" && (source.current / 1e8).toFixed(3) === a.value.toFixed(3)
+      ? source.options.filter(n => (n / 1e8).toFixed(3) === b.value.toFixed(3)) : [];
+    diff = ((source && source.current > 0 && matches.length === 1
+      ? matches[0] / source.current : b.value / a.value) - 1) * 100;
+    unit = "%";
+    tone = diff > 0 ? "gain" : "loss";
+  } else if (unit === "%") {
+    unit = "%p";
+    if (/피해감소율|감소페널티/.test(name)) tone = "neutral";
+  } else if (unit === "초") {
+    if (/쿨타임|재사용|대기시간|사이클|전체구간|모션|시전|소요/.test(name))
+      tone = diff < 0 ? "gain" : "loss";
+    else tone = "neutral";
+  } else if (unit === "P") tone = "neutral";
+  else if (!unit && !/공격력|특화|기량|신속|치명/.test(name)) return;
+  if (!Number.isFinite(diff)) return;
+  if (diff === 0) return { text: "—", tone: "same" };
+  const abs = Math.abs(diff);
+  const digits = unit === "P" || (!unit && Number.isInteger(abs)) ? 0 :
+    abs < 0.005 || Math.abs(abs - Number(abs.toFixed(2))) > 1e-8 && unit !== "%" ? 3 : 2;
+  const value = abs < 0.001 ? "<0.001" : abs.toLocaleString("ko-KR", {
+    minimumFractionDigits: digits, maximumFractionDigits: digits,
+  });
+  return {text: (diff > 0 ? "+" : "−") + value + unit, tone};
+}
+
+export function consultDeltas(headers: string[], rows: string[][], source?: DpsSource) {
+  const h = headers.map(clean);
+  const threshold = h.length === 2 && /^현재CPM$/i.test(h[0]) && /(?:추월|역전|손익분기|필요).*CPM/i.test(h[1]);
+  if (!threshold && !(h.length === 3 && /^(항목|구분|지표)$/.test(h[0]) &&
+    /^(현재|기존|변경전)(세팅)?$/.test(h[1]) && /^변경(후|세팅)?$/.test(h[2]))) return;
+  const cells = rows.map(row => threshold
+    ? delta("", row[0], row[1], true)
+    : delta(row[0], row[1], row[2], false, source));
+  if (cells.some(Boolean)) return {header: threshold ? "추가 필요" : "증감", cells};
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { siteName, siteNameKo, siteUrl } from "../lib/site";
+import { ImportPrevious } from "./import-previous";
 import { ORIGINAL_REFERENCE } from "./setting-types";
 import { loadAttackSettings, saveAttackSettings } from "@/lib/attack-settings";
 import { attackFoods, isAttackFood } from "@/domain/combat/part-two-attack";
@@ -3720,6 +3721,7 @@ export default function Home() {
           >
             로스트아크 Open API 키 발급 가이드 ↗
           </a>
+          <ImportPrevious />
         </section>
       ) : null}
       {menu === "simulation" ? (
@@ -4577,6 +4579,7 @@ export default function Home() {
               <p>캐릭터명을 검색해 절정·절제 세팅을 불러오세요. 특성, 각인, 보석과 아크그리드를 바꾸며 예상 DPS를 비교할 수 있어요.</p>
               <p>사이클 분석에서 스킬 순서와 백어택 비율을 조정하거나, AI 상담에서 연격·창식이·적기 프리셋을 비교해 보세요.</p>
               {restoringProfile && <p role="status">저장한 세팅을 불러오는 중…</p>}
+              {!restoringProfile && <ImportPrevious />}
             </section>
           )}
         </>

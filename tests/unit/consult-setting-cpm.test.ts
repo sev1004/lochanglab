@@ -21,6 +21,17 @@ import { adviceBuild, chainSpeedConcern, consultChanges, massIntent, optimizeBoo
 import { statedCpm } from "../../src/domain/combat/consult-setting-question.ts";
 import { settingCpmNote } from "../../src/domain/combat/consult-setting-cpm.ts";
 import { parseSession } from "../../src/lib/consult-session.ts";
+import { effectiveAttackSpeedChanged } from "../../src/domain/combat/consult-speed.ts";
+
+test("연격 자동 손익분기점은 상담 공속의 상한 적용 후 변동에만 붙인다",()=>{
+  assert.equal(effectiveAttackSpeedChanged(139.17,139.17),false);
+  assert.equal(effectiveAttackSpeedChanged(139.17001,139.17),false);
+  assert.equal(effectiveAttackSpeedChanged(140,140.63),false);
+  assert.equal(effectiveAttackSpeedChanged(142,151),false);
+  assert.equal(effectiveAttackSpeedChanged(139.17,140.63),true);
+  assert.equal(effectiveAttackSpeedChanged(140.63,130.63),true);
+  assert.equal(effectiveAttackSpeedChanged(NaN,139),false);
+});
 
 const profile = mapCharacterResponse({
   apiVersion: 11,

@@ -10,6 +10,7 @@ export type Env = {
 
 const UPSTREAM = "https://developer-lostark.game.onstove.com";
 const ALLOWED_ORIGINS = new Set([
+  "https://loafit.pages.dev",
   "https://lochanglab.pages.dev",
   "http://localhost:3000",
 ]);

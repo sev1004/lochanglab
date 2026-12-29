@@ -1,6 +1,6 @@
 import {bookLevels, compareOpportunity, followup, type ComparisonTopic} from "../domain/combat/consult-opportunity";
 import {adviceBuild, currentBuild, buildShortlist, chainSpeedConcern, consultChanges, massIntent, optimizeBookSlots} from "../domain/combat/consult-build";
-import {consultTableAt} from "../lib/consult-table";
+import {consultDeltas, consultTableAt} from "../lib/consult-table";
 import {secondsOnly} from "../lib/consult-time";
 import {CombatReport,type ReportControl} from "./combat-report";
 import {reportLines} from "../lib/combat-report";
@@ -23,7 +23,7 @@ import { fixedSlotQuestion, settingCpmQuestion, statedCpm, type SettingCpmTopic 
 import { checkedSlotComparison, compareSettingCpm, cpmProfile, settingBasis, settingCpmNote } from "../domain/combat/consult-setting-cpm";
 import { describeBasis } from "../domain/combat/consult-raid-cpm";
 import { cpmQuestion, onlyCpmQuestion, wantsCpmCheck } from "../domain/combat/consult-cpm";
-import { raidSpeedPolicy } from "../domain/combat/consult-speed";
+import { effectiveAttackSpeedChanged, raidSpeedPolicy } from "../domain/combat/consult-speed";
 import { simulationCandidate } from "../domain/combat/consult-simulation";
 import { describeTurn, historyLimit, questionLimit, parseSession, sessionKey, summarize, secretText, type RecordTurn } from "../lib/consult-session";
 import { fitConsultation, simulatedRequest } from "../lib/consult-request";
@@ -490,9 +490,9 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
       const swapCards=list.filter(c=>swaps.some(p=>p.changes[0].text===c.label));
       const original=chain?report.sampleSettingCpm?.(profile,raid):undefined;
       const stated=chain?requestedRate:undefined;
-      const cpmBasis=original && settingBasis(original,stated);
-      const cpmNoteFor=async (plan:Plan)=>{
+      const cpmNoteFor=async (plan:Plan,attackSpeed:number)=>{
         if(!original || !plan.changes.length || !plan.changes.every(c=>c.group==="특성" || c.group==="각인"))return;
+        if(!effectiveAttackSpeedChanged(base.attackSpeed,attackSpeed))return;
         const run=report.sampleSettingCpm?.(plan.profile,raid);
         if(!run)return;
         // A scenario with changed support/crit/back assumptions must not borrow the normal comparison.
@@ -503,11 +503,14 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
       if(original){
         for(const card of list.slice(0,speedConcern?6:3)){
           if(card.plan && (card.kind || swapCards.includes(card) || books || direct.includes(card.plan) || speedConcern))
-            card.cpmNote=await cpmNoteFor(card.plan);
+            card.cpmNote=await cpmNoteFor(card.plan,card.stats.attackSpeed);
         }
       }
+      const cpmContext=(cards:Card[])=>original && cards.some(c=>c.cpmNote)
+        ? ["적룡포 실전 비교 기준 · "+describeBasis(settingBasis(original,stated))] : [];
       const measured=practiceComparison(base,report.build,report.data);
       const candidateNotes=[
+        ...cpmContext(list),
         ...(speedConcern?["공속과 실전 CPM 하락 우려다. 고정 CPM 수치는 조건부 비교다. 실제 하락량을 단정하거나 무조건 교체를 권하지 않는다."+
           (!concernedPlans.length?" 요청한 변경 자체의 유효한 비교안은 없다. 다른 후보를 요청안의 결과로 말하지 않는다.":"")]:[]),
         ...(books?[books.note]:[]),
@@ -534,7 +537,6 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
         ]:[]),
         ...(benchmark?[benchmark.context,...(benchmark.budget?[benchmark.budget]:[])]:[]),
         ...(/백|청룡진|실전|손실|놓치|전분|사이클|옆|운용|딜각|빗나/.test(text)?practiceHints(base):[]),
-        ...(cpmBasis?["적룡포 실전 비교 기준 · "+describeBasis(cpmBasis)]:[]),
         ...(report.current!=null?[(original?.manual?"직접 설정한 계산기 목표 ":"계산기 이론 목표 ")+report.current+" CPM · 횟수 처리 후 적룡포 "+(report.effective==null?"계산 불가":report.effective+" CPM")+" · current와 options의 공통 조건이며 실전 기록이 아님"]:[]),
         ...(note?[note]:[]),
         ...(report.data?.build===report.build?reportLines(report.data):[]),
@@ -580,13 +582,13 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
             const impact=skillImpact(base,data);
             const motion=motionDelta(base.attackSpeed,data.attackSpeed);
             const plan={profile:changed,changes:steps,dps:data.dps};
-            const cpmNote=previewOnly ? undefined : await cpmNoteFor(plan);
+            const cpmNote=previewOnly ? undefined : await cpmNoteFor(plan,data.attackSpeed);
             reports.push("계산 도구 결과 c"+toolCards.length+" · "+label+(impact?" · 주요 스킬 DPS 증감 "+impact:"")+
               (motion?" · 공속만 비교 · "+motion:"")+(cpmNote?" · 적룡포 "+cpmNote:""));
             toolCards.push({label,stats:metrics(data),previewOnly,impact,cpmNote,kind:"직접 계산 "+(toolCards.length+1),plan});
           }
           list.splice(0,list.length,...toolCards);
-          req=simulatedRequest(req,list.map((c,i)=>({...c.stats,id:"c"+i,change:c.label})),reports.map(redact));
+          req=simulatedRequest(req,list.map((c,i)=>({...c.stats,id:"c"+i,change:c.label})),[...cpmContext(list),...reports].map(redact));
           if(!validConsultation(req))throw Error("input");
           status("실제 계산 결과를 바탕으로 GPT가 차이를 설명하고 있어요…");
           result=await transport.request(req);
@@ -643,7 +645,7 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
         ].join("\n") : "";
         const report=rankedTools.length
           ? "**직접 계산 결과**\n"+rankedTools.map(c=>"- "+c.label+" · "+dps(c.stats.dps)).join("\n")+
-            (swaps.length && !toolCards.length && rankedTools.some(c=>c.stats.attackSpeed!==req.current.attackSpeed) ? "\n모션 변화는 별도 환산했어요. 실전 이득은 변경 후에도 사용 횟수와 적중률을 유지할 수 있는지에 달려요." : "")+
+            (swaps.length && !toolCards.length && rankedTools.some(c=>effectiveAttackSpeedChanged(req.current.attackSpeed,c.stats.attackSpeed)) ? "\n모션 변화는 별도 환산했어요. 실전 이득은 변경 후에도 사용 횟수와 적중률을 유지할 수 있는지에 달려요." : "")+
             (rankedTools.length===2?"\n두 조건의 DPS 차이는 "+dps(rankedTools[0].stats.dps-rankedTools[1].stats.dps)+"입니다.":"")+"\n"+detail
           : "";
         const warning=speedConcern
@@ -886,7 +888,10 @@ function emphasis(text:string) {
   );
 }
 
-function AnswerTable({headers,rows}:{headers:string[];rows:string[][]}) {
+function AnswerTable({headers,rows,turn}:{headers:string[];rows:string[][];turn:Turn}) {
+  const deltas=consultDeltas(headers,rows,{
+    current:turn.current.dps,options:turn.cards.map(c=>c.stats.dps),
+  });
   return (
     <div className="consult-table-wrap" role="region" aria-label={headers.join(" · ")} tabIndex={0}>
       <table className="consult-table">
@@ -895,17 +900,33 @@ function AnswerTable({headers,rows}:{headers:string[];rows:string[][]}) {
             {headers.map((cell,i)=>(
               <th scope="col" key={i}>{emphasis(cell)}</th>
             ))}
+            {deltas && <th scope="col" className="consult-delta-col">{deltas.header}</th>}
           </tr>
         </thead>
         <tbody>
-          {rows.map(([label,...values],i)=>(
-            <tr key={i}>
-              <th scope="row">{emphasis(label)}</th>
-              {values.map((cell,j)=>(
-                <td key={j}>{emphasis(cell)}</td>
-              ))}
-            </tr>
-          ))}
+          {rows.map(([label,...values],i)=>{
+            const change=deltas?.cells[i];
+            return (
+              <tr key={i}>
+                <th scope="row">{emphasis(label)}</th>
+                {values.map((cell,j)=>(
+                  <td key={j} data-tone={j===values.length-1 ? change?.tone : undefined}>
+                    {emphasis(cell)}
+                    {change && j===values.length-1 && (
+                      <span className="consult-delta-inline" aria-label={deltas?.header}>
+                        {change.text}
+                      </span>
+                    )}
+                  </td>
+                ))}
+                {deltas && (
+                  <td className="consult-delta-col" data-tone={change?.tone}>
+                    {change?.text}
+                  </td>
+                )}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -921,7 +942,7 @@ function ConsultAnswer({turn}:{turn:Turn}) {
     if(!line) continue;
     const table=consultTableAt(lines,i);
     if(table){
-      nodes.push(<AnswerTable key={i} headers={table.headers} rows={table.rows} />);
+      nodes.push(<AnswerTable key={i} headers={table.headers} rows={table.rows} turn={turn} />);
       compared ||= table.headers.length>=3;
       i=table.end-1;
       continue;
@@ -957,7 +978,7 @@ function ConsultAnswer({turn}:{turn:Turn}) {
     if(rows.length>1)nodes.push(
       <section className="consult-metrics" key="calculated">
         <h3>{turn.cards[0].label}</h3>
-        <AnswerTable headers={["항목","현재","변경 후"]} rows={rows} />
+        <AnswerTable headers={["항목","현재","변경 후"]} rows={rows} turn={turn} />
       </section>
     );
   }
