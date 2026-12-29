@@ -938,6 +938,7 @@ function StatHint({ label, value, lines, direction, skillStats, comparisonText }
 type PresetCode = typeof combatPresets[number]["code"];
 
 import { flurryLabels, type FlurryMode } from "../domain/combat/flurry-cycle";
+import { presetNames } from "../lib/consult-preset";
 import { presetTradeoffs } from "../data/pinnacle-suggestions";
 export function PinnaclePicker({profile, starter, applied, chooseStarter, compare}: {
   compare: () => void;
@@ -964,10 +965,10 @@ export function PinnaclePicker({profile, starter, applied, chooseStarter, compar
         </button>
       </header>
       <div className="preset-actions">
-        {combatPresets.map(({code,label}) => (
+        {combatPresets.map(({code,label,grid}) => (
           <button type="button" key={code} aria-pressed={starter === code}
             disabled={!canStart} onClick={() => chooseStarter(code)}>
-            {label} <span>{code}</span>
+            {label} <span>{grid}</span>
           </button>
         ))}
       </div>
@@ -998,10 +999,10 @@ export function PinnaclePicker({profile, starter, applied, chooseStarter, compar
             <button type="button" aria-label="추천 구성 닫기" onClick={() => dialog.current?.close()}>×</button>
           </header>
           <div className="preset-actions">
-            {combatPresets.map(({code,label}) => (
+            {combatPresets.map(({code,label,grid}) => (
               <button type="button" key={code} aria-pressed={preview === code}
                 onClick={() => setPreview(code)}>
-                {label} <span>{code}</span>
+                {label} <span>{grid}</span>
               </button>
             ))}
           </div>
@@ -1031,7 +1032,7 @@ export function PinnaclePicker({profile, starter, applied, chooseStarter, compar
           {applied && preview === starter && <p className="preset-report">{applied.report}</p>}
           <button type="button" className="preset-confirm" disabled={!canStart}
             onClick={() => { chooseStarter(preview, preview === "222" ? mode : undefined); dialog.current?.close(); }}>
-            {preview} 프리셋 적용
+            {presetNames[preview]} 프리셋 적용
           </button>
         </article>
       </dialog>

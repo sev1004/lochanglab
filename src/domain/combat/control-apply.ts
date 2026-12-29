@@ -1,12 +1,13 @@
 import type { CharacterProfile } from "../character/character-mapper.ts";
 import { mapArkPassive, type GemProfile } from "../character/character-systems-parser.ts";
-import { gridSlots, setGridCore } from "./part-two-grid.ts";
+import { controlPresets, presetCores, type ControlCode } from "./part-two-grid.ts";
 import { changeCombatStyle } from "./part-two-style.ts";
 import { replaceEngraving, setEngravingStage } from "./part-two-loadout.ts";
 import { changePoints } from "./upgrade-options.ts";
 
-// Shared 232 reference. Only the build choices are part of the template.
-const roster: Record<string, [number, ...string[]]> = {
+// Only the build choices are part of the shared templates.
+type Roster = Record<string, [number, ...string[]]>;
+const base: Roster = {
   연환섬: [14, "환영섬", "최후의 판단", "광휘의 창"],
   열공참: [14, "약점 포착", "환영참", "초극회전"],
   선풍참혼: [14, "빠른 준비", "협력 강화", "강화된 뇌진탕"],
@@ -18,18 +19,53 @@ const roster: Record<string, [number, ...string[]]> = {
   맹룡난무: [1, "강인한 타격"],
   연가비기: [1],
 };
+const rosters: Record<ControlCode, Roster> = {
+  "232": base,
+  "절제333": {
+    ...base,
+    이연격: [14, "화염 베기", "최후의 판단", "속성 강타"],
+    열공참: [1],
+    선풍참혼: [14, "빠른 준비", "광휘의 창", "강화된 뇌진탕"],
+    철량추: [7, "탁월한 기동성", "뇌진탕"],
+    맹룡열파: [14, "빠른 준비", "추가 베기", "각성"],
+    공의연무: [14, "마력 조절", "완벽한 착지", "신속한 대응"],
+    청룡출수: [1],
+  },
+  "112": { ...base, 철량추: [7, "탁월한 기동성", "뇌진탕"] },
+  "절제222": {
+    ...base,
+    열공참: [14, "약점 포착", "환영참", "단극회전"],
+    철량추: [7, "화력 조절", "뇌진탕"],
+    맹룡난무: [1, "최후의 판단"],
+  },
+};
 const allocation = { 치명: 15, 신속: 13, 기량: 4, 특화: 0 };
 const books = ["아드레날린", "예리한 둔기", "기습의 대가", "돌격대장", "원한"];
-const targets = {
+const commonGems = {
   피해: ["반월섬", "연환섬", "열공참", "선풍참혼", "맹룡열파", "청룡출수"],
   가속: ["연환섬", "열공참", "선풍참혼", "반월섬", "맹룡열파"],
 };
+const gemPlans = {
+  "232": commonGems,
+  "절제333": {
+    피해: ["반월섬", "이연격", "연환섬", "선풍참혼", "맹룡열파", "공의연무"],
+    가속: ["이연격", "연환섬", "선풍참혼", "반월섬", "공의연무"],
+  },
+  "112": commonGems,
+  "절제222": {
+    피해: commonGems.피해,
+    가속: ["연환섬", "선풍참혼", "반월섬", "맹룡열파", "청룡출수"],
+  },
+};
 
-export function applyControlBuild(current: CharacterProfile, inventory: GemProfile[]) {
-  if (gridSlots(current.arkGrid).slice(0, 3).some(c => !c?.grade || c.point == null)) return null;
-  // The style switch selects the 2nd sun and star while retaining slot investments.
-  let profile = setGridCore(changeCombatStyle(current, "절제"), 1, { name: "연환 타격" });
-  if (profile.arkGrid.shorthand !== "232") return null;
+export function applyControlBuild(current: CharacterProfile, inventory: GemProfile[], code: ControlCode = "232") {
+  const grid = controlPresets.find(p => p.code === code)?.grid;
+  if (!grid) return null;
+  const prepared = presetCores(changeCombatStyle(current, "절제"), "절제", grid);
+  if (!prepared || prepared.arkGrid.shorthand !== grid) return null;
+  let profile = prepared;
+  const roster = rosters[code];
+  const targets = gemPlans[code];
   const notes: string[] = [];
   const priority = Object.keys(roster);
   if (priority.some(name => !profile.skills.some(s => s.name === name))) return null;

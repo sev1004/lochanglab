@@ -1,5 +1,5 @@
 import { consultCellDelta, consultDeltas, consultTableAt } from "../../src/lib/consult-table.ts";
-import { requestedPreset } from "../../src/lib/consult-preset.ts";
+import { controlPresetContext, requestedPreset } from "../../src/lib/consult-preset.ts";
 import { motionChanges, flurryRows, flurryIndex, gaugeReferenceRow } from "../../src/data/flurry-gauge.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -606,6 +606,30 @@ test("연격 최적화 응답의 실제 후보·스킬 증감·속도 목표를 
 });
 
 test("상담에서 명시적으로 요청한 프리셋만 미리본다", () => {
+  for(const q of ["절제 222로 변경해줘","222 맹난최판 출수작열 절제 프리셋 적용해줘"]){
+    assert.deepEqual(requestedPreset(q,"절정"),{code:"절제222",mode:"auto"});
+  }
+  assert.deepEqual(requestedPreset("222로 바꿔줘","절제"),{code:"절제222",mode:"auto"});
+  assert.deepEqual(requestedPreset("연격 222로 바꿔줘","절제"),{code:"222",mode:"auto"});
+  assert.deepEqual(requestedPreset("112 절제 적용해줘"),{code:"112",mode:"auto"});
+  for(const q of ["절제 333으로 바꿔줘","333 절제 프리셋 적용해줘","절제 333으로 바꾸고 싶어"]){
+    assert.deepEqual(requestedPreset(q,"절정"),{code:"절제333",mode:"auto"});
+  }
+  assert.deepEqual(requestedPreset("333으로 바꿔줘","절제"),{code:"절제333",mode:"auto"});
+  assert.deepEqual(requestedPreset("창식이 333으로 바꿔줘","절제"),{code:"333",mode:"auto"});
+  assert.deepEqual(requestedPreset("333으로 바꿔줘","절정"),{code:"333",mode:"auto"});
+  assert.equal(requestedPreset("절제 333과 창식이 333 비교해줘"),undefined);
+  assert.deepEqual(controlPresetContext("창식이 333으로 바꿔줘","절제","333"),[]);
+  const [control333]=controlPresetContext("절제 333 설명해줘","절정");
+  assert.match(control333,/절제 333.*맹룡오격.*연환 타격.*연격 난무/);
+  assert.match(control333,/123초/);
+  assert.equal(requestedPreset("절제 222랑 112 비교해줘"),undefined);
+  assert.deepEqual(controlPresetContext("세팅 점검","절정","222"),[]);
+  const refs=controlPresetContext("절제 222랑 112 비교해줘","절제","232");
+  assert.equal(refs.length,2);
+  assert.ok(refs.some(s=>s.includes("청룡출수 작열")));
+  assert.ok(refs.some(s=>s.includes("탁월한 기동성")));
+  assert.ok(refs.every(s=>s.length<=350));
   for (const text of ["창식이에서 연격셋팅 해줘", "절제인데 연격으로 바꿔줘", "연격 222로 변경", "연격 세팅 해줄 수 있어?"]) {
     assert.deepEqual(requestedPreset(text), {code:"222",mode:"auto"});
   }
