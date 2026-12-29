@@ -145,7 +145,7 @@ export function hasteEstimate(
   if (!base && fast) return fast * 1.1;
 }
 
-// Consultation only. Attack speed affects the scalable part of a motion,
+// Display and consultation only. Attack speed affects the scalable part of a motion,
 // never cooldowns, measured CPM, hit counts or the calculator's timeline.
 export function motionSpeed(speed: number) {
   return Number.isFinite(speed) && speed >= 100
@@ -181,12 +181,15 @@ export function motionSample(setup: MotionSetup, name: string) {
     .filter((_, i) => skill.level >= [4, 7, 10][i])
     .map((t) => clean(t.name));
   if (tags.some((t) => ["연환타격", "최후의판단"].includes(t))) return;
+  // 맹룡열파 tier 1 changes crit or cooldown only. Keep this proxy out of measured totals.
+  const equivalent = name === "맹룡열파" && tags[0] === "급소타격";
+  const motionTags = equivalent ? ["빠른준비", ...tags.slice(1)] : tags;
   const matches = frameRows.filter(
     ([, n, condition]) =>
       n === name &&
       (condition === "기본"
         ? skill.level < 4
-        : condition.split(" · ").every((t) => tags.includes(clean(t)))),
+        : condition.split(" · ").every((t) => motionTags.includes(clean(t)))),
   );
   if (matches.length !== 1) return;
   const row = matches[0];
@@ -197,6 +200,7 @@ export function motionSample(setup: MotionSetup, name: string) {
   const at130 = gem ? fast130 : base130;
   const at140 = gem ? fast140 : base140;
   const frames = speed === 140 ? at140 : speed === 130 ? at130 : undefined;
+  if (frames && equivalent) return { measured: undefined, estimate: frames };
   if (frames)
     return {
       measured: { frames, row: row[0], accelerated: !!gem },

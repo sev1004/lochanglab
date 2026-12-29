@@ -93,7 +93,6 @@ export function createRotation(rules: Rules, countMode = false) {
     used = false,
     charges = 0,
     weaknessUntil = 0;
-  let switched = rules.switchSeconds == null ? -Infinity : -rules.switchSeconds;
   const ready = new Map<string, number>();
   return (
     name: string,
@@ -106,7 +105,6 @@ export function createRotation(rules: Rules, countMode = false) {
     const next = tags?.focus ? "focus" : tags?.flurry ? "flurry" : stance;
     if (stance && next !== stance) {
       used = false;
-      switched = time;
     }
     stance = next;
     const active = x && (countMode || !used) && rules.yeonga && rules.gauge;
@@ -148,10 +146,7 @@ export function createRotation(rules: Rules, countMode = false) {
       );
     const delay = Math.max(0, (ready.get(name) ?? 0) - time);
     ready.set(name, time + delay + cooldown);
-    const critDelta = !countMode && rules.conversion
-      ? ((time - switched < 10 ? 4 : 0) - rules.conversionCrit) / 100
-      : 0;
-    return { active, fate, weakness, critDelta, delay, trigger, windowMultiplier };
+    return { active, fate, weakness, delay, trigger, windowMultiplier };
   };
 }
 export type Cast = ReturnType<ReturnType<typeof createRotation>>;

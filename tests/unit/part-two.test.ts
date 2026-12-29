@@ -326,7 +326,7 @@ test("v11 learned styles apply common and stance damage once across all hit scen
           },
           skill: { name, level: 14 },
         }).scenarios;
-      const baseline = hit(calculatePartTwo(withStyles(), []));
+      const baseline = hit({ ...calculatePartTwo(withStyles(), []), crit: stats.crit });
       hit(stats).forEach((scenario, i) => {
         assert.ok(
           Math.abs(scenario.averageDamage / baseline[i].averageDamage - ratio) <
@@ -338,18 +338,27 @@ test("v11 learned styles apply common and stance damage once across all hit scen
   }
 });
 
-test("v11 switch crit is timed and total overrides do not double count styles", () => {
-  const p = withStyles("전환 난무", "강력한 찌르기");
-  assert.equal(calculatePartTwo(withStyles(), [], false, 2).crit, 0);
-  assert.equal(calculatePartTwo(p, []).crit, 0);
-  for (const seconds of [-1, 0, 9.99, 10]) {
-    assert.equal(
-      calculatePartTwo(p, [], false, seconds).crit,
-      seconds >= 0 && seconds < 10 ? 4 : 0,
-    );
+test("v11 learned switch crit stays active across turns and total overrides win", () => {
+  const p = withStyles("전환 난무", "전환난무", "강력한 찌르기");
+  assert.equal(calculatePartTwo(withStyles(), []).crit, 0);
+  assert.equal(calculatePartTwo(p, []).crit, 4);
+  const fixture = bossFixture();
+  const c = calculatePartTwo(fixture, fixture.gems);
+  assert.equal(c.crit.toFixed(2), "6.72");
+  for (const counts of [true, false]) {
+    const cast = createRotation(c.combatRules, counts);
+    const tp = ["파괴하는 창"];
+    for (const t of [0, 12, 40]) {
+      if (t === 12) cast("반월섬", false, [], 11, 0);
+      const hit = v11Hit("적룡포", tp, fixture, 14, cast("적룡포", false, tp, t, 0), c);
+      assert.equal(hit.scenarios[0].rawCriticalRate.toFixed(4), "0.0672");
+    }
   }
+  p.stats.push(["치명타 적중률", "6.72%"]);
+  assert.equal(calculatePartTwo(p, []).crit, 6.72);
+  p.stats.pop();
   p.partTwo = { crit: 6.72, outgoing: 12.36 };
-  const total = calculatePartTwo(p, [], false, 5);
+  const total = calculatePartTwo(p, []);
   assert.equal(total.crit, 6.72);
   assert.ok(Math.abs(total.enemyMultiplier - 1.06 ** 2) < 1e-10);
   assert.equal(total.skillModifiers.focusSkillDamageMultiplier, 1.06);
@@ -828,7 +837,6 @@ function bossFixture() {
     baseAttack: 1082707,
     attackCore20: true,
     species: 7.17,
-    switchSeconds: 0,
     moveSpeed: 124.91,
   };
   return p;

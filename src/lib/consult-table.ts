@@ -82,6 +82,10 @@ export function consultCellDelta(header: string, cell: string) {
   const n = clean(value).replace("−", "-");
   if (n === "—" || n === "-" || /^0(?:\.0+)?%$/.test(n))
     return { text: value, suffix, tone: "same" };
+  if (key === "증감" && /^[+-]\d+(?:\.\d+)?초$/.test(n)) {
+    const seconds = Number(n.slice(0, -1));
+    return { text: value, suffix, tone: seconds === 0 ? "same" : seconds < 0 ? "gain" : "loss" };
+  }
   if (!/^[+-]\d+(?:\.\d+)?%$/.test(n)) return;
   const change = Number(n.slice(0, -1)) * (duration ? -1 : 1);
   return { text: value, suffix, tone: change === 0 ? "same" : change > 0 ? "gain" : "loss" };

@@ -91,7 +91,7 @@ function durationChange(ratio: number) {
   );
 }
 
-function durationAt(setup: MotionSetup, skill: string, speed: number) {
+export function durationAt(setup: MotionSetup, skill: string, speed: number) {
   const sample = motionSample({ ...setup, attackSpeed: speed }, skill);
   const frames = sample?.measured?.frames ?? sample?.estimate;
   if (frames)

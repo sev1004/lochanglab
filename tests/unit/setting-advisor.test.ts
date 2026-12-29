@@ -1091,7 +1091,7 @@ test("연격 루메루스 4난무 영상은 기본 프리셋과 구분하고 회
 });
 
 test("모션 표본은 실제 공속·트포·가속을 모두 확인하고 청룡진에 가속을 다시 곱하지 않는다",async()=>{
-  const {matchFrames,frameRows}=await import("../../src/data/cycle-frames.ts");
+  const {matchFrames,frameRows,motionSample}=await import("../../src/data/cycle-frames.ts");
   const skills=[
     {name:"청룡진",level:10,tripods:[{name:"약점 공략"},{name:"집중 공략"},{name:"빠른 준비"}]},
     {name:"맹룡열파",level:10,tripods:[{name:"빠른 준비"},{name:"우회 베기"},{name:"각성"}]},
@@ -1102,6 +1102,10 @@ test("모션 표본은 실제 공속·트포·가속을 모두 확인하고 청�
   assert.deepEqual(skills.map(s=>matchFrames(setup,s.name)?.frames),[36,52,36]);
   assert.deepEqual(skills.map(s=>matchFrames({...setup,attackSpeed:130},s.name)?.frames),[undefined,56,40]);
   assert.deepEqual(skills.map(s=>matchFrames({...setup,gems:[]},s.name)?.frames),[undefined,58,41]);
+  const critVariant = {...setup,skills:[{...skills[1],tripods:[{name:"급소 타격"},...skills[1].tripods.slice(1)]}]};
+  assert.equal(matchFrames(critVariant,"맹룡열파"),undefined);
+  assert.equal(motionSample(critVariant,"맹룡열파")?.estimate,52);
+  assert.equal(motionSample({...critVariant, gems:[]},"맹룡열파")?.estimate,58);
   assert.equal(matchFrames({...setup,attackSpeed:139.9},"맹룡열파"),undefined);
   assert.equal(matchFrames({...setup,gems:[{skill:"청룡진",level:9}]},"청룡진"),undefined);
   assert.equal(matchFrames({...setup,skills:skills.map(s=>({...s,level:7}))},"반월섬"),undefined);
@@ -1621,6 +1625,8 @@ test("요리 비교표는 기존 증감 열만 강조하고 일반 능력치와 
   assert.equal(consultCellDelta("공속","+3%"),undefined);
   assert.equal(consultCellDelta("DPS","66.118억"),undefined);
   assert.equal(consultCellDelta("증감","미확인"),undefined);
+  assert.equal(consultCellDelta("증감","+0.034초")?.tone,"loss");
+  assert.equal(consultCellDelta("증감","−0.034초")?.tone,"gain");
 });
 
 test("CPM 표는 DPS 증감과 모션 단축을 구분하고 목표 CPM은 기본색으로 둔다",()=>{
@@ -1665,7 +1671,10 @@ test("두 특성 대안은 원본에서 독립적으로 계산하고 자동 추�
     const [swift,prowess,crit]=points(v);
     const speed=swift===5?138.91:133.75;
     return {attackSpeed:speed,moveSpeed:speed,dps:(100+prowess*2+crit)*1e8,seconds:42,crit,critDamage:270,skills:[],grid:"222",
-      motion:{attackSpeed:speed,gems:[],cycle:{seconds:42,paired:true,dragonCount:6,entries:[
+      motion:{attackSpeed:speed,gems:[],skills:[
+        {name:"반월섬",level:10,tripods:[{name:"강풍 베기"}]},
+      ],cycle:{seconds:42,paired:true,dragonCount:6,entries:[
+        {skillName:"반월섬",section:"repeat-flurry"},
         {skillName:"적룡필살",section:"encounter"},{skillName:"적룡필살",section:"repeat-focus"},{skillName:"유성강천",section:"repeat-focus"},
       ]}}};
   };
@@ -1678,6 +1687,11 @@ test("두 특성 대안은 원본에서 독립적으로 계산하고 자동 추�
   assert.match(result.answer,/5\.50 CPM/);
   assert.match(result.answer,/6\.00 CPM/);
   assert.match(result.answer,/유성강천 미확인/);
+  assert.match(result.answer,/스킬 시전 시간/);
+  assert.match(result.answer,/공속 138\.91% \| 공속 133\.75% \| 증감/);
+  assert.match(result.answer,/반월섬 \| 약 0\.689초 \| 약 0\.715초 \| \+0\.027초/);
+  assert.match(result.answer,/반복 1 확인분/);
+  assert.doesNotMatch(result.answer,/반복 1 합계/);
   assert.doesNotMatch(result.answer,/적룡필살 미확인|6\.31초|목표 충족|트포/);
   const partial=await compareStatOptions({...request,points:6},q,p,read(p),read,{meal:true,support:true},undefined,new AbortController().signal);
   assert.ok(!partial.complete && !partial.choices.length);
