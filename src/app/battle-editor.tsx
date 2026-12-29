@@ -58,7 +58,7 @@ import {
 } from "@/domain/character/avatar-settings";
 import { mapAvatars } from "@/domain/character/character-systems-parser";
 import { pinnacleSuggestions } from "@/data/pinnacle-suggestions";
-import { gridSlots, gridGems, gridGem, pinnaclePresets } from "@/domain/combat/part-two-grid";
+import { gridSlots, gridGems, gridGem, combatPresets } from "@/domain/combat/part-two-grid";
 import { GridEditor } from "./grid-editor";
 type Common = ReturnType<typeof calculatePartTwo>;
 type Editor = {
@@ -935,7 +935,7 @@ function StatHint({ label, value, lines, direction, skillStats, comparisonText }
   );
 }
 
-type PresetCode = typeof pinnaclePresets[number]["code"];
+type PresetCode = typeof combatPresets[number]["code"];
 
 import { flurryLabels, type FlurryMode } from "../domain/combat/flurry-cycle";
 import { presetTradeoffs } from "../data/pinnacle-suggestions";
@@ -953,18 +953,18 @@ export function PinnaclePicker({profile, starter, applied, chooseStarter, compar
   const suggested = pinnacleSuggestions[preview];
   const [mode,setMode] = useState<FlurryMode>("auto");
   return (
-    <section className="pinnacle-start" aria-label="절정 프리셋">
+    <section className="pinnacle-start" aria-label="전투 프리셋">
       <header>
-        <strong>절정 프리셋</strong>
+        <strong>전투 프리셋</strong>
         <button type="button" aria-haspopup="dialog" onClick={() => {
-          setPreview(pinnaclePresets.find(x => x.code === starter)?.code ?? "222");
+          setPreview(combatPresets.find(x => x.code === starter)?.code ?? "222");
           dialog.current?.showModal();
         }}>
           추천 구성 보기
         </button>
       </header>
       <div className="preset-actions">
-        {pinnaclePresets.map(({code,label}) => (
+        {combatPresets.map(({code,label}) => (
           <button type="button" key={code} aria-pressed={starter === code}
             disabled={!canStart} onClick={() => chooseStarter(code)}>
             {label} <span>{code}</span>
@@ -994,11 +994,11 @@ export function PinnaclePicker({profile, starter, applied, chooseStarter, compar
         onClick={e => { if (e.target === e.currentTarget) dialog.current?.close(); }}>
         <article>
           <header>
-            <strong id={title}>절정 추천 구성</strong>
+            <strong id={title}>전투 추천 구성</strong>
             <button type="button" aria-label="추천 구성 닫기" onClick={() => dialog.current?.close()}>×</button>
           </header>
           <div className="preset-actions">
-            {pinnaclePresets.map(({code,label}) => (
+            {combatPresets.map(({code,label}) => (
               <button type="button" key={code} aria-pressed={preview === code}
                 onClick={() => setPreview(code)}>
                 {label} <span>{code}</span>
@@ -1015,7 +1015,7 @@ export function PinnaclePicker({profile, starter, applied, chooseStarter, compar
               </select>
             </label>
           )}
-          <dl data-ui-width-group="절정 추천 구성">
+          <dl data-ui-width-group="전투 추천 구성">
             {[
               ["스킬",preview === "222" ? flurryLabels[mode] : suggested.skills],["트포",suggested.tripods],["특성",suggested.stats],
               ["보석",suggested.gems],["각인",suggested.engravings],

@@ -1,5 +1,5 @@
 import {bookLevels, compareOpportunity, followup, type ComparisonTopic} from "../domain/combat/consult-opportunity";
-import {adviceBuild, currentBuild, buildShortlist, chainSpeedConcern, consultChanges, massIntent, optimizeBookSlots} from "../domain/combat/consult-build";
+import {adviceBuild, currentBuild, buildShortlist, chainSpeedConcern, consultChanges, massIntent, optimizeBookSlots, setupCheckQuestion} from "../domain/combat/consult-build";
 import {consultCellDelta, consultDeltas, consultTableAt} from "../lib/consult-table";
 import {secondsOnly} from "../lib/consult-time";
 import {CombatReport,type ReportControl} from "./combat-report";
@@ -77,7 +77,7 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
     report.draft.question=value;
     setQuestion(value);
   }
-  const [starter,offer]=useState<{title:string;preview:ReturnType<StarterPreview>;source:CharacterProfile}>();
+  const [starter,offer]=useState<{title:string;target:"절정"|"절제";preview:ReturnType<StarterPreview>;source:CharacterProfile}>();
   const starterBox=useRef<HTMLDivElement>(null);
   useEffect(()=>{if(starter)starterBox.current?.scrollIntoView({block:"center"});},[starter]);
   const [turns,update] = useState<Turn[]>([]);
@@ -182,7 +182,8 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
       // planner edit cannot encode that split. Keep the question for the explanation.
       const split=statOptions(text);
       const transferScope=/신속/.test(text) && /치명(?!타)/.test(text) ? "explicit" : undefined;
-      if(!split && shortcut===undefined && host && style){
+      const explicitPreset=requestedPreset(prompt);
+      if(!split && shortcut===undefined && explicitPreset?.code!=="232" && host && style){
         status("질문과 앞선 대화를 읽고 필요한 계산을 확인하고 있어요…");
         const seed=inspect(profile);
         if(seed?.dps){
@@ -213,10 +214,10 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
       const preset=analysis?.preset ? {
         code:analysis.preset.slice(0,3) as StarterCode,
         mode:(analysis.preset.split("-")[1]??"auto") as FlurryMode,
-      }:local?requestedPreset(prompt):undefined;
+      }:local?explicitPreset:undefined;
       if(!split && preset && !consumables){
         const {code,mode}=preset;
-        offer({title:presetNames[code]+(mode==="auto"?"":" · "+flurryLabels[mode]),
+        offer({title:presetNames[code]+(mode==="auto"?"":" · "+flurryLabels[mode]),target:code==="232"?"절제":"절정",
           preview:starterPreview(code,mode),source:profile});
         edit("");
         return;
@@ -834,6 +835,9 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
         </button>
       )}
       <div className="consult-samples">
+        <button type="button" disabled={!!busy} onClick={()=>void ask(setupCheckQuestion)}>
+          세팅 점검
+        </button>
         <button type="button" disabled={!!busy} onClick={()=>void ask(practiceQuestion)}>
           실전 손실 진단
         </button>
@@ -866,7 +870,7 @@ export function GlavierConsult({report,initialPlan,starterPreview,bookPreference
           <strong>{starter.title} · 적용 미리보기</strong>
           {"error" in starter.preview ? <p>{starter.preview.error}</p> : (
             <>
-              <span>{style==="절제"?"절제 → 절정 · ":""}장비 유지 · 보유 보석 {starter.preview.gems}개 배치</span>
+              <span>{style && style!==starter.target ? style+" → "+starter.target+" · " : ""}장비 유지 · 보유 보석 {starter.preview.gems}개 배치</span>
               <span>{starter.preview.skills}</span>
               {starter.preview.notes.map(note=><small key={note}>{note}</small>)}
               <button type="button" onClick={starter.preview.apply}>{starter.title} 적용</button>
