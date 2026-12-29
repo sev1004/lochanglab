@@ -1,6 +1,15 @@
 // A follow-up changes only the buffs the user names. Without a prior comparison,
 // the ordinary raid assumption is missing support speed and a basic meal.
 export type RaidSpeedPolicy = { support: boolean; meal: boolean };
+
+// Compare the same raid-adjusted values the advisor sees (three decimal places).
+// An explicit CPM scenario or a comparison across presets has its own calculation.
+export function effectiveAttackSpeedChanged(before: number, after: number) {
+  const capped = (speed: number) => Math.min(140, speed).toFixed(3);
+  return Number.isFinite(before) && Number.isFinite(after) && before > 0 && after > 0 &&
+    capped(before) !== capped(after);
+}
+
 export function raidSpeedPolicy(
   question: string,
   prior?: RaidSpeedPolicy,

@@ -17,6 +17,21 @@
   color: var(--accent);
   border-bottom: calc(2 * var(--ui-px)) solid var(--accent);
 }
+.previous-settings {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid #34445d;
+}
+.previous-settings button {
+  border: 1px solid #537197;
+  background: #192b43;
+  color: #c5e3ff;
+  font-size: 16px;
+  padding: 10px 16px;
+  border-radius: 8px;
+}
+.previous-settings > p { margin-top: 8px; font-size: 15px; color: #b8cce6; line-height: 1.55; }
+.previous-settings [role=status] { color: #ffda8f; }
 .workspace,
 .lookup-bar,
 .empty-start {

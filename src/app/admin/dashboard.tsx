@@ -1,5 +1,5 @@
 "use client";
-import {siteName} from "../../lib/site";
+import {legacyOrigin,siteName,siteUrl} from "../../lib/site";
 
 import {useEffect,useRef,useState} from "react";
 import {phases,comboKinds,buildKinds,type BuildRow,type Phase} from "../../lib/build-usage";
@@ -27,7 +27,7 @@ export default function Dashboard(){
   const [mobile,enableMobile]=useState(false);
   const [device,setDevice]=useState<Device|null>(null);
   useEffect(()=>{
-    if(location.origin!=="https://lochanglab.pages.dev")return;
+    if(![new URL(siteUrl).origin,legacyOrigin].includes(location.origin))return;
     enableMobile(true);
     try{
       const saved=JSON.parse(localStorage.getItem(storageKey)??"null");

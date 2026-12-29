@@ -1,4 +1,4 @@
-import { consultTableAt } from "../../src/lib/consult-table.ts";
+import { consultDeltas, consultTableAt } from "../../src/lib/consult-table.ts";
 import { requestedPreset } from "../../src/lib/consult-preset.ts";
 import { motionChanges, flurryRows, flurryIndex, gaugeReferenceRow } from "../../src/data/flurry-gauge.ts";
 import assert from "node:assert/strict";
@@ -545,7 +545,7 @@ test("KST usage counts daily browsers, successful actions and archives only tota
   const rows=await (await read("test")).json();
   assert.deepEqual(rows,[{day:data.day,visitors:2,returningUsers:1,searches:1,chats:2,chatUsers:1,seconds:32,p222:1,p333:1,p113:1,p122:1}]);
   const mobile=(action:string,token="",code="")=>usageRoute(new Request("https://host/internal/usage?action="+action,{
-    method:action?"POST":"GET",headers:{Origin:"https://lochanglab.pages.dev",Authorization:"Bearer "+token,"X-Pair-Code":code}
+    method:action?"POST":"GET",headers:{Origin:"https://loafit.pages.dev",Authorization:"Bearer "+token,"X-Pair-Code":code}
   }),env,true);
   const {token,code}=await (await mobile("pair")).json();
   assert.equal((await mobile("",token)).status,425);
@@ -1569,6 +1569,34 @@ test("상담 비교표는 열 개수와 구분 행을 확인하고 일반 문장
   assert.equal(consultTableAt(["현재 | 변경","조건 | 설명","1 | 2"],0),undefined);
   assert.equal(consultTableAt(["현재 | 변경","--- | ---","1 | 2","3 | 4 | 5"],0),undefined);
   assert.equal(consultTableAt(["현재 | 변경","--- | ---"],0),undefined);
+});
+test("상담 비교표는 DPS 상대 변화와 %p 차이를 구분하고 시간 단축을 이득으로 표시한다",()=>{
+  const headers=["항목","현재","변경 후"];
+  const rows=[
+    ["DPS","26.937억","**26.246억**"],["치명타 적중률","21.14%","1.14%"],
+    ["공이속","139.17%","139.17%"],["사이클 시간","43.83초","41.72초"],
+    ["쿨타임","8초","9초"],["신속","3P","5P"],["공격 속도","120%","130%"],
+    ["각인","아드","마효증"],["치적","10%","5P"],
+  ];
+  assert.deepEqual(consultDeltas(headers,rows),{header:"증감",cells:[
+    {text:"−2.57%",tone:"loss"},{text:"−20.00%p",tone:"loss"},
+    {text:"—",tone:"same"},{text:"−2.11초",tone:"gain"},
+    {text:"+1.00초",tone:"loss"},{text:"+2P",tone:"neutral"},{text:"+10.00%p",tone:"gain"},
+    undefined,undefined,
+  ]});
+  assert.equal(consultDeltas(headers,[["DPS","0억","1억"]]),undefined);
+  assert.equal(consultDeltas(["항목","A안","B안"],rows),undefined);
+  assert.equal(consultDeltas([...headers,"증감"],rows),undefined);
+  assert.equal(consultDeltas(headers,[["DPS","1.000억","1.100억"]],{
+    current:100000000,options:[110040000],
+  })?.cells[0]?.text,"+10.04%");
+});
+test("CPM 추월 기준에는 추가 필요량을 표시하고 일반 수치표에는 증감을 추가하지 않는다",()=>{
+  const rows=[["5.50","5.67"],["6.00","6.17"]];
+  assert.deepEqual(consultDeltas(["현재 CPM","마효증 첫 추월 CPM"],rows),{
+    header:"추가 필요",cells:[{text:"+0.17 CPM",tone:"needed"},{text:"+0.17 CPM",tone:"needed"}],
+  });
+  assert.equal(consultDeltas(["현재 CPM","관측 CPM"],rows),undefined);
 });
 test("이전 상담에서 동일한 지표의 쌍을 이동량 추정 없이 표로 읽는다",()=>{
   const lines=[

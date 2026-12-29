@@ -12,7 +12,7 @@ export function trackBuild(phase:Phase,id:string,build:Build|null){
 }
 export function startUsage(){
   const endpoint=process.env.NEXT_PUBLIC_SETTING_ADVISOR_URL;
-  if(!endpoint || !["lochanglab.pages.dev","sev1004.github.io"].includes(location.hostname)
+  if(!endpoint || !["loafit.pages.dev","lochanglab.pages.dev","sev1004.github.io"].includes(location.hostname)
       || navigator.doNotTrack==="1" || (navigator as Navigator & {globalPrivacyControl?:boolean}).globalPrivacyControl) return;
   const sender = async (phase:Phase,id:string,build:Build)=>{
     try{

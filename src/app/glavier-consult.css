@@ -96,9 +96,20 @@
 .consult-table tbody tr { border-top: 1px solid #2a3b53; }
 .consult-table tbody tr:nth-child(even) { background: #162235; }
 .consult-table tbody tr:hover { background: #20334a; }
-.consult .consult-table tr > :last-child { background: #27615c30; color: #83f0da; font-weight: 700; }
+.consult-table td[data-tone] { font-weight: 700; }
+.consult-table td[data-tone="gain"] { color: #83f0da; }
+.consult-table td[data-tone="loss"] { color: #ff9d95; }
+.consult-table td[data-tone="same"] { color: #b1bed2; font-weight: 500; }
+.consult-table td[data-tone="needed"] { color: #ffda8f; }
+.consult-table td[data-tone="neutral"] { color: #c6d9ef; }
+.consult-table .consult-delta-col { background: #91b5e00a; }
+.consult-delta-inline { display: none; }
 .consult .consult-table strong { color: inherit; }
 @container (max-width: 520px) {
+  .consult-table .consult-delta-col { display: none; }
+  .consult-table .consult-delta-inline { display: block; }
+  .consult .consult-table thead th { white-space: normal; }
+  .consult .consult-table tr > :first-child { overflow-wrap: anywhere; }
   .consult .consult-table { font-size: 15px; }
   .consult .consult-table :is(th,td) { padding: 9px 7px; }
 }

@@ -155,7 +155,7 @@ export async function usageRoute(req:Request,env:UsageEnv,report:boolean){
       return store.fetch(new Request("https://internal/"+action,{method:"POST",headers:{code}}));
     }
     if(admin && req.method==="GET")return store.fetch(new Request("https://internal/report"+query));
-    if(req.headers.get("Origin")!=="https://lochanglab.pages.dev")return fail(403);
+    if(!["https://loafit.pages.dev","https://lochanglab.pages.dev"].includes(req.headers.get("Origin")??""))return fail(403);
     const pair=post && action==="pair";
     const token=pair?"mobile."+crypto.randomUUID()+crypto.randomUUID():auth?.match(/^Bearer (mobile\.[a-f0-9-]{72})$/)?.[1];
     if(!token)return fail(403);

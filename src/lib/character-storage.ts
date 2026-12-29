@@ -6,6 +6,46 @@ const DATABASE_VERSION = 2;
 const CHARACTER_STORE = "characters";
 const LATEST_KEY = SIMULATOR_PREFIX + "latest-character";
 
+// Read the old origin without opening an upgrade transaction on legacy profiles.
+type TransferItem = {id:string};
+const transferable = (item:TransferItem) => /^(?:v16|draft|plans):.+/.test(item?.id);
+export function existingProfiles():Promise<TransferItem[]> {
+  return new Promise((resolve,reject)=>{
+    const open=indexedDB.open(DATABASE_NAME);
+    open.onupgradeneeded=()=>{open.transaction?.abort();resolve([]);};
+    open.onerror=()=>reject(open.error);
+    open.onsuccess=()=>{
+      const db=open.result;
+      try {
+        if(db.version!==DATABASE_VERSION || !db.objectStoreNames.contains(CHARACTER_STORE))return resolve([]);
+        const read=db.transaction(CHARACTER_STORE).objectStore(CHARACTER_STORE).getAll();
+        read.onsuccess=()=>resolve(read.result.filter(transferable));
+        read.onerror=()=>reject(read.error);
+      } finally {db.close();}
+    };
+  });
+}
+
+export async function importMissingProfiles(items:TransferItem[]) {
+  if(!items.length)return 0;
+  const db=await openDatabase();
+  try {
+    return await new Promise<number>((resolve,reject)=>{
+      const tx=db.transaction(CHARACTER_STORE,"readwrite");
+      const store=tx.objectStore(CHARACTER_STORE);
+      let count=0;
+      for(const item of items.filter(transferable)){
+        const lookup=store.getKey(item.id);
+        lookup.onsuccess=()=>{
+          if(lookup.result===undefined){store.add(item);count++;}
+        };
+      }
+      tx.oncomplete=()=>resolve(count);
+      tx.onabort=()=>reject(tx.error);
+    });
+  } finally {db.close();}
+}
+
 export type StoredCharacter = {
   id: string;
   source: CharacterProfile;
