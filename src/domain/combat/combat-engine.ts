@@ -774,7 +774,7 @@ export function calculateSingleSkillDamage(
         : 1)
     : 1;
   const rawSkillCriticalRate =
-    input.base.criticalRate + (input.cast?.critDelta ?? 0) +
+    input.base.criticalRate +
     sumBucket(appliedSkillEffects, "criticalRate") +
     arkGridOrder.criticalRateBonus;
   combat.stages.criticalRate = Math.min(1, Math.max(0, rawSkillCriticalRate));

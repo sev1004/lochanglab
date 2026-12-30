@@ -9,6 +9,22 @@ const haste = "가속 적룡포·맹룡열파·굉열파·유성강천·청룡�
 const redDragon = "적룡포 231 (반응 속도·파괴하는 창·약점 포착)";
 const meteor = "유성강천 332 (약점 포착·화력 조절·지면 폭발)";
 
+const control = {
+  skills: "연환섬·열공참·선풍참혼·반월섬·맹룡열파·청룡출수 Lv.14, 일섬각 Lv.8, 철량추 Lv.7, 맹룡난무·연가비기 Lv.1",
+  tripods: "반월섬 강풍 베기 · 맹룡열파 우회 베기 · 맹룡난무 강인한 타격",
+  stats: "치명 15P · 신속 13P · 기량 4P · 특화 0P",
+  gems: "반월섬에 가장 높은 피해 보석 · 주력기 6종 피해, 청룡출수를 제외한 5종 가속",
+  engravings: "아드레날린 · 예리한 둔기 · 기습의 대가 · 돌격대장 · 원한",
+};
+export const controlCores = {
+  "절제333": "맹룡오격 · 연환 타격 · 연격 난무",
+  "232": "연가일섬 · 연환 타격 · 환영",
+  "112": "질풍연격 · 맹룡의 기운 · 환영",
+  "절제222": "연가일섬 · 비기승화 · 환영",
+};
+const controlNote = "보유 코어 등급과 포인트, 각인서 단계와 슬롯 강화, 보석 종류와 레벨을 유지합니다.";
+const countNote = "123초 횟수 기준입니다. 실제 스킬 사용 횟수는 사이클 분석에서 조정하세요.";
+
 export const pinnacleSuggestions: Record<
   string,
   {
@@ -20,6 +36,25 @@ export const pinnacleSuggestions: Record<
     note: string;
   }
 > = {
+  "232": { ...control, note: controlCores["232"] + ". " + controlNote },
+  "112": {
+    ...control,
+    tripods: control.tripods + " · 철량추 탁월한 기동성",
+    note: controlCores["112"] + ". " + controlNote,
+  },
+  "절제333": {
+    ...control,
+    skills: "이연격·연환섬·선풍참혼·반월섬·맹룡열파·공의연무 Lv.14, 일섬각 Lv.8, 철량추 Lv.7, 열공참·청룡출수·맹룡난무·연가비기 Lv.1",
+    tripods: "이연격 속성 강타 · 선풍참혼 광휘의 창 · 맹룡열파 추가 베기 · 공의연무 신속한 대응",
+    gems: "반월섬에 가장 높은 피해 보석 · 주력기 6종 피해, 맹룡열파를 제외한 5종 가속",
+    note: controlCores["절제333"] + ". " + controlNote,
+  },
+  "절제222": {
+    ...control,
+    tripods: "맹룡난무 최후의 판단 · 열공참 단극회전 · 철량추 화력 조절 · 맹룡열파 우회 베기 · 반월섬 강풍 베기",
+    gems: "청룡출수 작열 · 열공참을 제외한 5종 가속, 주력기 6종 피해 · 반월섬에 가장 높은 피해 보석",
+    note: controlCores["절제222"] + ". " + controlNote,
+  },
   "222": {
     skills: "반월섬·청룡진과 선풍참혼·질풍참을 교대로 사용",
     tripods: redDragon + " · " + meteor,
@@ -38,6 +73,10 @@ export const pinnacleSuggestions: Record<
 };
 
 export const presetTradeoffs = {
+  "232": ["연가비기로 표식을 유지하며 난무 스킬을 사용합니다.", countNote],
+  "112": ["질풍연격 · 맹룡의 기운 · 환영과 철량추 탁월한 기동성을 사용합니다.", countNote],
+  "절제222": ["맹룡난무 최후의 판단과 청룡출수 작열을 사용합니다.", countNote],
+  "절제333": ["이연격과 공의연무에 피해·가속 보석을 사용합니다.", countNote],
   "222": ["난무 두 묶음을 번갈아 쓰며 적룡포 사용 횟수를 높입니다.", "설정 CPM을 유지하지 못하면 예상 DPS가 내려갑니다."],
   "333": ["청맹적 순서로 맹룡열파와 적룡포에 높은 레벨의 피해 보석을 배정합니다.", "맹룡 회도 14P의 추가 피해는 우회 베기가 필요합니다."],
   "113": ["적룡의 기운으로 운명 발동 뒤 한 번은 백어택 위치 부담을 줄입니다.", "맹룡열파에 피해 보석을 우선 배정하며 강제 백어택은 다음 타격까지 이어지지 않습니다."],

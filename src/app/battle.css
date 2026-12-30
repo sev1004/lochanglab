@@ -1850,8 +1850,9 @@ body:has(.simulator-shell[data-battle]) {
 [data-battle] .pinnacle-start header button,[data-battle] .preset-feedback button {
   background:none; border:0; color:#a4caff; font-size:13px; padding:3px 0;
 }
-.preset-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:7px}
+.preset-actions {display:flex;flex-wrap:wrap;gap:6px;margin-top:7px;--preset-width:calc(50% - 3px)}
 [data-battle] .preset-actions button {
+  flex:1 0 var(--preset-width);justify-content:center;text-align:center;
   min-width:0; padding:7px 2px; font-size:14px; font-weight:600;
   color:#e4ecfb; background:#222838; border:1px solid #3a4356; border-radius:8px;
 }
@@ -1910,13 +1911,13 @@ body:has(.simulator-shell[data-battle]) {
 [data-battle] .rail .build-hints .preset-report {color:#8de7ca}
 [data-battle] .build-hints .preset-confirm {width:100%;margin-top:8px;padding:10px;background:#ffcf87;border:0;color:#251b10;font-weight:700}
 @media(min-width:500px) {
-  .build-hints .preset-actions {grid-template-columns:repeat(4,minmax(0,1fr))}
+  .build-hints .preset-actions {--preset-width:calc(25% - 4.5px)}
 }
 @media(max-width:900px) {
   [data-battle] .simulation-workspace .rail {gap:5px;background:var(--bg,#11141d)}
   [data-battle] .rail .dps-card {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;padding:8px 12px;border-radius:14px 14px 0 0}
   [data-battle] .rail .pinnacle-start {padding:5px 12px 8px;border-radius:0 0 10px 10px}
-  .pinnacle-start > .preset-actions {grid-template-columns:repeat(4,minmax(0,1fr));margin-top:3px;gap:4px}
+  .pinnacle-start > .preset-actions {--preset-width:calc(25% - 3px);margin-top:3px;gap:4px}
   [data-battle] .pinnacle-start > .preset-actions button {font-size:12px;padding:6px 0}
   [data-battle] .pinnacle-start > .preset-actions button span {font-size:12px}
 }

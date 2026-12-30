@@ -24,6 +24,31 @@
   font-size: 14px;
   line-height: 1.45;
 }
+.cycle-cast-times {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.cycle-cast-times h3 { margin: 0; font-size: 16px; }
+.cycle-cast-times p { color: var(--sub); margin: 8px 0; }
+.cycle-cast-times dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+.cycle-cast-times dl > div {
+  background: var(--box);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.cycle-cast-times dd {
+  margin: 4px 0 0;
+  color: #9ed7ff;
+  font-size: 18px;
+  font-weight: 700;
+}
+.cycle-cast-times small { display: block; font-size: 13px; color: var(--muted); }
 [data-battle] .cycle-totals {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

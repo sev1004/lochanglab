@@ -1,7 +1,11 @@
-import { usageRoute, type UsageEnv } from "./usage.ts";
+import { groundTransfer, isAnalysisResult } from "../../src/lib/consult-analysis.ts";
+import { modelInput } from "../../src/lib/consult-focus.ts";
+import { failureCode, type Attempt } from "../../src/lib/consult-health.ts";
+import { usageRoute, recordAttempt, recordCost, type UsageEnv } from "./usage.ts";
+import { measureCost } from "../../src/lib/consult-cost.ts";
 export { UsageStats } from "./usage.ts";
-import { ADVISOR_MODEL, CONSULT_BYTES, validScenarios, consultPayload, validConsultation, normalizeReply } from "../../src/lib/glavier-consult.ts";
-import { flurryRows, gaugeReferenceRow, motionChanges } from "../../src/data/flurry-gauge.ts";
+import { ADVISOR_MODEL, CONSULT_BYTES, validScenarios, planningPayload, consultPayload, validConsultation, checkReply } from "../../src/lib/glavier-consult.ts";
+import { flurryRows, gaugeReferenceRow, motionChanges, motionReference } from "../../src/data/flurry-gauge.ts";
 import {
   validRequest, validAdvice, questions, cautions, evidence, type AdviceRequest,
 } from "../../src/lib/setting-advisor.ts";
@@ -56,7 +60,7 @@ const instructions = [
   "reasons는 한두 문장 배열이다. 한 문장당 한글과 띄어쓰기, 마침표, 쉼표만 쓰고 숫자, 기호, 순위, 링크, 마크다운은 쓰지 않는다. 각 문장 백 자 이하.",
   "dps는 기대 DPS, crit는 치적, critDamage는 치피, seconds는 주기, skillDelta는 해당 스킬의 기존 대비 DPS 차이다.",
   "noSupport는 서포터 해제시, noStacks는 아드레날린 중첩 제거시 재계산한 DPS다. null이면 해당 조건을 언급하지 않는다.",
-  "flurry의 seconds는 참고표 기준 일 회 모션 시간이다. gain이 있으면 절제 보너스를 제거하고 특화를 반영한 일 회 게이지 회복 퍼센트다. 게이지 비교는 일 회 수급량만 사용한다. 초당 수급이나 반복 사용 횟수로 환산하지 않는다.",
+  "flurry의 seconds는 참고표 기준 일 회 모션 시간이다. condition은 참고표 측정 조건이다. 현재 세팅의 프레임이나 실전 시간 차이로 환산하지 않는다. gain이 있으면 절제 보너스를 제거하고 특화를 반영한 일 회 게이지 회복 퍼센트다. 게이지 비교는 일 회 수급량만 사용한다. 초당 수급이나 반복 사용 횟수로 환산하지 않는다.",
   "motionDeltaMs가 있으면 추천 이유에 반영한다. 양수는 긴 모션 탓에 이동하는 보스에게 전타를 맞히기 어려워 비추천할 조건을, 음수는 간결한 모션으로 적중과 후속 행동이 쉬워지는 장점을 설명한다. 시간 차이는 화면에 별도 표시된다.",
   "맹룡열파의 추가 베기, 우회 베기, 정교한 베기는 입력 시점부터 같은 쿨타임이 돈다. 모션 차이로 쿨타임, 사용 횟수, 사이클 주기, DPS, 순위가 변한다고 해석하지 않는다. 표에 없는 조건과 게이지 충족 여부를 추측하지 않는다.",
   "모든 각인 교체는 기존 슬롯 강화 레벨을 유지한다. 슬롯 수나 강화 단계가 변했다는 서술은 금지한다. skillDelta는 점유율이 아닌 절대 피해 변화다.",
@@ -68,10 +72,11 @@ function withGauge({ gauge, ...plan }: AdviceRequest["current"], before: number[
   if (!gauge) return plan;
   const changes = motionChanges(before, gauge.rows);
   const flurry = gauge.rows.map(i => {
-    const [skill, tripods, , seconds] = flurryRows[i];
+    const [skill, tripods] = flurryRows[i];
+    const {seconds,condition}=motionReference(i);
     const motionDeltaMs = changes.find(m => m.skill === skill)?.deltaMs;
     const gain = gauge.bonus == null ? undefined : +gaugeReferenceRow(i, gauge.bonus).gain.toFixed(4);
-    return {skill, tripods, seconds, gain, motionDeltaMs};
+    return {skill, tripods, seconds:+seconds.toFixed(3), condition, gain, motionDeltaMs};
   });
   return {...plan, flurry};
 }
@@ -81,7 +86,8 @@ function payload(request: AdviceRequest) {
   return {
     model: ADVISOR_MODEL,
     store: false,
-    max_output_tokens: 8192,
+    max_output_tokens: 4096,
+    reasoning: {effort:"low"},
     instructions,
     input: JSON.stringify({ ...request, current: withGauge(request.current), plans: request.plans.map(p => withGauge(p, request.current.gauge?.rows)), label: questions[request.question] }),
     text: { format: {
@@ -100,7 +106,8 @@ function payload(request: AdviceRequest) {
   };
 }
 
-export async function handle(request: Request, env: Env, call: typeof fetch = fetch) {
+type Lifetime = {waitUntil(task:Promise<void>):void};
+export async function handle(request: Request, env: Env, call: typeof fetch = fetch, ctx?:Lifetime) {
   const route=new URL(request.url).pathname;
   if(route==="/internal/usage"){
     const source=request.headers.get("Origin");
@@ -122,7 +129,8 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
       const result=await counter.fetch(new Request("https://internal/status",{headers:{limit:env.DAILY_REQUEST_LIMIT??"0"}}));
       if(result.ok)budget=await result.json();
     }
-    return Response.json({rows:await response.json(),budget,now:Date.now()},{headers});
+    const report=await response.json() as {rows:unknown[];consult:unknown[]} | unknown[];
+    return Response.json({...(Array.isArray(report)?{rows:report}:report),budget,now:Date.now()},{headers});
   }
   const origin = request.headers.get("origin");
   if (!origin || !env.ALLOWED_ORIGINS?.split(",").map(x=>x.trim()).includes(origin))
@@ -131,7 +139,20 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
     "Access-Control-Allow-Origin":origin, "Vary":"Origin", "Cache-Control":"no-store",
     "Access-Control-Allow-Headers":"Content-Type", "Access-Control-Allow-Methods":"POST, GET, OPTIONS",
   };
-  const fail = (status:number, error:string) => Response.json({error},{status,headers});
+  function record(event:Attempt){
+    if(ctx && env.USAGE && route==="/v1/glavier-consult" && request.method==="POST"){
+      ctx.waitUntil(recordAttempt(env,event).catch(()=>{console.warn("consult counter unavailable");}));
+    }
+  }
+  function fail(status:number,error:string,retryAfter?:string|null){
+    record(failureCode(error,status));
+    const response=Response.json({error},{status,headers});
+    if(retryAfter && retryAfter.length<64){
+      response.headers.set("Retry-After",retryAfter);
+      response.headers.set("Access-Control-Expose-Headers","Retry-After");
+    }
+    return response;
+  }
   const path = new URL(request.url).pathname;
   const shared = path.match(/^\/v1\/settings(?:\/([a-f0-9]{32}))?$/);
   if (shared) {
@@ -190,9 +211,11 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
     }
     data = JSON.parse(body + decoder.decode());
   } catch { return fail(400,"input"); }
-  const body = chat ? validConsultation(data) && consultPayload(data) : validRequest(data) && payload(data);
+  const body = chat ? validConsultation(data) && (data.planning ? planningPayload(data) : consultPayload(data)) : validRequest(data) && payload(data);
   if (!body) return fail(400,"input");
   const signal = AbortSignal.timeout(120000);
+  let sent=false;
+  let usage:unknown;
   try {
     const key = request.headers.get("cf-connecting-ip") ?? "local";
     if (!(await env.PER_CLIENT.limit({key})).success || !(await env.TOTAL.limit({key:"all"})).success)
@@ -203,44 +226,73 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
       const allowed=await budget.fetch(new Request("https://internal/reserve",{headers:{limit:env.DAILY_REQUEST_LIMIT}}));
       if (!allowed.ok) return fail(allowed.status===429?429:503,"limit");
     }
+    sent=true;
     const response = await call("https://api.openai.com/v1/responses", {
       method:"POST", redirect:"manual", signal,
       headers:{Authorization:"Bearer "+env.OPENAI_API_KEY, "Content-Type":"application/json"},
       body:JSON.stringify(body),
     });
     if (!response.ok) {
-      if (response.status === 429) {
-        const info = await response.json() as {error?:{code?:string}};
-        return fail(429, info.error?.code === "insufficient_quota" ? "quota" : "limit");
+      if (response.status === 429 || response.status === 400) {
+        const info = await response.json().catch(()=>null) as {error?:{code?:string}} | null;
+        const code = info?.error?.code;
+        if(response.status===429)return fail(429,code==="insufficient_quota"?"quota":"limit");
+        if(chat && code==="context_length_exceeded")return fail(502,"context_length");
       }
-      return fail(502, response.status === 401 ? "auth" : "provider_"+response.status);
+      return fail(502, response.status === 401 ? "auth" : "provider_"+response.status,
+        chat && response.status>=500 ? response.headers.get("Retry-After") : null);
     }
     const result = await response.json() as {
+      usage?: unknown;
       status: string;
       incomplete_details?: {reason?:string};
       output: Array<{type:string; name?:string;arguments?:string; content?: Array<{type:string;text?:string}>}>;
     };
+    usage=result.usage;
+    if(chat && (result.incomplete_details?.reason==="content_filter" ||
+      result.output?.some(message=>message.content?.some(part=>part.type==="refusal")))){
+      return fail(502,"refusal");
+    }
     if (chat && result.status==="incomplete") {
       return fail(502,result.incomplete_details?.reason==="max_output_tokens"?"output_limit":"incomplete");
     }
-    const tool=result.output?.find(item=>item.type==="function_call");
+    const tools=result.output?.filter(item=>item.type==="function_call") ?? [];
+    const tool=tools[0];
     if(chat && tool){
-      if(result.status!=="completed" || tool.name!=="simulate_dps" || !validConsultation(data) || !data.catalog)
+      if(result.status!=="completed" || tools.length!==1 || !validConsultation(data) || !data.catalog)
         return fail(502,"invalid");
       const args:unknown=JSON.parse(tool.arguments??"");
-      if(!validScenarios(args,data.catalog.length)) return fail(502,"invalid");
+      const plan={analysis:args};
+      if(data.planning && tool.name==="request_analysis" && isAnalysisResult(plan)){
+        record("simulation");
+        return Response.json({analysis:groundTransfer(plan.analysis,data.question)},{headers});
+      }
+      if(tool.name!=="simulate_dps" || !validScenarios(args,data.catalog.length)) return fail(502,"invalid");
+      const offered=new Set(modelInput(data).catalog?.map(c=>c.index));
+      if(args.scenarios.some(s=>s.indices.some(index=>!offered.has(index))))return fail(502,"invalid");
+      record("simulation");
       return Response.json(args,{headers});
     }
+    if(chat && validConsultation(data) && data.planning) return fail(502,"invalid");
     const part = result.output?.find(x => x.type === "message")?.content?.find(x=>x.type === "output_text");
     if (result.status !== "completed" || !part?.text) return fail(502,"invalid");
     const advice: unknown = JSON.parse(part.text);
     if(chat && validConsultation(data)){
-      const reply=normalizeReply(advice,data);
-      return reply ? Response.json(reply,{headers}) : fail(502,"invalid");
+      const checked=checkReply(advice,data);
+      if(!checked.reply)return fail(502,data.context ? checked.error : "invalid");
+      record("reply");
+      return Response.json(checked.reply,{headers});
     }
     const accepted = !chat && validRequest(data) && validAdvice(advice,data);
     return accepted ? Response.json(advice,{headers}) : fail(502,"invalid");
   } catch (err) {
-    return fail(signal.aborted ? 504 : 502, signal.aborted ? "timeout" : err instanceof SyntaxError ? "invalid" : "network"); }
+    return fail(signal.aborted ? 504 : 502, signal.aborted ? "timeout" : err instanceof SyntaxError ? "invalid" : "network");
+  } finally {
+    if(sent && ctx && env.USAGE){
+      const step=new URL(request.url).searchParams.get("step") ?? (chat && validConsultation(data) && data.context?.retry ? "retry" : null);
+      const cost=measureCost(body.model,usage,step);
+      ctx.waitUntil(recordCost(env,cost).catch(()=>console.warn("consult cost counter unavailable")));
+    }
+  }
 }
-export default { fetch: (request: Request, env: Env) => handle(request, env) };
+export default { fetch: (request: Request, env: Env, ctx:Lifetime) => handle(request, env, fetch, ctx) };

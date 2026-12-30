@@ -3,20 +3,26 @@ import "./globals.css";
 import "./ui-layout.css";
 import "./skill-cards.css";
 
+import { siteDescription,siteName,siteTitle,siteUrl } from "../lib/site";
+
 export const metadata: Metadata = {
-  title: "로아 창술사 DPS 시뮬레이터",
-  description: "로스트아크 창술사 세팅과 전투 사이클을 분석하는 DPS 시뮬레이터",
+  metadataBase: new URL(siteUrl),
+  title: siteTitle,
+  alternates: { canonical:siteUrl },
+  description: siteDescription,
   openGraph: {
-    title: "로아 창술사 DPS 시뮬레이터",
-    description: "로스트아크 창술사 세팅과 전투 사이클을 분석하는 DPS 시뮬레이터",
+    siteName,
+    title: siteTitle,
+    description: siteDescription,
     type: "website",
     locale: "ko_KR",
   },
   twitter: {
     card: "summary",
-    title: "로아 창술사 DPS 시뮬레이터",
-    description: "로스트아크 창술사 세팅과 전투 사이클을 분석하는 DPS 시뮬레이터",
+    title: siteTitle,
+    description: siteDescription,
   },
+  verification: { google: process.env.GOOGLE_SITE_VERIFICATION },
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

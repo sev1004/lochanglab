@@ -24,13 +24,12 @@ const relative = (value: number, base: number) =>
 const billions = (n: number) => (n / 1e8).toFixed(3) + "억";
 type Ranking = Awaited<ReturnType<typeof rankFreeChanges>>;
 
-export function FreeOptimizer({ report,consultOnly,openConsult,starterPreview,profile, base, style, activeNames, score, inspect, apply, limitSwiftness }: {
+export function FreeOptimizer({ report,consultOnly,openConsult,starterPreview,profile, base, style, activeNames, score, inspect, apply }: {
   report:import("./combat-report").ReportControl;
   consultOnly:boolean;
   openConsult:()=>void;
   starterPreview:StarterPreview;
   profile: CharacterProfile;
-  limitSwiftness: boolean;
   base: number | null;
   style: GlavierClassEngraving | null;
   activeNames: Set<string>;
@@ -71,7 +70,7 @@ export function FreeOptimizer({ report,consultOnly,openConsult,starterPreview,pr
     setRunning(false);
     setError("");
     return () => task.current?.abort();
-  }, [profile, base, owned, limitSwiftness, preferences]);
+  }, [profile, base, owned, preferences]);
   async function compare() {
     if (!base || running) return;
     const controller = new AbortController();
@@ -105,8 +104,8 @@ export function FreeOptimizer({ report,consultOnly,openConsult,starterPreview,pr
         activeNames={activeNames}
         inspect={inspect}
         ranking={ranking}
-        constraints={JSON.stringify([books,[...owned],limitSwiftness,base])}
-        candidates={() => freeChanges(profile,activeNames,style,owned,books)}
+        constraints={JSON.stringify([books,[...owned],base])}
+        candidates={(levels,scope,question) => freeChanges(profile,activeNames,style,owned,{...books,...levels},scope,question)}
         apply={preview}
         undo={last?.after === profile ? () => {apply(last.before);setLast(undefined);} : undefined}
       /> : <>
@@ -114,7 +113,7 @@ export function FreeOptimizer({ report,consultOnly,openConsult,starterPreview,pr
         <div>
           <h2>무료 세팅 추천</h2>
           <small>
-            {limitSwiftness ? "222 신속 감소 시 공속·이속 각각 136% 이상 · " : ""}현재 사이클·전투 조건 유지 · 특성 환산 추정 포함 · 트포별 시전 시간과 아덴 수급 미검증
+            현재 사이클·전투 조건 유지 · 특성 환산 추정 포함 · 트포별 시전 시간과 아덴 수급 미검증
           </small>
         </div>
         <button type="button" disabled={!base || running} onClick={compare}>
@@ -161,6 +160,7 @@ export function FreeOptimizer({ report,consultOnly,openConsult,starterPreview,pr
         <summary>보유 코어 {owned.size}개 · 비교 범위 설정</summary>
         <p>특성 이동, 각인 교체 또는 슬롯 교환, 트포 변경, 보유 코어 교체를 비교해요. 종류별 상위 5개 후보에서 최대 4가지 변경을 묶어 다시 계산해요. 일부 조합만 탐색합니다.</p>
         <p>신속 ↔ 치명 직접 이동과 유성강천 지면 폭발 ↔ 강력한 마무리 교체는 제외해요.</p>
+        <p>시전 시간이 긴 맹룡열파 정교한 베기와 반월섬 돌격 베기는 자동 추천에서 제외해요.</p>
         <p>현재 등급과 포인트로 교체 가능한 보유 코어만 선택하세요. 222 CPM 방식을 바꾸는 조합은 제외합니다.</p>
         {choices.map(({core,slot,names}) => (
           <div className="opt-cores" key={slot}>

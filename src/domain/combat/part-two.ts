@@ -37,7 +37,6 @@ import {
 import { observedAttributes, attributeRange, convertedAttribute, type AttributeEffect, observedGaugeBonus } from "../../data/part-two-attributes.ts";
 
 export const manualFields = {
-  switchSeconds: "스탠스 전환 후 (초)",
   bossScale: "보스 방어 적용 후 피해 (%)",
   burnDps: "불타는 일격 실측 화상 DPS",
   bossDamage: "보스 피해 총합 (%)",
@@ -186,7 +185,6 @@ function collectStats(
   gems: readonly GemProfile[],
   banquet: boolean,
   companionPercent: number,
-  secondsSinceStanceSwitch?: number,
   originalSkill?: {
     sourceSkill: number;
     sourcePower: number;
@@ -196,7 +194,6 @@ function collectStats(
 ) {
   const manual = profile.partTwo ?? {};
   const boss = !manual.nonBoss;
-  secondsSinceStanceSwitch ??= manual.switchSeconds;
   const conditional = { back: 1, mana: 1, speedRate: 0 };
   const warnings = new Set<string>();
   const contributions: Contribution[] = [];
@@ -889,15 +886,8 @@ function collectStats(
   const critChanged = attributes.치명 !== stat("치명");
   const swiftChanged = attributes.신속 !== stat("신속");
   const critical = manual.crit ?? (critChanged ? null : stat("치명타 적중률"));
-  // A displayed total already includes active buffs. Do not assume a switch
-  // just because a skill is tagged as focus or flurry (notice 13623).
-  const conversionCrit =
-    conversion &&
-    secondsSinceStanceSwitch != null &&
-    secondsSinceStanceSwitch >= 0 &&
-    secondsSinceStanceSwitch < 10
-      ? 4
-      : 0;
+  // Model full uptime. Explicit sheet and manual totals take precedence in breakdown().
+  const conversionCrit = conversion ? 4 : 0;
   const speed = manual.attackSpeed ?? (swiftChanged ? null : stat("공격 속도"));
   const move = manual.moveSpeed ?? (swiftChanged ? null : stat("이동 속도"));
   const swift = attributes.신속 ?? 0;
@@ -1099,7 +1089,7 @@ function collectStats(
     crit: breakdown(manual.crit, critical, [
       ["치명 " + attributes.치명, tooltipCrit],
       ...sources("crit"),
-      ["전환난무", conversionCrit],
+      ["전환난무 (상시)", conversionCrit],
       ["연가비기", learned.has("연가비기") && !manual.noYeongaBuff ? 20 : 0],
     ]),
     critDamage: breakdown(manual.critDamage, stat("치명타 피해"), [
@@ -1143,9 +1133,6 @@ function collectStats(
     gridAdditional,
     baseSkill,
     combatRules: {
-      conversion: conversion && critical === null,
-      switchSeconds: secondsSinceStanceSwitch,
-      conversionCrit,
       moveSpeed:
         move ??
         tooltipMove + sum("moveSpeed") + stanceSpeed,
@@ -1308,7 +1295,6 @@ export function calculatePartTwo(
   profile: Source,
   gems: readonly GemProfile[],
   banquet?: boolean,
-  secondsSinceStanceSwitch?: number,
 ) {
   const settings = normalizeAttackSettings(profile.partTwo ?? null);
   const observedCompanion = tooltipCompanion(profile);
@@ -1353,7 +1339,6 @@ export function calculatePartTwo(
     gems,
     selectedBanquet > 0,
     companion,
-    secondsSinceStanceSwitch,
     originalStats,
   );
   const detection = { ...detectAzena(observed, missing ? null : baseline), detected: inferred?.azena ?? null };

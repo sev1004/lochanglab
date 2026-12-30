@@ -167,12 +167,35 @@ export const pinnaclePresets = [
   { code: "122", label: "적기", cycle: "청맹적" },
 ] as const;
 
+// 절정 222와 절제 222는 같은 코어 번호를 쓰므로 프리셋 키를 분리한다.
+export const controlPresets = [
+  { code: "절제222", grid: "222", label: "절제", cycle: "횟수" },
+  { code: "232", grid: "232", label: "절제", cycle: "횟수" },
+  { code: "112", grid: "112", label: "절제", cycle: "횟수" },
+  { code: "절제333", grid: "333", label: "절제", cycle: "횟수" },
+] as const;
+export type ControlCode = typeof controlPresets[number]["code"];
+export const combatPresets = [
+  ...pinnaclePresets.map(p => ({ ...p, grid: p.code })),
+  ...controlPresets,
+];
+export function isControlPreset(code: string): code is ControlCode {
+  return controlPresets.some(p => p.code === code);
+}
+export function starterForGrid(style: string, grid: string | null) {
+  return combatPresets.find(p => p.grid === grid && (p.label === "절제") === (style === "절제"))?.code ?? null;
+}
+
 export function pinnaclePreset(p: CharacterProfile, code: typeof pinnaclePresets[number]["code"]) {
+  return presetCores(p, "절정", code);
+}
+
+export function presetCores(p: CharacterProfile, style: "절정" | "절제", code: string) {
   const slots = gridSlots(p.arkGrid);
   if (slots.slice(0, 3).some(core => !core?.grade || core.point == null)) return null;
   return ARK_GRID_ORDER_CORE_TYPES.reduce((current, type, index) => {
     const definition = ARK_GRID_ORDER_CORE_CATALOG.find(core =>
-      core.classEngraving === "절정" && core.type === type && core.number === Number(code[index]));
+      core.classEngraving === style && core.type === type && core.number === Number(code[index]));
     if (!definition || slots[index]?.name === definition.name) return current;
     return setGridCore(current, index, { name: definition.name });
   }, p);

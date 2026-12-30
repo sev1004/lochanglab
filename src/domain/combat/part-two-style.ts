@@ -25,7 +25,7 @@ const styleRows = {
     [
       "전환난무",
       "01_18",
-      "난무 피해 +3.5% · 전환 시 치적 +4%p · 공통 피해 +6%",
+      "난무 피해 +3.5% · 치적 +4%p 상시 적용 · 공통 피해 +6%",
     ],
   ],
   절제: [
@@ -69,15 +69,22 @@ export function supportsStyleSkill(
 // A class switch can need a skill missing from the original API loadout.
 function manualSkill(s: (typeof GLAVIER_SKILLS)[number]) {
   return {
-    id: "manual-" + s.code,
+    id: s.name === "연가비기" ? "skill-jeolje-yeonga-vigui" : "manual-" + s.code,
     name: s.name,
     level: 1,
-    icon: null,
+    icon: s.name === "연가비기"
+      ? "https://cdn-lostark.game.onstove.com/efui_iconatlas/ark_passive_lm/ark_passive_lm_6.png"
+      : null,
     type: s.operationType,
     tripods: [],
     rune: null,
     gems: [],
   };
+}
+
+export function ensureControlIdentity(profile: CharacterProfile) {
+  if (profile.skills.some(s => s.name === "연가비기")) return profile;
+  return { ...profile, skills: [...profile.skills, manualSkill(GLAVIER_SKILL_BY_NAME["연가비기"])] };
 }
 
 // Only fill missing skills on an explicit preset choice. Leave the API
@@ -114,7 +121,6 @@ export function changeCombatStyle(
   const extra = GLAVIER_SKILLS.filter(
     (s) =>
       !names.has(s.name) &&
-      s.name !== "연가비기" &&
       supportsStyleSkill(s.name, style),
   ).map(manualSkill);
   let next: CharacterProfile = {

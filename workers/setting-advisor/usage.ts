@@ -1,5 +1,7 @@
 import {validBuild,withCombos} from "../../src/lib/build-usage.ts";
-const actions=["visit","time","search","chat","222","333","113","122"] as const;
+import type { ConsultCost } from "../../src/lib/consult-cost.ts";
+import { isAttempt, outcomes, type Attempt } from "../../src/lib/consult-health.ts";
+const actions=["visit","time","search",...outcomes,"222","333","113","122"] as const;
 type Event={action:typeof actions[number];day:string;id:string;returning:boolean;seconds:number};
 const day=(now:number)=>new Date(now+32400000).toISOString().slice(0,10);
 export function validEvent(input:unknown,now:number):input is Event{
@@ -25,6 +27,8 @@ export class UsageStats {
     sql.exec("CREATE TABLE IF NOT EXISTS builds (day TEXT,phase TEXT,hash TEXT,grid TEXT,items TEXT,PRIMARY KEY(day,phase,hash))");
     sql.exec("CREATE TABLE IF NOT EXISTS buildHistory(day TEXT,phase TEXT,grid TEXT,kind TEXT,label TEXT,n INTEGER,total INTEGER,PRIMARY KEY(day,phase,grid,kind,label))");
     sql.exec("CREATE TABLE IF NOT EXISTS devices (digest TEXT PRIMARY KEY,code TEXT UNIQUE,expires INTEGER NOT NULL)");
+    sql.exec("CREATE TABLE IF NOT EXISTS consultStats(day TEXT,event TEXT,n INTEGER,PRIMARY KEY(day,event))");
+    sql.exec("CREATE TABLE IF NOT EXISTS consultCosts(day TEXT PRIMARY KEY, requests INTEGER, questions INTEGER, retries INTEGER, missing INTEGER, input INTEGER, cached INTEGER, output INTEGER, costNano INTEGER, retryNano INTEGER)");
     sql.exec("CREATE TABLE IF NOT EXISTS seen (day TEXT,id TEXT,repeat INTEGER,search INTEGER,chat INTEGER,seconds INTEGER,p222 INTEGER,p333 INTEGER,p113 INTEGER,p122 INTEGER,PRIMARY KEY(day,id))");
     sql.exec("CREATE VIEW IF NOT EXISTS totals AS SELECT day,count(*) visitors,sum(repeat) returningUsers,sum(search) searches,sum(chat) chats,sum(chat>0) chatUsers,sum(seconds) seconds,sum(p222) p222,sum(p333) p333,sum(p113) p113,sum(p122) p122 FROM seen GROUP BY day");
     sql.exec("CREATE TABLE IF NOT EXISTS history AS SELECT * FROM totals WHERE 0");
@@ -37,19 +41,41 @@ export class UsageStats {
     sql.exec("DELETE FROM builds WHERE day < ?",today);
     sql.exec("DELETE FROM buildHistory WHERE day < ?",day(Date.now()-30*86400000));
     sql.exec("DELETE FROM devices WHERE expires<=?",Date.now());
+    sql.exec("DELETE FROM consultStats WHERE day < ?",day(Date.now()-30*86400000));
+    sql.exec("DELETE FROM consultCosts WHERE day < ?",day(Date.now()-30*86400000));
     sql.exec("INSERT OR REPLACE INTO history SELECT * FROM totals WHERE day < ?",today);
     sql.exec("DELETE FROM seen WHERE day < ?",today);
     sql.exec("DELETE FROM history WHERE day < ?",day(Date.now()-90*86400000));
-    if([...sql.exec("SELECT 1 FROM seen UNION ALL SELECT 1 FROM devices UNION ALL SELECT 1 FROM builds LIMIT 1")].length)await this.schedule();
+    if([...sql.exec("SELECT 1 FROM seen UNION ALL SELECT 1 FROM devices UNION ALL SELECT 1 FROM builds UNION ALL SELECT 1 FROM consultStats UNION ALL SELECT 1 FROM consultCosts LIMIT 1")].length)await this.schedule();
   }
   async schedule(){
     await this.storage.setAlarm(Date.parse(day(Date.now())+"T00:00:00+09:00")+86460000);
+  }
+  count(date:string,event:Attempt | typeof outcomes[number]){
+    this.storage.sql.exec("INSERT INTO consultStats VALUES(?,?,1) ON CONFLICT(day,event) DO UPDATE SET n=n+1",date,event);
   }
   async fetch(request:Request){
     const sql=this.storage.sql;
     const path=new URL(request.url).pathname;
     const digest=request.headers.get("digest")??"";
     const now=Date.now();
+    if(path==="/cost" && request.method==="POST"){
+      const c=await request.json() as ConsultCost;
+      if(await this.storage.getAlarm()===null)await this.schedule();
+      sql.exec(`INSERT INTO consultCosts VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(day) DO UPDATE SET
+        requests=requests+excluded.requests,questions=questions+excluded.questions,retries=retries+excluded.retries,
+        missing=missing+excluded.missing,input=input+excluded.input,cached=cached+excluded.cached,
+        output=output+excluded.output,costNano=costNano+excluded.costNano,retryNano=retryNano+excluded.retryNano`,
+        day(now),c.requests,c.questions,c.retries,c.missing,c.input,c.cached,c.output,c.costNano,c.retryNano);
+      return new Response(null,{status:204});
+    }
+    if(path==="/attempt" && request.method==="POST"){
+      const event=request.headers.get("event");
+      if(!isAttempt(event))return new Response(null,{status:400});
+      if(await this.storage.getAlarm()===null)await this.schedule();
+      this.count(day(now),event);
+      return new Response(null,{status:204});
+    }
     if(path==="/pair"){
       if(await this.storage.getAlarm()===null)await this.schedule();
       const code=crypto.randomUUID().slice(0,8).toUpperCase();
@@ -81,6 +107,11 @@ export class UsageStats {
         return Response.json([...sql.exec("SELECT * FROM buildHistory WHERE day=? UNION ALL SELECT * FROM ("+groupedBuilds+") WHERE day=?",date,date)],{headers:{"Cache-Control":"no-store"}});
       }
       const rows=[...sql.exec("SELECT * FROM history UNION ALL SELECT * FROM totals ORDER BY day DESC LIMIT 31")];
+      if(new URL(request.url).searchParams.has("dashboard")){
+        const consult=[...sql.exec("SELECT day,event,n FROM consultStats WHERE day>=? ORDER BY day DESC",day(now-30*86400000))];
+        const costs=[...sql.exec("SELECT * FROM consultCosts WHERE day>=? ORDER BY day DESC",day(now-30*86400000))];
+        return Response.json({rows,consult,costs},{headers:{"Cache-Control":"no-store"}});
+      }
       return Response.json(rows,{headers:{"Cache-Control":"no-store"}});
     }
     if(path==="/build"){
@@ -95,11 +126,12 @@ export class UsageStats {
     }
     const e=await request.json() as Event;
     if(await this.storage.getAlarm()===null) await this.schedule();
+    for(const action of outcomes)if(e.action===action)this.count(e.day,action);
     const n=(a:string)=>Number(e.action===a);
     sql.exec(`INSERT INTO seen VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(day,id) DO UPDATE SET
       search=search+excluded.search,chat=chat+excluded.chat,seconds=seconds+excluded.seconds,
       p222=p222+excluded.p222,p333=p333+excluded.p333,p113=p113+excluded.p113,p122=p122+excluded.p122`,
-      e.day,e.id,+e.returning,n("search"),n("chat"),e.seconds,n("222"),n("333"),n("113"),n("122"));
+      e.day,e.id,+e.returning,n("search"),n("chat")+n("chat_recovered"),e.seconds,n("222"),n("333"),n("113"),n("122"));
     return new Response(null,{status:204});
   }
 }
@@ -108,6 +140,20 @@ export type UsageEnv={
   USAGE_TOKEN?:string;
   USAGE_RATE?:{limit(input:{key:string}):Promise<{success:boolean}>};
 };
+// Only provider usage totals and numeric counters go to the daily aggregate.
+export async function recordCost(env:UsageEnv,cost:ConsultCost){
+  if(!env.USAGE)return;
+  const store=env.USAGE.get(env.USAGE.idFromName("daily"));
+  const response=await store.fetch(new Request("https://internal/cost",{method:"POST",body:JSON.stringify(cost)}));
+  if(!response.ok)throw Error("cost counter unavailable");
+}
+export async function recordAttempt(env:UsageEnv,event:Attempt){
+  if(!env.USAGE)return;
+  const store=env.USAGE.get(env.USAGE.idFromName("daily"));
+  const response=await store.fetch(new Request("https://internal/attempt",{method:"POST",headers:{event}}));
+  if(!response.ok)throw Error("consult counter unavailable");
+}
+
 export async function usageRoute(req:Request,env:UsageEnv,report:boolean){
   const fail=(status:number)=>new Response(null,{status});
   if(!env.USAGE || !env.USAGE_RATE)return fail(503);
@@ -118,7 +164,8 @@ export async function usageRoute(req:Request,env:UsageEnv,report:boolean){
     const auth=req.headers.get("Authorization");
     const admin=auth==="Bearer "+env.USAGE_TOKEN;
     const url=new URL(req.url);
-    const query="?builds="+encodeURIComponent(url.searchParams.get("builds")??"");
+    const query=url.searchParams.has("dashboard") ? "?dashboard=1" :
+      "?builds="+encodeURIComponent(url.searchParams.get("builds")??"");
     const action=url.searchParams.get("action");
     const post=req.method==="POST";
     if(admin && post && (action==="approve" || action==="revoke")){
@@ -127,7 +174,7 @@ export async function usageRoute(req:Request,env:UsageEnv,report:boolean){
       return store.fetch(new Request("https://internal/"+action,{method:"POST",headers:{code}}));
     }
     if(admin && req.method==="GET")return store.fetch(new Request("https://internal/report"+query));
-    if(req.headers.get("Origin")!=="https://lochanglab.pages.dev")return fail(403);
+    if(!["https://loafit.pages.dev","https://lochanglab.pages.dev"].includes(req.headers.get("Origin")??""))return fail(403);
     const pair=post && action==="pair";
     const token=pair?"mobile."+crypto.randomUUID()+crypto.randomUUID():auth?.match(/^Bearer (mobile\.[a-f0-9-]{72})$/)?.[1];
     if(!token)return fail(403);

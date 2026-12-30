@@ -16,6 +16,17 @@ import {
 } from "@/domain/character/character-systems-parser";
 import { petCorrection, tooltipCompanion, type calculatePartTwo } from "@/domain/combat/part-two";
 import type { SingleSkillCalculationResult } from "@/domain/combat/combat-engine";
+import { durationAt } from "@/data/guide-motion";
+import {
+  cycleFrameData,
+  focusSummary,
+  fourFlurryReference,
+  repeatSummary,
+  frameRate,
+  lumeOpening,
+  videoScope,
+  type MotionSetup,
+} from "@/data/cycle-frames";
 import type { Cast } from "@/domain/combat/part-two-cycle";
 import {
   currentTripodName,
@@ -47,7 +58,7 @@ import {
 } from "@/domain/character/avatar-settings";
 import { mapAvatars } from "@/domain/character/character-systems-parser";
 import { pinnacleSuggestions } from "@/data/pinnacle-suggestions";
-import { gridSlots, gridGems, gridGem, pinnaclePresets } from "@/domain/combat/part-two-grid";
+import { gridSlots, gridGems, gridGem, combatPresets } from "@/domain/combat/part-two-grid";
 import { GridEditor } from "./grid-editor";
 type Common = ReturnType<typeof calculatePartTwo>;
 type Editor = {
@@ -924,9 +935,10 @@ function StatHint({ label, value, lines, direction, skillStats, comparisonText }
   );
 }
 
-type PresetCode = typeof pinnaclePresets[number]["code"];
+type PresetCode = typeof combatPresets[number]["code"];
 
 import { flurryLabels, type FlurryMode } from "../domain/combat/flurry-cycle";
+import { presetNames } from "../lib/consult-preset";
 import { presetTradeoffs } from "../data/pinnacle-suggestions";
 export function PinnaclePicker({profile, starter, applied, chooseStarter, compare}: {
   compare: () => void;
@@ -942,21 +954,21 @@ export function PinnaclePicker({profile, starter, applied, chooseStarter, compar
   const suggested = pinnacleSuggestions[preview];
   const [mode,setMode] = useState<FlurryMode>("auto");
   return (
-    <section className="pinnacle-start" aria-label="절정 프리셋">
+    <section className="pinnacle-start" aria-label="전투 프리셋">
       <header>
-        <strong>절정 프리셋</strong>
+        <strong>전투 프리셋</strong>
         <button type="button" aria-haspopup="dialog" onClick={() => {
-          setPreview(pinnaclePresets.find(x => x.code === starter)?.code ?? "222");
+          setPreview(combatPresets.find(x => x.code === starter)?.code ?? "222");
           dialog.current?.showModal();
         }}>
           추천 구성 보기
         </button>
       </header>
       <div className="preset-actions">
-        {pinnaclePresets.map(({code,label}) => (
+        {combatPresets.map(({code,label,grid}) => (
           <button type="button" key={code} aria-pressed={starter === code}
             disabled={!canStart} onClick={() => chooseStarter(code)}>
-            {label} <span>{code}</span>
+            {label} <span>{grid}</span>
           </button>
         ))}
       </div>
@@ -983,14 +995,14 @@ export function PinnaclePicker({profile, starter, applied, chooseStarter, compar
         onClick={e => { if (e.target === e.currentTarget) dialog.current?.close(); }}>
         <article>
           <header>
-            <strong id={title}>절정 추천 구성</strong>
+            <strong id={title}>전투 추천 구성</strong>
             <button type="button" aria-label="추천 구성 닫기" onClick={() => dialog.current?.close()}>×</button>
           </header>
           <div className="preset-actions">
-            {pinnaclePresets.map(({code,label}) => (
+            {combatPresets.map(({code,label,grid}) => (
               <button type="button" key={code} aria-pressed={preview === code}
                 onClick={() => setPreview(code)}>
-                {label} <span>{code}</span>
+                {label} <span>{grid}</span>
               </button>
             ))}
           </div>
@@ -1004,7 +1016,7 @@ export function PinnaclePicker({profile, starter, applied, chooseStarter, compar
               </select>
             </label>
           )}
-          <dl data-ui-width-group="절정 추천 구성">
+          <dl data-ui-width-group="전투 추천 구성">
             {[
               ["스킬",preview === "222" ? flurryLabels[mode] : suggested.skills],["트포",suggested.tripods],["특성",suggested.stats],
               ["보석",suggested.gems],["각인",suggested.engravings],
@@ -1020,7 +1032,7 @@ export function PinnaclePicker({profile, starter, applied, chooseStarter, compar
           {applied && preview === starter && <p className="preset-report">{applied.report}</p>}
           <button type="button" className="preset-confirm" disabled={!canStart}
             onClick={() => { chooseStarter(preview, preview === "222" ? mode : undefined); dialog.current?.close(); }}>
-            {preview} 프리셋 적용
+            {presetNames[preview]} 프리셋 적용
           </button>
         </article>
       </dialog>
@@ -1037,7 +1049,36 @@ function signedDps(value: number) {
   return (value > 0 ? "+" : "−") + amount;
 }
 
+function CastTime({ setup, name }: { setup: MotionSetup; name: string }) {
+  const duration = durationAt(setup, name, setup.attackSpeed);
+  if (duration) {
+    const hint = duration.label.startsWith("영상")
+      ? "루메루스 영상에서 다음 스킬 시작까지의 간격입니다. 대기와 전환을 포함하며 공속·가속 조건이 달라지면 환산합니다."
+      : "현재 공속과 가속 보석 기준입니다. 쿨타임과 별개이며 DPS 계산에 사용하지 않습니다.";
+    return (
+      <p title={hint}>
+        시전 시간 <b>{duration.label}</b>
+      </p>
+    );
+  }
+  const clip = lumeOpening.find((entry) => entry.skill === name);
+  return (
+    <>
+      <p>시전 시간 <b>미확인</b></p>
+      {clip && (
+        <details className="cast-reference">
+          <summary>영상 간격 약 {clip.seconds.toFixed(2)}초</summary>
+          공속 140% · {clip.gem ? "가속 " + clip.gem : "가속 없음"} 기준.
+          {" "}{name} 시작부터 {clip.next} 시작까지 대기와 전환을 포함한 시간입니다.
+        </details>
+      )}
+    </>
+  );
+}
+
 export function ResultRail({
+  motionSkills,
+  motionGems,
   children,
   comparison,
   common: c,
@@ -1052,6 +1093,8 @@ export function ResultRail({
   move,
   speed,
 }: {
+  motionSkills: MotionSetup["skills"];
+  motionGems: MotionSetup["gems"];
   children?: React.ReactNode;
   common: Common;
   dps: number | null;
@@ -1256,7 +1299,7 @@ export function ResultRail({
           aria-expanded={open}
           onClick={() => toggle(!open)}
         >
-          {open ? "접기" : "단타 조건과 피해 범위"}
+          {open ? "접기" : "단타 조건 · 피해 범위 · 시전 시간"}
         </button>
         <div className="rail-detail">
           <div className="styles">
@@ -1295,6 +1338,12 @@ export function ResultRail({
           <p>
             쿨타임 <b data-trend={trend(skill?.cooldown?.cooldownSeconds, before?.cooldown, true)}>{skill?.cooldown?.cooldownSeconds.toFixed(2)}초</b>
           </p>
+          {skill && (
+            <CastTime
+              name={skill.calculation.skill.name}
+              setup={{ skills: motionSkills, gems: motionGems, attackSpeed: speed }}
+            />
+          )}
           <hr />
           <h3>적용 능력치</h3>
           <p>
@@ -1330,7 +1379,45 @@ export function ResultRail({
     </aside>
   );
 }
-export function CycleSummary({ dps, seconds, damage }: {
+function CycleTimes({ setup }: { setup: MotionSetup }) {
+  const data = cycleFrameData(setup);
+  if (!data) return null;
+  const repeat = repeatSummary(data.repeat);
+  const focus = focusSummary(setup);
+  const reference = fourFlurryReference(setup);
+  const total = data.projected ?? data.windowMotion;
+  const rows = data.turns.map((turn) => ({
+    label: turn.label,
+    ...(turn.projected ?? turn),
+  }));
+  if (total) rows.push({ label: "구간 전체", ...total });
+  const missing = [...new Set(rows.flatMap((r) => r.missing))];
+  if (!rows.some((r) => r.subtotal > 0)) return null;
+  return (
+    <div className="cycle-cast-times">
+      <h3>스킬 시전 시간</h3>
+      {repeat && <p>{repeat}</p>}
+      {focus && <p>{focus}</p>}
+      <dl>
+        {rows.map((row) => (
+          <div key={row.label}>
+            <dt>{row.label}{row.missing.length ? " 확인분" : " 합계"}</dt>
+            <dd>{row.subtotal > 0 ? (row.subtotal / frameRate).toFixed(2) + "초" : "—"}</dd>
+          </div>
+        ))}
+      </dl>
+      {reference && <p>{reference}</p>}
+      <small>
+        공속 {Math.min(140, setup.attackSpeed).toFixed(2)}% · 현재 가속 보석 기준.
+        {total && " 구간 전체는 스킬별 사용 횟수를 반영한 합계예요."}
+        {data.hasClips && " " + videoScope}
+        {missing.length > 0 && " " + missing.join("·") + " 미확인분은 제외했어요."}
+      </small>
+    </div>
+  );
+}
+export function CycleSummary({ dps, seconds, damage, motion }: {
+  motion: MotionSetup;
   dps: number | null;
   seconds: number;
   damage: number;
@@ -1362,6 +1449,7 @@ export function CycleSummary({ dps, seconds, damage }: {
             <dd>{eok(damage)}</dd>
           </div>
         </dl>
+        <CycleTimes setup={motion} />
       </section>
     </div>
   );

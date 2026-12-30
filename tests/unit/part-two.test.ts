@@ -34,6 +34,7 @@ import test from "node:test";
 import { mapCharacterResponse } from "../../src/domain/character/character-mapper.ts";
 import { calculatePartTwo, petCorrection } from "../../src/domain/combat/part-two.ts";
 import { calculateSingleSkillDamage } from "../../src/domain/combat/combat-engine.ts";
+import { foodComparison, foodRequest } from "../../src/domain/combat/consult-food.ts";
 import { fetchCharacterWithApiKey } from "../../src/lib/lostark-api/client.ts";
 import type { CharacterApiResponse } from "../../src/types/lostark-api.ts";
 import {
@@ -325,7 +326,7 @@ test("v11 learned styles apply common and stance damage once across all hit scen
           },
           skill: { name, level: 14 },
         }).scenarios;
-      const baseline = hit(calculatePartTwo(withStyles(), []));
+      const baseline = hit({ ...calculatePartTwo(withStyles(), []), crit: stats.crit });
       hit(stats).forEach((scenario, i) => {
         assert.ok(
           Math.abs(scenario.averageDamage / baseline[i].averageDamage - ratio) <
@@ -337,18 +338,27 @@ test("v11 learned styles apply common and stance damage once across all hit scen
   }
 });
 
-test("v11 switch crit is timed and total overrides do not double count styles", () => {
-  const p = withStyles("전환 난무", "강력한 찌르기");
-  assert.equal(calculatePartTwo(withStyles(), [], false, 2).crit, 0);
-  assert.equal(calculatePartTwo(p, []).crit, 0);
-  for (const seconds of [-1, 0, 9.99, 10]) {
-    assert.equal(
-      calculatePartTwo(p, [], false, seconds).crit,
-      seconds >= 0 && seconds < 10 ? 4 : 0,
-    );
+test("v11 learned switch crit stays active across turns and total overrides win", () => {
+  const p = withStyles("전환 난무", "전환난무", "강력한 찌르기");
+  assert.equal(calculatePartTwo(withStyles(), []).crit, 0);
+  assert.equal(calculatePartTwo(p, []).crit, 4);
+  const fixture = bossFixture();
+  const c = calculatePartTwo(fixture, fixture.gems);
+  assert.equal(c.crit.toFixed(2), "6.72");
+  for (const counts of [true, false]) {
+    const cast = createRotation(c.combatRules, counts);
+    const tp = ["파괴하는 창"];
+    for (const t of [0, 12, 40]) {
+      if (t === 12) cast("반월섬", false, [], 11, 0);
+      const hit = v11Hit("적룡포", tp, fixture, 14, cast("적룡포", false, tp, t, 0), c);
+      assert.equal(hit.scenarios[0].rawCriticalRate.toFixed(4), "0.0672");
+    }
   }
+  p.stats.push(["치명타 적중률", "6.72%"]);
+  assert.equal(calculatePartTwo(p, []).crit, 6.72);
+  p.stats.pop();
   p.partTwo = { crit: 6.72, outgoing: 12.36 };
-  const total = calculatePartTwo(p, [], false, 5);
+  const total = calculatePartTwo(p, []);
   assert.equal(total.crit, 6.72);
   assert.ok(Math.abs(total.enemyMultiplier - 1.06 ** 2) < 1e-10);
   assert.equal(total.skillModifiers.focusSkillDamageMultiplier, 1.06);
@@ -524,6 +534,57 @@ function attackFixture(observed?: number) {
     },
   });
 }
+
+test("상담은 무공 음식 대신 축복을 적용하고 신속 유지부터 0P까지 계산하되 속도 하한은 추천에만 쓴다",async()=>{
+  const {freeChanges}=await import("../../src/domain/combat/free-optimizer.ts");
+  const question="지금 세팅에서 무공 요리 대신에 공속 음식 먹으면서 신속을 낮추고 기량을 올리면 어느정도로 조율하는게 가장 이득이야?";
+  const request=foodRequest(question)!;
+  assert.equal(request.food,"blessing");
+  assert.equal(request.from,"신속");
+  assert.equal(request.to,"기량");
+  assert.equal(request.points,undefined);
+  const raw=attackFixture().raw;
+  const names=["특화","신속","기량"];
+  raw.profile!.Stats!.push(...names.map((Type,i)=>({Type,Value:String([1835,577,1179][i])})));
+  raw.arkPassive={Stats:names.map((Name,i)=>({Name,Point:[16,5,11][i]}))};
+  raw.engravings={Effects:[{Name:"마나 효율 증가",Grade:"유물",Level:4,EnhanceLevel:1,Description:"마나를 사용하는 스킬의 피해량이 16.75% 증가한다."}]};
+  const profile=mapCharacterResponse(raw);
+  profile.partTwo={food:"specialSkewer"};
+  const changes=freeChanges(profile,new Set(),"절정",new Set());
+  const {raidSpeedBonus}=await import("../../src/domain/combat/consult-speed.ts");
+  const read=(p:typeof profile,policy={support:true,meal:true})=>{
+    const s=calculatePartTwo(p,p.gems);
+    const external=15+raidSpeedBonus(policy,0,0,s.selectedBanquet).bonus;
+    return {food:s.food,banquet:s.selectedBanquet,attack:s.attack!,cooldown:s.cooldown,grid:"222",
+      attackSpeed:s.attackSpeed+external,moveSpeed:s.moveSpeed+external,crit:s.crit,critDamage:s.critDamage,seconds:42,skills:[],
+      dps:s.attack!*(1+(s.attributes.기량??0)/5000)};
+  };
+  const base=read(profile);
+  const args={request,profile,question,base,changes,raid:{support:true,meal:true},signal:new AbortController().signal,
+    inspect:(p:typeof profile,_c?:number,r?:{support:boolean;meal:boolean})=>read(p,r)};
+  const result=await foodComparison(args);
+  assert.ok("rows" in result);
+  assert.deepEqual(result.rows.map(r=>r.label),["5 / 11","4 / 12","3 / 13","2 / 14","1 / 15","0 / 16"]);
+  assert.match(result.answer,/변경안 중 최고 DPS.*0 \/ 16/);
+  assert.ok(result.rows.every(r=>r.reading.food==="blessing" && r.reading.attack!<base.attack));
+  assert.equal(result.rows[1].reading.attackSpeed.toFixed(2),"140.19");
+  assert.equal(result.rows[1].reading.moveSpeed.toFixed(2),"137.19");
+  assert.equal(profile.partTwo.food,"specialSkewer");
+  assert.equal(profile.arkPassive.stats?.find(s=>s.name==="신속")?.level,5);
+  assert.ok("error" in await foodComparison({...args,changes:[]}));
+  assert.ok("error" in await foodComparison({...args,inspect:()=>base}));
+  const fixed=await foodComparison({...args,question:question+" 마효증 대신 아드로 바꾸고 VIP 만찬에 서폿은 제외",
+    request:{...request,points:2,banquet:"vip"},raid:{support:false,meal:true}});
+  assert.ok("rows" in fixed);
+  assert.equal(fixed.rows.length,1);
+  assert.equal(fixed.rows[0].reading.banquet,5);
+  assert.equal(fixed.rows[0].label,"3 / 13");
+  assert.equal(fixed.rows[0].profile.engravingDetails[0].name,"아드레날린");
+  assert.equal(fixed.rows[0].profile.engravingDetails[0].enhanceLevel,1);
+  assert.equal(fixed.rows[0].reading.moveSpeed.toFixed(2),"127.47");
+  assert.doesNotMatch(fixed.answer,/136%|기준에 미달/);
+  assert.equal(foodRequest("질증 대신 아드로 교체할까?"),undefined);
+});
 
 test("equipment attack combines slot options before truncating displayed stats", () => {
   const p = attackFixture();
@@ -776,7 +837,6 @@ function bossFixture() {
     baseAttack: 1082707,
     attackCore20: true,
     species: 7.17,
-    switchSeconds: 0,
     moveSpeed: 124.91,
   };
   return p;
@@ -2518,8 +2578,8 @@ test("무료 추천은 신속·치명 간 직접 이동과 유성강천의 게�
   }
 });
 
-test("222 추천은 신속 감소 시 최종 공속·이속 136%를 각각 검사하고 다른 특성은 양방향 비교한다", async () => {
-  const { freeChanges, meets222SpeedFloor } = await import("../../src/domain/combat/free-optimizer.ts");
+test("222 추천은 속도 하한 없이 비교하고 신속과 치명의 직접 교환은 명시한 경우만 허용한다", async () => {
+  const { freeChanges } = await import("../../src/domain/combat/free-optimizer.ts");
   const names = ["기량", "치명", "특화", "신속"];
   const p = mapCharacterResponse({
     ...fixture,
@@ -2529,17 +2589,13 @@ test("222 추천은 신속 감소 시 최종 공속·이속 136%를 각각 검�
   });
   assert.equal(p.arkGrid.shorthand, "222");
   const changes = freeChanges(p, new Set(), "절정", new Set()).filter(c => c.group === "특성");
-  const passes = (q: typeof p, attackSpeedPercent: number, moveSpeedPercent: number) =>
-    meets222SpeedFloor(p, q, { attackSpeedPercent, moveSpeedPercent });
+  const direct=freeChanges(p,new Set(),"절정",new Set(),{},"explicit");
+  assert.equal(changes.some(c=>c.from==="신속" && c.to==="치명"),false);
+  assert.ok(direct.some(c=>c.from==="신속" && c.to==="치명" && c.points===3));
   assert.equal(changes.filter(c => !c.text.includes("신속")).length, 6 * 8);
   assert.ok(changes.some(c => c.text.startsWith("신속 −")));
   for (const c of changes) {
     const q = c.apply(p);
-    const reduced = c.text.startsWith("신속 −");
-    assert.equal(passes(q, 136, 136), true);
-    assert.equal(passes(q, 140, 135.999), !reduced);
-    assert.equal(passes(q, 135.999, 140), !reduced);
-    assert.equal(passes(q, 125, 125), !reduced);
     assert.equal(q.arkPassive.stats!.reduce((n,x) => n + (x.level ?? 0), 0), 32);
   }
 });
@@ -2709,6 +2765,104 @@ test("연격 CPM은 토글에 따라 마지막 부분 반복을 제외하고 조
   assert.equal(cpmRounds(Number.NaN,42.93,false),0);
 });
 
+test("절제 232는 공유본의 스킬과 트포를 채우고 보유 자원만 재배치한다",async()=>{
+  const {applyControlBuild}=await import("../../src/domain/combat/control-apply.ts");
+  const {GLAVIER_SKILL_TRIPODS}=await import("../../src/data/generated/glavier-skill-data.ts");
+  const {requestedPreset}=await import("../../src/lib/consult-preset.ts");
+  assert.deepEqual(requestedPreset("절제 232 프리셋으로 해줘"),{code:"232",mode:"auto"});
+  assert.equal(requestedPreset("절제 232랑 연격 비교해 줘"),undefined);
+  const current=setGridCore(pinnacleFixture(),1,{grade:"유물",point:14});
+  const api=mapCharacterResponse({
+    apiVersion:11,
+    arkPassive:{Stats:["치명","특화","신속","기량"].map((Name,i)=>({Name,Point:[0,16,5,11][i]}))},
+    engravings:{Effects:["원한","기습의 대가","아드레날린","저주받은 인형","돌격대장"].map((Name,i)=>({
+      Name,Grade:"유물",Level:[4,3,2,1,4][i],EnhanceLevel:[1,7,1,7,1][i],
+    }))},
+  });
+  current.arkPassive.stats=api.arkPassive.stats;
+  current.raw.arkPassive=api.raw.arkPassive;
+  current.engravingDetails=api.engravingDetails;
+  current.skills=[];
+  let inventory=selectGem([], "유성강천","피해",10);
+  inventory=selectGem(inventory,"적룡포","피해",12);
+  inventory=selectGem(inventory,"유성강천","가속",11);
+  const original=structuredClone({current,inventory});
+  const plan=applyControlBuild(current,inventory)!;
+  const p=plan.profile;
+  assert.equal(p.simulatedStyle,"절제");
+  assert.equal(p.arkGrid.shorthand,"232");
+  const cores=gridSlots(p.arkGrid);
+  assert.deepEqual(cores.slice(0,3).map(c=>c?.name),["연가일섬","연환 타격","환영"]);
+  assert.equal(cores[1]?.point,14);
+  assert.equal(cores[1]?.grade,"유물");
+  assert.deepEqual(cores.slice(3),gridSlots(current.arkGrid).slice(3));
+  assert.deepEqual(p.arkGrid.effects,current.arkGrid.effects);
+  assert.deepEqual(p.equipment,current.equipment);
+  assert.deepEqual(p.arkPassive.stats?.map(s=>s.level),[15,0,13,4]);
+  assert.deepEqual(p.engravingDetails.map(e=>e.enhanceLevel),[1,7,1,7,1]);
+  assert.deepEqual(p.engravingDetails.map(e=>[e.name,e.apiLevel]),[
+    ["기습의 대가",3],["아드레날린",2],["돌격대장",4],["예리한 둔기",1],["원한",4],
+  ]);
+  const active=p.skills.filter(s=>plan.priority.includes(s.name));
+  assert.equal(active.length,10);
+  assert.equal(spentPoints(active),480);
+  assert.equal(active.find(s=>s.name==="일섬각")?.level,8);
+  assert.equal(active.find(s=>s.name==="철량추")?.level,7);
+  for(const skill of active) {
+    if(skill.name==="맹룡난무")assert.deepEqual(skill.tripods.map(t=>t.name),["강인한 타격"]);
+    else skill.tripods.forEach((t,i)=>assert.ok(GLAVIER_SKILL_TRIPODS[skill.name][i].includes(t.name)));
+  }
+  assert.deepEqual(plan.gems.map(g=>[g.skill,g.slot,g.level]),[
+    ["연환섬","피해",10],["반월섬","피해",12],["연환섬","가속",11],
+  ]);
+  assert.deepEqual({current,inventory},original);
+  assert.equal(applyControlBuild({...current,arkGrid:{...current.arkGrid,cores:[]}},inventory),null);
+});
+
+test("절제 112와 맹난 최판·출수 작열 222는 절정 프리셋과 구분된다",async()=>{
+  const {applyControlBuild}=await import("../../src/domain/combat/control-apply.ts");
+  const {starterForGrid,controlPresets}=await import("../../src/domain/combat/part-two-grid.ts");
+  assert.deepEqual(controlPresets.map(p=>p.grid).sort(),["112","222","232","333"]);
+  assert.equal(starterForGrid("절제","333"),"절제333");
+  assert.equal(starterForGrid("절정","333"),"333");
+  assert.equal(starterForGrid("절정","222"),"222");
+  assert.equal(starterForGrid("절제","222"),"절제222");
+  const current=pinnacleFixture();
+  current.skills=[];
+  const inventory=["적룡포","굉열파","청룡진","유성강천","반월섬"]
+    .reduce((gems,name)=>selectGem(gems,name,"가속",10),selectGem([],"적룡포","피해",11));
+  for(const code of ["112","절제222"] as const){
+    const plan=applyControlBuild(current,inventory,code)!;
+    const p=plan.profile;
+    const is112=code==="112";
+    assert.equal(p.arkGrid.shorthand,is112?"112":"222");
+    assert.deepEqual(gridSlots(p.arkGrid).slice(0,3).map(c=>c?.name),is112?
+      ["질풍연격","맹룡의 기운","환영"]:["연가일섬","비기승화","환영"]);
+    const active=p.skills.filter(s=>plan.priority.includes(s.name));
+    assert.equal(spentPoints(active),480);
+    const tripod=(name:string,tier:number)=>active.find(s=>s.name===name)?.tripods[tier-1]?.name;
+    assert.equal(tripod("맹룡난무",1),is112?"강인한 타격":"최후의 판단");
+    assert.equal(tripod("열공참",3),is112?"초극회전":"단극회전");
+    assert.equal(tripod("철량추",1),is112?"탁월한 기동성":"화력 조절");
+    assert.deepEqual(plan.gems.filter(g=>g.slot==="가속").map(g=>g.skill).sort(),
+      ["연환섬","반월섬","선풍참혼","맹룡열파",is112?"열공참":"청룡출수"].sort());
+    assert.equal(plan.gems.find(g=>g.level===11)?.skill,"반월섬");
+  }
+});
+
+test("절제 333의 맹룡오격과 이연격·공의연무를 적용한다",async()=>{
+  const {applyControlBuild}=await import("../../src/domain/combat/control-apply.ts");
+  const current=pinnacleFixture();
+  current.skills=[];
+  const plan=applyControlBuild(current,selectGem([],"적룡포","피해",11),"절제333")!;
+  assert.deepEqual(gridSlots(plan.profile.arkGrid).slice(0,3).map(c=>c?.name),["맹룡오격","연환 타격","연격 난무"]);
+  const active=plan.profile.skills.filter(s=>plan.priority.includes(s.name));
+  assert.equal(spentPoints(active),480);
+  for(const name of ["공의연무","이연격"]) assert.equal(active.find(s=>s.name===name)?.level,14);
+  assert.equal(active.find(s=>s.name==="맹룡열파")?.tripods[1]?.name,"추가 베기");
+  assert.equal(plan.gems[0].skill,"반월섬");
+});
+
 function pinnacleFixture() {
   return [0, 1, 2].reduce((p, slot) => setGridCore(p, slot, {grade: "고대"}), bossFixture());
 }
@@ -2869,7 +3023,7 @@ test("절정 프리셋은 현재 스킬과 보석을 재배치하고 장비와 �
   const original = structuredClone(p);
   for (const code of ["222","333","113","122"] as const) {
     const edited = pinnaclePreset(p,code)!;
-    const { profile, gems } = applyPinnacleBuild(p,p.gems,code,()=>false)!;
+    const { profile, gems } = applyPinnacleBuild(p,p.gems,code)!;
     assert.deepEqual(profile.skills.find(s=>s.name==="사두룡격")?.tripods.map(t=>t.name),
       [code==="222" ? "화력 조절" : "재빠른 손놀림","그림자 찌르기","약점 포착"]);
     assert.deepEqual(profile.engravingDetails.map(e=>[e.level,e.enhanceLevel]),
@@ -2897,7 +3051,7 @@ test("절정 프리셋은 현재 스킬과 보석을 재배치하고 장비와 �
     assert.equal(profile.equipment,p.equipment);
     assert.equal(profile.raw,p.raw);
     assert.equal(profile.support,p.support);
-    const again = applyPinnacleBuild(profile,gems,code,()=>false)!;
+    const again = applyPinnacleBuild(profile,gems,code)!;
     assert.deepEqual(again.gems,gems);
     assert.deepEqual(again.profile,profile);
     assert.deepEqual(p, original);
@@ -3247,7 +3401,7 @@ test("청맹적 보석 순위는 피해와 가속을 분리하고 극특 이속 
     ...p.gems[0],id:slot+i,slot,skill:"test"+i,level:7+i,
   })));
   for(const code of ["333","113","122"] as const){
-    const result=applyPinnacleBuild(p,inv,code,()=>true)!;
+    const result=applyPinnacleBuild(p,inv,code)!;
     const byLevel=(slot:string)=>result.gems.filter(g=>g.slot===slot).sort((a,b)=>b.level!-a.level!).map(g=>g.skill);
     assert.deepEqual(byLevel("피해"),code==="122"
       ?["적룡포","굉열파","유성강천","사두룡격","맹룡열파","반월섬"]
@@ -3329,7 +3483,7 @@ test("창식이 7스킬 조회본에서 연격으로 바꾸면 질풍참까지 �
   p.skills = mapCharacterResponse({apiVersion:11,skills:
     ["적룡포","굉열파","사두룡격","유성강천","맹룡열파","반월섬","청룡진"]
       .map((Name,i)=>({Name,Level:[14,14,14,14,14,12,10][i]}))}).skills;
-  const result = applyPinnacleBuild(p,p.gems,"222",()=>true)!;
+  const result = applyPinnacleBuild(p,p.gems,"222")!;
   const active=result.profile.skills.filter(s=>result.priority.includes(s.name));
   assert.equal(active.length,8);
   assert.equal(active.find(s=>s.name==="질풍참")?.level,7);
@@ -3340,11 +3494,45 @@ test("창식이 7스킬 조회본에서 연격으로 바꾸면 질풍참까지 �
 test("절제에서 전환하며 생성한 222 코어는 기존 연격 스냅샷으로 취급하지 않는다", async () => {
   const {applyPinnacleBuild} = await import("../../src/domain/combat/pinnacle-apply.ts");
   const p = pinnaclePreset(pinnacleFixture(),"222")!;
-  const result = applyPinnacleBuild(p,p.gems,"222",()=>true,undefined,"auto",true)!;
+  const result = applyPinnacleBuild(p,p.gems,"222",undefined,"auto",true)!;
   assert.ok(!result.preserveRoster);
   assert.deepEqual(result.profile.equipment,p.equipment);
   assert.deepEqual(result.gems.map(g=>g.level),p.gems.map(g=>g.level));
   assert.ok(result.priority.includes("적룡포"));
+});
+
+test("절제 조회본에 집중 스킬이 없어도 절정 프리셋의 레벨과 열린 트포를 모두 채운다",async()=>{
+  const {applyPinnacleBuild}=await import("../../src/domain/combat/pinnacle-apply.ts");
+  const {changeCombatStyle}=await import("../../src/domain/combat/part-two-style.ts");
+  const {GLAVIER_SKILL_TRIPODS}=await import("../../src/data/generated/glavier-skill-data.ts");
+  const p=pinnacleFixture();
+  p.skills=mapCharacterResponse({apiVersion:11,skills:["반월섬","맹룡열파","청룡진","회선창","선풍참혼","철량추"]
+    .map(Name=>({Name,Level:14}))}).skills;
+  const input=changeCombatStyle(changeCombatStyle(p,"절제"),"절정");
+  const before=structuredClone(input);
+  for(const code of ["222","333","113","122"] as const) {
+    for(const mode of (code==="222"?["auto","basic","four","iron"] as const:["auto"] as const)){
+      const plan=applyPinnacleBuild(input,p.gems,code,undefined,mode,true)!;
+      const active=plan.profile.skills.filter(s=>plan.priority.includes(s.name));
+      assert.equal(active.length,plan.priority.length);
+      assert.equal(spentPoints(active),code==="222"?(mode==="iron"?432:452):468);
+      for(const skill of active){
+        assert.equal(skill.level,code==="222"
+          ? ["적룡포","사두룡격","유성강천","굉열파"].includes(skill.name)?14:["회선창","질풍참"].includes(skill.name)?7:10
+          : skill.name==="반월섬"?12:skill.name==="청룡진"?10:14);
+        GLAVIER_SKILL_TRIPODS[skill.name].forEach((tier,i)=>{
+          const t=skill.tripods[i].name;
+          if(skill.level>=[4,7,10][i])assert.ok(tier.includes(t),skill.name+" "+t);
+          else assert.equal(t,"없음");
+        });
+      }
+      assert.deepEqual(active.find(s=>s.name==="굉열파")?.tripods.map(t=>t.name),["재빠른 손놀림","파괴하는 창","공파섬"]);
+      assert.deepEqual(plan.profile.skills.find(s=>s.name==="적룡필살")?.tripods.map(t=>t.name),["관통 필살"]);
+      assert.deepEqual(input,before);
+    }
+  }
+  const direct=applyPinnacleBuild(input,p.gems,"222")!;
+  assert.equal(spentPoints(direct.profile.skills.filter(s=>direct.priority.includes(s.name))),452);
 });
 
 test("연격 세부 프리셋은 장비와 특성, 보석 수량을 유지하고 구성을 교체한다", async () => {
@@ -3352,7 +3540,7 @@ test("연격 세부 프리셋은 장비와 특성, 보석 수량을 유지하고
   const original = pinnacleFixture();
   const p = pinnaclePreset(original,"222")!;
   for(const mode of ["basic","iron","four"] as const) {
-    const result=applyPinnacleBuild(p,p.gems,"222",()=>true,undefined,mode)!;
+    const result=applyPinnacleBuild(p,p.gems,"222",undefined,mode)!;
     const active=result.profile.skills.filter(s=>result.priority.includes(s.name));
     assert.deepEqual(result.profile.equipment,p.equipment);
     assert.deepEqual(result.profile.arkPassive.stats,p.arkPassive.stats);

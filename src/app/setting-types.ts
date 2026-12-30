@@ -90,6 +90,7 @@ export type SavedSettingSnapshot = {
   allCycleCooldown: boolean;
   allCycleBackAttackRate: string;
   allCycleCooldownRate: string;
+  presetCooldowns?: import("../domain/combat/preset-cooldown.ts").CooldownSettings;
   supportRageBuff?: boolean;
   selectedFood?: import("../domain/combat/part-two-attack.ts").AttackFood | "azena" | "none" | "blessing" | "wine";
   mealPercent?: number;

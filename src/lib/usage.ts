@@ -1,5 +1,6 @@
 import type {Build,Phase} from "./build-usage.ts";
-type Action = "search" | "chat" | "222" | "333" | "113" | "122";
+import type { Outcome } from "./consult-health.ts";
+type Action = "search" | Outcome | "222" | "333" | "113" | "122";
 const key="lochanglab:daily-usage";
 export const koreanDay=(now:number)=>new Date(now+9*3600000).toISOString().slice(0,10);
 let send:(action:Action|"visit"|"time",seconds:number,now:number)=>void=()=>{};
@@ -11,7 +12,7 @@ export function trackBuild(phase:Phase,id:string,build:Build|null){
 }
 export function startUsage(){
   const endpoint=process.env.NEXT_PUBLIC_SETTING_ADVISOR_URL;
-  if(!endpoint || !["lochanglab.pages.dev","sev1004.github.io"].includes(location.hostname)
+  if(!endpoint || !["loafit.pages.dev","lochanglab.pages.dev","sev1004.github.io"].includes(location.hostname)
       || navigator.doNotTrack==="1" || (navigator as Navigator & {globalPrivacyControl?:boolean}).globalPrivacyControl) return;
   const sender = async (phase:Phase,id:string,build:Build)=>{
     try{

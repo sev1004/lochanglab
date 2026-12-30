@@ -62,20 +62,35 @@ export function matchedFlurryRows(skills: readonly {
   }))];
 }
 
+// Preserve the reported gauge rows. For a tripod comparison, use the same 140% / no acceleration
+// observations in 절제 DB 프레임, rather than mixing the accelerated 52F and 36F rows with base casts.
+const baseFrames:Partial<Record<typeof flurryRows[number][0],Record<string,number>>> = {
+  맹룡열파:{"우회 베기":58,"추가 베기":106,"정교한 베기":134},
+  반월섬:{"강풍 베기":41,"돌격 베기":97},
+};
+export function motionReference(index:number) {
+  const [skill,tags,,seconds]=flurryRows[index];
+  const frames=baseFrames[skill]?.[tags.join(" ")];
+  return frames==null ? {seconds,condition:"제보표 · 공속과 가속 보석 미확인"} :
+    {seconds:frames/60,condition:"절제 DB · 공속 140% · 가속 미장착"};
+}
+
 // Compare motion occupancy once per cast. Never substitute it for cooldown.
 export function motionChanges(before: readonly number[], after: readonly number[]) {
   return after.flatMap(index => {
-    const [skill, , , seconds] = flurryRows[index];
+    const [skill] = flurryRows[index];
+    const {seconds,condition}=motionReference(index);
     const prior = before.find(i => flurryRows[i][0] === skill);
     if (prior == null) return [];
-    const previous = flurryRows[prior][3];
+    const {seconds:previous,condition:beforeCondition}=motionReference(prior);
+    if(condition!==beforeCondition) return [];
     const deltaMs = Math.round((seconds - previous) * 1000);
     if (!deltaMs) return [];
     const amount = (Math.abs(deltaMs) / 1000).toFixed(3);
     const note = deltaMs > 0
       ? "보스가 자주 움직이면 끝까지 맞히기 어려워 추천하지 않아요."
       : "모션이 간결해 움직이는 보스에게 맞히고 다음 행동으로 이어가기 좋아요.";
-    return [{ skill, deltaMs, text: skill + " 1회 모션 " + previous.toFixed(3) + "초 → " +
+    return [{ skill, deltaMs, text: skill + " (" + condition + ") 1회 모션 " + previous.toFixed(3) + "초 → " +
       seconds.toFixed(3) + "초 (" + amount + "초 " + (deltaMs > 0 ? "증가" : "단축") + "). " + note }];
   });
 }
