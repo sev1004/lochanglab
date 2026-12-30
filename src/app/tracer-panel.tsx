@@ -39,6 +39,11 @@ function TracerBuild({profile:p,style}:{profile:CharacterProfile;style:TracerSty
   const [duration,time]=useState(60);
   const [shots,change]=useState<Shot[]>([]);
   const [attack,setAttack]=useState<number>();
+  const [allSkills,showAll]=useState(false);
+  const catalogShots=useMemo(()=>p.skills.map(skill=>({skill,shot:tracerShot(p,skill.name)})),[p]);
+  const quasar=style==="퀘이사 프로토콜"?stats.effects.quasar:null;
+  const visible=catalogShots.filter(({skill,shot})=>allSkills||skill.level>=4||shot.tripods.length>0||
+    (quasar?shot.bow==="퀘이사 보우":skill.name==="궁니르"));
   const names=[...new Set([...p.skills.map(x=>x.name),...extra])];
   const make=(name:string,at:number)=>{
     const shot=tracerShot(p,name,at);
@@ -46,6 +51,7 @@ function TracerBuild({profile:p,style}:{profile:CharacterProfile;style:TracerSty
     return shot;
   };
   const patch=(i:number,v:Partial<Shot>)=>change(prev=>prev.map((s,j)=>j===i?{...s,...v}:s));
+  const append=(name:string)=>change(prev=>[...prev,make(name,(prev.at(-1)?.at??-1)+1)]);
   const valid=duration>0&&shots.every((s,i)=>s.at>=0&&s.at<duration&&(!i||s.at>=shots[i-1].at));
   const result=valid?calculateTracer({...stats,common:{...stats.common,attack:attack??stats.common.attack}},style,grid,shots,duration,policy):null;
   return (
@@ -56,9 +62,13 @@ function TracerBuild({profile:p,style}:{profile:CharacterProfile;style:TracerSty
         <div><small>기록한 시전</small><strong>{shots.length}회</strong></div>
         <div aria-live="polite"><small>입력 기준 보스 DPS</small><strong>{fmt(result?.dps??null)}</strong></div>
       </div>
-      <p>보스 배율 46% · 인벤 코어 자료로 검증 중입니다. 조회된 셀레스티얼 특화·패시브 및 확인된 트포만 반영해요. 퀘이사 전용 패시브는 미반영입니다. 스타일 변경 시 아래 입력을 초기화합니다.</p>
+      <p>보스 배율 46% · 조회한 스타일의 패시브와 확인된 트포만 반영해요. 스타일을 바꾸면 아래 입력이 초기화됩니다.</p>
+      {style!==tracerStyle(p)&&<p role="alert">조회한 캐릭터와 다른 스타일입니다. 전용 패시브가 빠질 수 있어요.</p>}
       <article>
         <h2>질서 코어</h2>
+        {stats.effects.gridRequires[style]&&(
+          <p role="alert">{stats.effects.gridRequires[style]} 습득이 확인되지 않아 질서 코어 효과를 제외했어요.</p>
+        )}
         {initial.unknown.length>0&&<p>등급·포인트 확인 필요 · {initial.unknown.join(", ")}</p>}
         <div className="tracer-grid">
           {slots.map(slot=>{
@@ -81,6 +91,24 @@ function TracerBuild({profile:p,style}:{profile:CharacterProfile;style:TracerSty
             );
           })}
         </div>
+        {quasar&&(
+          <div className="tracer-fields">
+            {quasar.learned?(
+              <p>포톤 최대 {quasar.max||"—"}개 · 기록한 소모량 {result?.photonTotal??"—"}개<br/>
+                솔라 인퓨전 공이속 +{quasar.speed}% · 치명타 시 피해 +{quasar.critical}%</p>
+            ):<p>퀘이사 프로토콜 습득 정보가 없습니다. 포톤 소모량은 미확인입니다.</p>}
+            {quasar.chain>0&&(
+              <label>크로스 체인 · 추가 볼트 {quasar.bolts}발
+                <select value={policy.chain??""} onChange={e=>setPolicy({...policy,chain:e.target.value as Interpretation["chain"]})}>
+                  <option value="">미확인 · 계산 보류</option>
+                  <option value="total">전체 +{quasar.chain}%</option>
+                  <option value="each">발당 +{quasar.chain}%</option>
+                  <option value="miss">추가 볼트 미적중</option>
+                </select>
+              </label>
+            )}
+          </div>
+        )}
         {style==="셀레스티얼 보우" && stats.effects.specDraw>0 && (
           <div className="tracer-fields">
             <label>궁니르 특화 적용
@@ -106,14 +134,43 @@ function TracerBuild({profile:p,style}:{profile:CharacterProfile;style:TracerSty
         </details>
         )}
       </article>
+      {catalogShots.length>0&&(
+        <article>
+          <header>
+            <h2>조회 스킬 · {visible.length}개</h2>
+            <button type="button" aria-pressed={allSkills} onClick={()=>showAll(!allSkills)}>
+              {allSkills?"주요 스킬만":"전체 "+catalogShots.length+"개 보기"}
+            </button>
+          </header>
+          <p>스킬을 누르면 아래 시전 기록에 추가돼요. 피해는 현재 레벨의 원본 툴팁 수치입니다.</p>
+          <div className="tracer-library">
+            {visible.map(({skill,shot})=>{
+              const values=shot.reference?.variants??[];
+              return (
+                <button key={skill.name} type="button" onClick={()=>append(skill.name)} aria-label={skill.name+" 추가"}>
+                  {skill.icon&&<img src={skill.icon} alt="" width="36" height="36"/>}
+                  <span>
+                    <b>{skill.name} <small>Lv.{skill.level}</small></b>
+                    <span>{values.length>1?values.length+"가지 조건":fmt(values[0]?.damage??null)}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </article>
+      )}
       <article>
-        <h2>스킬별 시전 기록</h2>
+        <header>
+          <h2>스킬별 시전 기록</h2>
+          {shots.length>0&&<span>툴팁 피해 합계 <strong>{fmt(result?.referenceTotal??null)}</strong></span>}
+        </header>
+        <p>툴팁 합계는 원문 비교용으로만 표시해요. 보정이 중복되지 않도록 보스 DPS 계산에는 쓰지 않습니다.</p>
         <p>기준 피해에 공격력과 스킬 계수만 반영한 비치명 피해를 입력하세요. 또는 계수와 상수를 모두 넣으세요. 각인·보석·공통 피해·코어·치명·방어력은 이후에 반영합니다.</p>
         <div className="tracer-fields">
           <label>전투 시간 (초)<input type="number" min="1" value={duration||""} onChange={e=>time(+e.target.value)}/></label>
           <label>공격력 직접 지정<input type="number" min="1" value={attack??""} placeholder={String(stats.common.attack??"")} onChange={e=>setAttack(num(e.target.value))}/></label>
           <label>스킬 추가
-            <select aria-label="스킬 추가" value="" onChange={e=>change([...shots,make(e.target.value,(shots.at(-1)?.at??-1)+1)])}>
+            <select aria-label="스킬 추가" value="" onChange={e=>append(e.target.value)}>
               <option value="" disabled>스킬 선택</option>
               {options(names)}
             </select>
@@ -123,14 +180,35 @@ function TracerBuild({profile:p,style}:{profile:CharacterProfile;style:TracerSty
         {shots.map((s,i)=>{
           const row=result?.rows[i];
           const c=row?.changes;
+          const variants=s.reference?.variants??[];
+          const selected=variants[s.variant??-1];
           return (
-            <section className="tracer-shot" key={i}>
+            <section className="tracer-shot" key={i} data-ui-width-group="tracer-shot">
               <header>
                 <b>{i+1}. {s.name}</b>
                 <strong>{row?.pending.length?"확인 필요":fmt(row?.damage??null)}</strong>
                 <button type="button" onClick={()=>change(shots.filter((_,j)=>i!==j))}>삭제</button>
               </header>
-              <div className="tracer-fields">
+              {variants.length>0&&(
+                <div className="tracer-fields tracer-reference" data-ui-width-row="">
+                  {variants.length>1&&(
+                    <label>조회 원문 조건
+                      <select value={s.variant??""} onChange={e=>{
+                        const variant=num(e.target.value);
+                        patch(i,{variant,overdraw:variants[variant??-1]?.draw===3&&s.overdraw});
+                      }}>
+                        <option value="">조건 선택</option>
+                        {variants.map((v,k)=><option key={v.label} value={k}>{v.label} · {fmt(v.damage)}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  <div>
+                    <small>조회 툴팁 {selected&&selected.hits.length>1&&" · "+selected.hits.map(n=>fmt(n)).join(" + ")}</small>
+                    <strong>{fmt(row?.referenceDamage??null)}</strong>
+                  </div>
+                </div>
+              )}
+              <div className="tracer-fields" data-ui-width-row="">
                 <label>시전 시각 (초)<input type="number" step="0.1" value={s.at} onChange={e=>patch(i,{at:+e.target.value})}/></label>
                 <label>기준 피해<input type="number" min="1" value={s.base??""} onChange={e=>patch(i,{base:num(e.target.value)})}/></label>
                 <label>활 분류<select value={s.bow} onChange={e=>patch(i,{bow:e.target.value as CastBow})}>{options(["롱 보우","크로스 보우","퀘이사 보우","기타"])}</select></label>
@@ -138,9 +216,25 @@ function TracerBuild({profile:p,style}:{profile:CharacterProfile;style:TracerSty
                 <label>방향 판정<select value={s.direction} onChange={e=>patch(i,{direction:e.target.value as Shot["direction"]})}>{options(["미확인","비방향","방향"])}</select></label>
               </div>
               <div className="tracer-actions">
-                {([["hit","피해 적중"],["overdraw","오버 드로우"],["stage3","드로우 3단계"],["solar","솔라 인퓨전 소모"],["mana","마나 사용"],["awakening","각성기"]] as const).map(([k,label])=>(
-                  <label key={k}><input type="checkbox" checked={s[k]??(k==="hit")} onChange={e=>patch(i,{[k]:e.target.checked})}/>{label}</label>
+                {([["hit","피해 적중"],["overdraw","오버 드로우"],["stage3","드로우 3단계"],["mana","마나 사용"],["awakening","각성기"]] as const).map(([k,label])=>(
+                  (k==="overdraw"&&s.name!=="궁니르")||(k==="stage3"&&(s.name!=="궁니르"||variants.length>0))?null:(
+                    <label key={k}>
+                      <input type="checkbox" checked={s[k]??(k==="hit")} onChange={e=>patch(i,k==="overdraw"&&e.target.checked
+                        ?{overdraw:true,variant:variants.length?variants.findIndex(v=>v.draw===3):undefined}
+                        :{[k]:e.target.checked})}/>
+                      {label}
+                    </label>
+                  )
                 ))}
+                {quasar&&s.bow==="퀘이사 보우"&&(
+                  <label>솔라 인퓨전
+                    <select value={s.solar==null?"":String(s.solar)} onChange={e=>patch(i,{solar:e.target.value===""?undefined:e.target.value==="true"})}>
+                      <option value="">자동</option>
+                      <option value="true">소모</option>
+                      <option value="false">미소모</option>
+                    </select>
+                  </label>
+                )}
               </div>
               <details>
                 <summary>피해 계수와 트포 · {s.tripods.join(" / ")||"미선택"}</summary>
@@ -165,12 +259,15 @@ function TracerBuild({profile:p,style}:{profile:CharacterProfile;style:TracerSty
                   코어 {row.multiplier.toFixed(4)}배 · 치적 {(row.crit*100).toFixed(2)}% · {style==="셀레스티얼 보우"?"시전 후 집중 "+row.focus:"스텔라 "+row.charge}중첩
                   {" · 직업 "+row.passive.toFixed(4)+"배 · 트포 "+row.tripod.toFixed(4)+"배"}
                   {s.operation!==row.cast.operation&&" · 일반 조작 전환"}
-                  {c.reset&&" · "+c.reset+" 초기화"}{c.arrows>0&&" · 포톤 +"+c.arrows+"개 소모"}
+                  {c.reset&&" · "+c.reset+" 초기화"}
+                  {row.photons!=null?" · 포톤 "+row.photons+"개 소모":c.arrows>0&&" · 포톤 추가 소모 "+c.arrows+"개"}
+                  {row.chain&&" · 크로스 체인 소모"}
+                  {row.infusion&&" · 솔라 인퓨전 소모"}
                   {row.cooldown!=null&&" · 쿨 "+row.cooldown.toFixed(2)+"초"}
                   {row.wait>0&&" · 쿨 부족 "+row.wait.toFixed(2)+"초"}
                   {c.incomingCrit>1&&" · 약점 공략"}
                   {c.attackSpeed>0&&" · 공속 +"+c.attackSpeed+"%"}
-                  {c.quasarReduction>0&&" · 퀘이사 쿨 −2초"}
+                  {c.quasarReduction>0&&" · 퀘이사 쿨 −"+c.quasarReduction+"초"}
                   {c.focus>0&&" · 집중 +"+c.focus}
                   {c.silverFlat>0&&" · 실버 +"+c.silverFlat}
                   {c.silver!==1&&" · 실버 수급 ×"+c.silver.toFixed(3)}
@@ -184,6 +281,7 @@ function TracerBuild({profile:p,style}:{profile:CharacterProfile;style:TracerSty
         })}
         <details>
           <summary>적용 범위와 확인할 항목</summary>
+          <p>스택 스킬은 최대 충전 상태에서 시작하고 순차 충전으로 계산해요. 두 번째 충전 시점은 실측 전입니다. 포톤 소모량은 여러 번 변신한 기록도 합산해요.</p>
           <p>시전 단위로 운명과 중첩을 계산합니다. 자원 부족과 시전 간격은 자동 보정하지 않습니다. 공격력 직접 지정은 계수 방식에만 적용됩니다. 공격력 외 수치는 현재 조회본 기준입니다.</p>
           {stats.common.warnings.filter(x=>!/습득 패시브 정보 없음|집중 피해|절정|절제|듀얼 게이지/.test(x)).map(w=><p key={w}>{w}</p>)}
         </details>

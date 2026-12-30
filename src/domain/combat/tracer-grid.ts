@@ -45,6 +45,7 @@ export type Cast={
 };
 export type Interpretation={
   shooter?:"all"|"skill"; gungnir?:"only"|"product"|"sum";
+  chain?:"total"|"each"|"miss";
 };
 export function timeline(style:TracerStyle,grid:Grid,casts:Cast[],interpretation:Interpretation={}){
   for(const slot of slots){
@@ -74,7 +75,7 @@ export function timeline(style:TracerStyle,grid:Grid,casts:Cast[],interpretation
     const pending=new Set<string>();
     const changes={fixedCooldown:null as number|null, cooldownDelta:0, reset:"", quasarReduction:0,
       castSpeed:0, attackSpeed:0, mana:1, silver:1, silverFlat:0, focus:0, arrows:0,solarEnergy:1,stagger:1,
-      guaranteed:false, conversion:0, incomingCrit:t<weakUntil?1.08:1};
+      guaranteed:false, conversion:0, incomingCrit:t<weakUntil?1.08:1, instantInfusion:false};
     for(const slot of slots){
       const c=grid[slot];
       if(!c||c.point<10)continue;
@@ -143,6 +144,7 @@ export function timeline(style:TracerStyle,grid:Grid,casts:Cast[],interpretation
           if(q){
             add(2.5);repeat(.25);
             if(active){
+              changes.instantInfusion=true;
               if(cast.solar)changes.quasarReduction=2;
               add(p17?tier(10,12):4);
             }

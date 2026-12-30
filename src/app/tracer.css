@@ -28,7 +28,20 @@
 .tracer-actions label {display:flex;align-items:center;gap:4px}
 .tracer-shell button[aria-pressed="true"] {border-color:#e7b875;color:#ffdda6;background:#392e25}
 .tracer-shell button:hover {border-color:#a5c7fd}
+.tracer-library {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,224px),1fr));gap:8px}
+.tracer-shell .tracer-library button {height:70px;display:flex;align-items:center;gap:10px;text-align:left;cursor:pointer}
+.tracer-library img {border-radius:7px;background:#243046;flex:none}
+.tracer-library button>span,.tracer-reference>div {display:grid;gap:4px;min-width:0}
+.tracer-library button span span {color:#8ee6db;font-variant-numeric:tabular-nums}
+.tracer-reference {align-items:center;border-bottom:1px solid #303c54;padding-bottom:12px}
+.tracer-reference>div {text-align:right}
+.tracer-shell .tracer-actions select {width:auto}
+.tracer-shell .tracer-actions label {min-height:38px}
 @media (max-width:580px) {
+  .tracer-library {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tracer-shell .tracer-library button {font-size:13px;height:88px;gap:6px}
+  .tracer-library img {width:28px;height:28px}
+  .tracer-shell .tracer-reference {grid-template-columns:1fr}
   .tracer-shell :is(article,.tracer-shot,.tracer-summary>div){padding:11px}
   .tracer-shell :is(.tracer-summary,.tracer-fields){grid-template-columns:repeat(2,minmax(0,1fr))}
   .tracer-shell .tracer-core {grid-template-columns:auto 1fr 67px 61px}
