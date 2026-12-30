@@ -2,13 +2,14 @@ import {celestial,quasarTimeline,readTracerEffects,tripodModifiers} from "./trac
 import {readTracerTooltip,type TracerTooltip} from "./tracer-tooltip.ts";
 import type { CharacterProfile, EngravingProfile } from "../character/character-mapper.ts";
 import { PART_TWO_BOSS_SCALE } from "./combat-engine.ts";
-import { calculatePartTwo } from "./part-two.ts";
+import { calculatePartTwo, tooltipBaseAttack } from "./part-two.ts";
+import {tracerCoefficients} from "./tracer-coefficients.ts";
 import { actionKey, basic, compact, styles, timeline, readGrid, type TracerStyle,type Cast,type Grid,type Interpretation } from "./tracer-grid.ts";
 
 export type Shot=Cast & {
   // Flat input is pre-crit and pre-defense, at the specified character attack.
   base?:number; coefficient?:number; constant?:number;
-  reference?:TracerTooltip; variant?:number;
+  reference?:TracerTooltip; variant?:number; level?:number;
   direction:"비방향"|"방향"|"미확인";
   focusBefore?:number; awakening?:boolean; mana?:boolean; cooldown?:number; bonus?:number;
 };
@@ -27,7 +28,7 @@ export function tracerShot(profile:CharacterProfile,name:string,at=0):Shot{
     /크로스\s*보우/.test(text)?"크로스 보우":/롱\s*보우/.test(text)?"롱 보우":"기타";
   const operation=(["드로우","홀딩","캐스팅"] as const).find(op=>(raw?.Type??skill?.type??text).includes(op))??"일반";
   const reference=readTracerTooltip(name,raw?.Tooltip,raw?.Level);
-  return {name,at,bow,operation,reference,variant:reference.variants.length===1?0:undefined,
+  return {name,at,bow,operation,reference,level:raw?.Level,variant:reference.variants.length===1?0:undefined,
     tripods:skill?.tripods.map(t=>t.name).filter(t=>t!=="없음")??[],
     direction:/(백|헤드)\s*어택/.test(text)?"방향":text.includes("CommonSkillTitle")?"비방향":"미확인",
     awakening:raw?.IsAwakening??(Number(raw?.SkillType)===100||Number(raw?.SkillType)===101),
@@ -52,12 +53,15 @@ export function tracerStats(profile:CharacterProfile){
     arkGrid:{...profile.arkGrid,cores:profile.arkGrid.cores.filter(c=>!styles.some(s=>Object.keys(readGrid([c],s).grid).length))},
   },profile.gems);
   const sheetMove=profile.partTwo?.moveSpeed!=null||profile.raw.profile?.Stats?.some(x=>x.Type==="이동 속도");
-  return {common,sheetMove,effects:readTracerEffects(profile),hitMaster:option(profile.engravingDetails,"타격의 대가","damage"),
+  const amp=common.inputs?.amplification;
+  const observed=tooltipBaseAttack(profile);
+  const tooltipAttack=observed!=null&&amp!=null&&amp>0?observed/(1+amp/14000):null;
+  return {common,tooltipAttack,sheetMove,effects:readTracerEffects(profile),hitMaster:option(profile.engravingDetails,"타격의 대가","damage"),
     allOut:option(profile.engravingDetails,"속전속결","damage"),allOutSpeed:option(profile.engravingDetails,"속전속결","speed")};
 }
 
 export function calculateTracer(stats:ReturnType<typeof tracerStats>,style:TracerStyle,grid:Grid,
-  shots:Shot[],seconds:number,policy:Interpretation={}){
+  shots:Shot[],seconds:number,policy:Interpretation & {estimateBoss?:boolean}={}){
   if(!Number.isFinite(seconds)||seconds<=0||shots.some(x=>x.at>=seconds))throw Error("모든 시전 시각은 전투 시간 안에 있어야 해요.");
   const {common,hitMaster,allOut,allOutSpeed}=stats;
   const rules=common.combatRules;
@@ -124,7 +128,13 @@ export function calculateTracer(stats:ReturnType<typeof tracerStats>,style:Trace
       (1+(hm??0)/100)*(1+(channel?allOut??0:0)/100)*(s.mana?rules.mana:1)*captain*
       (1+(gem?.damage??0)/100)*(1+(s.bonus??0)/100)*common.enemyMultiplier*
       (1+(common.additional??0)/100)*(1+(common.card??0)/100)*(1+(common.species??0)/100)*defense*roll;
-    const base=s.base??(s.coefficient!=null&&common.attack!=null&&s.constant!=null?common.attack*s.coefficient+s.constant:null);
+    const condition=s.reference?.variants[s.variant??-1]?.label;
+    const fit=tracerCoefficients(s.name,s.level,condition);
+    const tooltipEstimate=fit&&stats.tooltipAttack!=null?fit[0]*stats.tooltipAttack+fit[1]:null;
+    // The combat path already uses final attack including amplification.
+    const estimated=!!(damageCast&&policy.estimateBoss&&fit&&s.base==null&&s.coefficient==null&&s.constant==null&&common.attack!=null);
+    const base=s.base??(estimated&&fit?common.attack!*fit[0]+fit[1]:
+      s.coefficient!=null&&common.attack!=null&&s.constant!=null?common.attack*s.coefficient+s.constant:null);
     if(base==null||!Number.isFinite(base)||base<=0)pending.push("기준 피해");
     if(!Number.isFinite(multiplier)||multiplier<0)pending.push("공통 배율");
     if(!damageCast)pending.length=0;
@@ -132,7 +142,7 @@ export function calculateTracer(stats:ReturnType<typeof tracerStats>,style:Trace
     const damage=!damageCast?0:pending.length||base==null?null:base*multiplier;
     const referenceDamage=!damageCast?0:s.reference?.variants[s.variant??-1]?.damage??null;
     const photons=q?.photons==null?null:q.photons+c.arrows;
-    return {...entry,damage,referenceDamage,photons,chain:q?.consume,infusion:q?.spent,
+    return {...entry,damage,referenceDamage,fit,tooltipEstimate,estimated,photons,chain:q?.consume,infusion:q?.spent,
       pending,cooldown,wait,crit,focus,passive:passive.multiplier,tripod:tips[i].multiplier,castSpeed:c.castSpeed+tips[i].speed+passive.speed+(gem?.castSpeed??0)+(channel?allOutSpeed??0:0)};
   });
   const total=rows.length&&rows.every(x=>x.damage!==null)?rows.reduce((sum,x)=>sum+x.damage!,0):null;

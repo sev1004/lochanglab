@@ -6,6 +6,26 @@ import {tracerShot,tracerStats,tracerStyle,calculateTracer} from '../../src/doma
 import {readTracerTooltip} from '../../src/domain/combat/tracer-tooltip.ts';
 
 const [bow,quasar]=styles;
+test("툴팁 역산과 최종공 기준 선택 추정, 직접 입력을 분리한다",()=>{
+  const p=mapCharacterResponse({apiVersion:11,profile:{CharacterClassName:"트레이서"}});
+  const stats=tracerStats(p);
+  stats.common.attack=900000;
+  stats.tooltipAttack=540147/(1+5088/14000);
+  const s={...tracerShot(p,"궁니르"),level:1,variant:2,
+    reference:readTracerTooltip("궁니르",description("드로우 단계에 따라 1단계 #10 2단계 #20 3단계 #30의 피해"),10)};
+  const calc=(shot:typeof s & {base?:number;coefficient?:number},estimateBoss=true)=>
+    calculateTracer(stats,bow,{},[shot],30,{estimateBoss}).rows[0];
+  assert.equal(calc(s,false).damage,null);
+  assert.equal(Math.round(calc(s).tooltipEstimate!),49898004);
+  assert.equal(calc(s).estimated,true);
+  assert.ok(calc(s).damage);
+  const [m,b]=calc(s).fit!;
+  assert.equal(calc(s).damage,calc({...s,base:900000*m+b}).damage);
+  assert.equal(calc({...s,base:100}).estimated,false);
+  assert.equal(calc({...s,coefficient:1}).damage,null);
+  assert.equal(calc({...s,level:2}).damage,null);
+  assert.equal(calc({...s,hit:false}).damage,0);
+});
 const core=(name:string,point=17,grade:Core["grade"]="고대")=>({name,point,grade});
 const cast=(name:string,at=0,opts:Partial<Cast>={}):Cast=>({name,at,bow:"기타",operation:"일반",tripods:[],...opts});
 const near=(a:number,b:number)=>assert.ok(Math.abs(a-b)<1e-8*Math.max(1,b),a+" != "+b);

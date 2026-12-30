@@ -35,7 +35,7 @@ function TracerBuild({profile:p,style}:{profile:CharacterProfile;style:TracerSty
   const stats=useMemo(()=>tracerStats(p),[p]);
   const initial=readGrid(p.arkGrid.cores,style);
   const [grid,setGrid]=useState<Grid>(initial.grid);
-  const [policy,setPolicy]=useState<Interpretation>({});
+  const [policy,setPolicy]=useState<Interpretation & {estimateBoss?:boolean}>({});
   const [duration,time]=useState(60);
   const [shots,change]=useState<Shot[]>([]);
   const [attack,setAttack]=useState<number>();
@@ -60,7 +60,7 @@ function TracerBuild({profile:p,style}:{profile:CharacterProfile;style:TracerSty
         <div><small>공격력 · {stats.common.attackSource}</small><strong>{fmt(attack??stats.common.attack)}</strong></div>
         <div><small>치명타 적중률</small><strong>{stats.common.crit.toFixed(2)}%</strong></div>
         <div><small>기록한 시전</small><strong>{shots.length}회</strong></div>
-        <div aria-live="polite"><small>입력 기준 보스 DPS</small><strong>{fmt(result?.dps??null)}</strong></div>
+        <div aria-live="polite"><small>{result?.rows.some(r=>r.estimated)?"보스 DPS · 계수 추정":"입력 기준 보스 DPS"}</small><strong>{fmt(result?.dps??null)}</strong></div>
       </div>
       <p>보스 배율 46% · 조회한 스타일의 패시브와 확인된 트포만 반영해요. 스타일을 바꾸면 아래 입력이 초기화됩니다.</p>
       {style!==tracerStyle(p)&&<p role="alert">조회한 캐릭터와 다른 스타일입니다. 전용 패시브가 빠질 수 있어요.</p>}
@@ -164,8 +164,11 @@ function TracerBuild({profile:p,style}:{profile:CharacterProfile;style:TracerSty
           <h2>스킬별 시전 기록</h2>
           {shots.length>0&&<span>툴팁 피해 합계 <strong>{fmt(result?.referenceTotal??null)}</strong></span>}
         </header>
-        <p>툴팁 합계는 원문 비교용으로만 표시해요. 보정이 중복되지 않도록 보스 DPS 계산에는 쓰지 않습니다.</p>
-        <p>기준 피해에 공격력과 스킬 계수만 반영한 비치명 피해를 입력하세요. 또는 계수와 상수를 모두 넣으세요. 각인·보석·공통 피해·코어·치명·방어력은 이후에 반영합니다.</p>
+        <label>
+          <input type="checkbox" checked={!!policy.estimateBoss} onChange={e=>setPolicy({...policy,estimateBoss:e.target.checked})}/>
+          역산 계수로 보스 DPS 추정
+        </label>
+        <p>조회 툴팁에서 검증한 계수를 최종 공격력에 적용합니다. 보스 실측 전이며 직접 입력한 기준 피해 또는 배율·상수가 우선해요. 계수가 없는 조건은 직접 입력하세요.</p>
         <div className="tracer-fields">
           <label>전투 시간 (초)<input type="number" min="1" value={duration||""} onChange={e=>time(+e.target.value)}/></label>
           <label>공격력 직접 지정<input type="number" min="1" value={attack??""} placeholder={String(stats.common.attack??"")} onChange={e=>setAttack(num(e.target.value))}/></label>
@@ -205,6 +208,11 @@ function TracerBuild({profile:p,style}:{profile:CharacterProfile;style:TracerSty
                   <div>
                     <small>조회 툴팁 {selected&&selected.hits.length>1&&" · "+selected.hits.map(n=>fmt(n)).join(" + ")}</small>
                     <strong>{fmt(row?.referenceDamage??null)}</strong>
+                    {selected&&s.hit!==false&&row&&(
+                      <small>{row.fit
+                        ? "역산 툴팁 "+fmt(row.tooltipEstimate)+" · 배율 "+row.fit[0].toFixed(5)+" · 상수 "+fmt(row.fit[1])
+                        : "해당 조건은 표본 부족"}</small>
+                    )}
                   </div>
                 </div>
               )}
