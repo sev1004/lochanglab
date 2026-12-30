@@ -1,5 +1,6 @@
 "use client";
 
+import { TracerPanel } from "./tracer-panel";
 import { ORIGINAL_REFERENCE } from "./setting-types";
 import { loadAttackSettings, saveAttackSettings } from "@/lib/attack-settings";
 import { attackFoods, isAttackFood } from "@/domain/combat/part-two-attack";
@@ -1288,6 +1289,7 @@ export default function Home() {
   const [characterName, setCharacterName] = useState("");
   const consultDraft=useRef<import("./combat-report").ConsultDraft>({});
   const [combatLog,attachLog]=useState<import("../lib/combat-report").ReportData>();
+  const [tracer,setTracer]=useState<CharacterProfile|null>(null);
   const [character, setCharacter] = useState<CharacterProfile | null>(null);
   const [restoringProfile, setRestoringProfile] = useState(true);
   const skipStartupRestore = useRef(false);
@@ -1521,6 +1523,15 @@ export default function Home() {
     setCriticalRateSynergyEnabled(false);
     setAttackMoveSpeedSynergyEnabled(false);
     automaticCycleKeyRef.current=null;
+    if(profile.className==="트레이서"){
+      setCharacter(null);
+      setTracer(profile);
+      setCharacterName(profile.name);
+      buildStart.current=null;
+      buildOrigin.current=null;
+      return;
+    }
+    setTracer(null);
     const profileWithClassSkill = ensureStyleSkills(profile);
     const cleanProfile = {
       ...profileWithClassSkill,
@@ -1608,7 +1619,7 @@ export default function Home() {
         if (stored) {
           const draft = await readDraft<SavedSettingSnapshot>(stored.source.name).catch(() => null);
           if (!active || skipStartupRestore.current) return;
-          if (draft?.current?.character?.partTwo && draft?.baseline?.character?.partTwo) {
+          if (stored.source.className!=="트레이서" && draft?.current?.character?.partTwo && draft?.baseline?.character?.partTwo) {
             setBaseline(draft.baseline);
             setComparisonSettingId(draft.referenceId ?? "");
             restoreSnapshot(draft.current);
@@ -3123,6 +3134,7 @@ export default function Home() {
     restoreSavedCycleRef.current = true;
     manualCycleEditRef.current = true;
     buildOrigin.current=null;
+    setTracer(null);
     const restored = ensureStyleSkills(snapshot.character);
     const characterWithClassSkill = restored.partTwo?.missingPet && !petCorrection(restored)?.needsCheck
       ? { ...restored, partTwo: { ...restored.partTwo, missingPet: undefined } }
@@ -3408,7 +3420,7 @@ export default function Home() {
         <div className="brand">
           <span className="brand-mark">G</span>
           <div>
-            <strong>창술사 DPS</strong>
+            <strong>LOAFIT</strong>
             <small>시뮬레이터 · v{appVersion}</small>
           </div>
         </div>
@@ -3512,7 +3524,9 @@ export default function Home() {
           </a>
         </section>
       ) : null}
-      {menu === "simulation" ? (
+      {menu === "simulation" && tracer ? (
+        <TracerPanel key={tracer.name} profile={tracer} />
+      ) : menu === "simulation" ? (
         <>
           {character ? (
             <section

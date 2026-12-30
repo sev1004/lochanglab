@@ -1,0 +1,36 @@
+.tracer-shell {
+  display:grid; gap:16px; padding:22px 0; color:#ebf0fa; font-size:14px; min-width:0; overflow-wrap:anywhere;
+}
+.tracer-shell :is(header, .tracer-actions) { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.tracer-shell header { justify-content:space-between; }
+.tracer-shell :is(h1,h2,p) {margin:0}
+.tracer-shell h1 {font-size:24px}
+.tracer-shell h2 {font-size:17px;color:#ffe0a0}
+.tracer-shell p,.tracer-shell small {color:#b1c2dd;line-height:1.6}
+.tracer-shell small {font-size:13px;font-weight:500}
+.tracer-shell :is(article,.tracer-shot,.tracer-summary>div) {
+  display:grid; gap:14px; background:#191e2c;border:1px solid #343d52;border-radius:14px;padding:18px; min-width:0;
+}
+.tracer-shell .tracer-shot {background:#121826}
+.tracer-shell :is(.tracer-summary,.tracer-grid,.tracer-fields){
+  display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));
+}
+.tracer-shell .tracer-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr))}
+.tracer-core {display:grid;grid-template-columns:auto 1fr 76px 64px; align-items:center;gap:6px}
+.tracer-core b {color:#ffd394}
+.tracer-shell strong {color:#7be7cd; font-size:19px; font-variant-numeric:tabular-nums}
+.tracer-shell summary {cursor:pointer; color:#a9cffa; padding:6px 0}
+.tracer-shell :is(select,button,input:not([type="checkbox"])) {
+  min-width:0;height:38px;font:inherit; border:1px solid #3d4860;background:#0f1521;color:#e6eeff;padding:0 9px;border-radius:7px;
+}
+.tracer-shell :is(select,input:not([type="checkbox"])) { width:100% }
+.tracer-fields label {display:grid;gap:6px;min-width:0;color:#bfcae0}
+.tracer-actions label {display:flex;align-items:center;gap:4px}
+.tracer-shell button[aria-pressed="true"] {border-color:#e7b875;color:#ffdda6;background:#392e25}
+.tracer-shell button:hover {border-color:#a5c7fd}
+@media (max-width:580px) {
+  .tracer-shell :is(article,.tracer-shot,.tracer-summary>div){padding:11px}
+  .tracer-shell :is(.tracer-summary,.tracer-fields){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tracer-shell .tracer-core {grid-template-columns:auto 1fr 67px 61px}
+  .tracer-shell :is(select,button){padding:0 4px}
+}
