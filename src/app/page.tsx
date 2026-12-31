@@ -1300,6 +1300,7 @@ export default function Home() {
   const [tracer,setTracer]=useState<CharacterProfile|null>(null);
   const [character, setCharacter] = useState<CharacterProfile | null>(null);
   const [restoringProfile, setRestoringProfile] = useState(true);
+  const [searchReady, setSearchReady] = useState(false);
   const skipStartupRestore = useRef(false);
   const supportRageBuff = !character?.partTwo && legacySupportRage;
   const [message, setMessage] = useState(
@@ -1608,6 +1609,7 @@ export default function Home() {
   }
   useEffect(() => {
     let active = true;
+    setSearchReady(true);
     async function boot() {
       if (!/^#(setting|s)=/.test(location.hash)) return loadLatestCharacter();
       const snapshot = await resolveSetting(location.hash);
@@ -3724,9 +3726,10 @@ export default function Home() {
             <form onSubmit={search}>
               <input
                 aria-label="캐릭터명"
+                disabled={!searchReady}
                 value={characterName}
                 onChange={(event) => setCharacterName(event.target.value)}
-                placeholder="캐릭터명 입력"
+                placeholder={searchReady ? "캐릭터명 입력" : "검색 준비 중…"}
                 maxLength={24}
               />
               <button type="submit" disabled={searching || !characterName.trim()}

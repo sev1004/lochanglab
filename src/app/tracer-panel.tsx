@@ -179,6 +179,32 @@ function comparison(
     },
   };
 }
+// The official Long Bow Mastery icon URL currently responds with HTML (404).
+function PassiveIcon({ src }: { src?: string | null }) {
+  const [failed, setFailed] = useState<string>();
+  if (!src || failed === src || src.endsWith("/ark_passive_01_39.png"))
+    return (
+      <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+        <rect width="28" height="28" rx="6" fill="#352950" />
+        <path
+          d="M5 5Q22 6 23 23L5 5ZM5 23L22 6M16 6H22V12"
+          fill="none"
+          stroke="#ffdb93"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  return (
+    <img
+      src={src}
+      width={28}
+      height={28}
+      alt=""
+      onError={() => setFailed(src)}
+    />
+  );
+}
 export function TracerPanel({
   frame,
   screen,
@@ -251,16 +277,13 @@ export function TracerPanel({
       {style === detected
         ? p.arkPassive.styles?.map((x) => (
             <span key={x.id}>
-              <img src={x.icon ?? undefined} width={28} height={28} alt="" />
+              <PassiveIcon src={x.icon} />
               {x.name}
             </span>
           ))
         : otherPassives.map(([name, id]) => (
             <span key={name}>
-              <img
-                width={28}
-                height={28}
-                alt=""
+              <PassiveIcon
                 src={
                   "https://cdn-lostark.game.onstove.com/efui_iconatlas/" +
                   (id < 10
