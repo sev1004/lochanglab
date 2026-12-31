@@ -93,7 +93,8 @@ function inputs(s: SavedSettingSnapshot, other: SavedSettingSnapshot): Inputs {
   condition("연가표식", !manual.noMark);
   condition("장비 추정 공격력", !!manual.useEstimate);
   condition("실험용 공격 20P", !!manual.attackCore20);
-  condition("동료", manual.companionPercent == null ? "미입력" : manual.companionPercent + "%");
+  condition("동료 조회 당시 보정", manual.companionPercent == null ? "미입력" : manual.companionPercent + "%");
+  condition("동료 추가 성장", (manual.companionGrowthPercent ?? 0) + "%p");
   const meal = s.mealPercent ?? (s.banquetBuff ? manual.banquetPercent ?? 4 : 0);
   condition("만찬", meal === 5 ? "VIP 만찬" : meal ? "기본 만찬" : "없음");
   const food=s.selectedFood??manual.food;

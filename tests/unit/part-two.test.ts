@@ -1,6 +1,8 @@
 import { GLAVIER_SKILL_BY_NAME, GLAVIER_SKILL_TRIPODS } from "../../src/data/generated/glavier-skill-data.ts";
 import { buffWeight, cycleRate } from "../../src/domain/combat/part-two-cycle.ts";
 import { settingDiff, skillDpsDiff } from "../../src/app/setting-diff.ts";
+import { formatCombatPower } from "../../src/app/format-combat-power.ts";
+import { combatPowerReference, simulateCombatPower } from "../../src/domain/combat/combat-power.ts";
 import type {
   SavedSettingSnapshot,
   SavedSettingComparisonSummary,
@@ -41,6 +43,17 @@ import {
   clearLegacySettings,
   SIMULATOR_PREFIX,
 } from "../../src/lib/simulator-storage.ts";
+
+test("조회 전투력은 API 문자열과 숫자를 같은 형식으로 표시하고 누락값은 숨긴다", () => {
+  for (const [CharacterClassName, CombatPower] of [["트레이서", "7,253.70"], ["창술사", 7253.7]] as const) {
+    const character = mapCharacterResponse({ ...fixture, profile: { CharacterClassName, CombatPower } });
+    assert.equal(formatCombatPower(character.apiCombatPower), "7,253.70");
+  }
+  assert.equal(formatCombatPower(0), "0.00");
+  for (const missing of [null, undefined, " ", "-", "1,23", NaN]) {
+    assert.equal(formatCombatPower(missing), null);
+  }
+});
 
 test("2부 초기화는 구 세팅만 제거하고 새 세팅과 인증 정보를 유지한다", () => {
   const prefix = "glavier-dps-simulator:";
@@ -1143,6 +1156,109 @@ function growthFixture() {
     ],
   });
 }
+function powerFixture() {
+  const raw = growthFixture().raw;
+  return mapCharacterResponse({
+    ...raw,
+    profile: { ...raw.profile, CombatPower: "10,000.00", CharacterClassName: "창술사",
+      Stats: [...raw.profile!.Stats!, { Type: "신속", Value: "577" }, { Type: "기량", Value: "1,179" }] },
+    skills: [{ Name: "적룡포", Level: 14, DamageGem: { Level: 10, Tooltip: "피해량 44% 증가" } }],
+    engravings: { Effects: [{ Name: "원한", Grade: "유물", Level: 4, EnhanceLevel: 1 }] },
+  });
+}
+
+test("전투력은 같은 단계 딜 각인 교체, 특성 재배분, 전투 도핑과 독립적이다", () => {
+  const p = powerFixture();
+  const ref = combatPowerReference(p);
+  assert.equal(simulateCombatPower(p)?.projected, 10000);
+  p.engravingDetails[0].name = "아드레날린";
+  p.partTwo = { swiftness: 477, prowess: 1279, food: "specialSkewer", banquetPercent: 5, attack: 9999999 };
+  assert.equal(simulateCombatPower(p)?.projected, 10000);
+  p.engravingDetails[0] = setEngravingStage(p.engravingDetails[0], 4, 7);
+  const expected = Math.round(1000000 * 1.2325 / 1.1875) / 100;
+  assert.equal(simulateCombatPower(p, p.gems, ref)?.projected, expected);
+  assert.equal(simulateCombatPower(p)?.projected, expected);
+  p.partTwo.missingPet = "특화";
+  assert.ok(simulateCombatPower(p)!.projected! > expected);
+  p.apiCombatPower = null;
+  assert.equal(simulateCombatPower(p), null);
+});
+
+test("보석 레벨은 보석 점수와 기본공에 각각 한 번 반영되고 원복된다", () => {
+  const p = powerFixture();
+  const upgraded = levelEquippedGems(p.gems, 12);
+  const expected = 10000 * (1.0719 / 1.061) * (103.53 / 103.13);
+  assert.equal(simulateCombatPower(p, upgraded)?.projected, Math.round(expected * 100) / 100);
+  assert.equal(simulateCombatPower(p, levelEquippedGems(upgraded, 10))?.projected, 10000);
+  assert.ok(simulateCombatPower(p, [])!.projected! < 10000);
+});
+
+test("전투력에 장비와 아크그리드를 곱하고 원본 점수에는 변경을 누적하지 않는다", () => {
+  const p = powerFixture();
+  const item = p.equipment.find(i => i.slot === "성물")!;
+  const gear = {...p, equipment: p.equipment.map(i => i === item ? editGrowth(i, { type: "phase", level: 9 }) : i)};
+  const power = simulateCombatPower(gear)!;
+  assert.ok(power.projected !== null && power.projected > 10000);
+  assert.deepEqual(power.changes.map(x => x.name), ["공격력", "연마·마력 주입"]);
+  const grid = setGridGem(p, "보스 피해", 120);
+  assert.equal(simulateCombatPower(grid)?.projected, 11300);
+  const core = setGridCore(grid, 3, { name: "현란한 공격", grade: "고대", point: 20 });
+  assert.equal(simulateCombatPower(core)?.projected, 11774.6);
+  assert.equal(simulateCombatPower(p)?.projected, 10000);
+});
+
+test("전투력은 마력 주입의 위상과 등급 원값에 35%를 적용하고 한 줄씩 버린다", () => {
+  const p = powerFixture();
+  const slot = p.equipment.findIndex(i => i.slot === "성물");
+  // 5위상 상급 111 × 1.60 × 1.35 → 239bp. 177 × 1.35 would give 238bp.
+  const change = (index: number, name: string, rank: number) => {
+    p.equipment[slot] = editGrowth(p.equipment[slot], { type: "magic", index, name, rank });
+  };
+  change(0, "스킬 피해", 3);
+  assert.equal(simulateCombatPower(p)?.projected, Math.round(1e6 * 10517 / 10579) / 100);
+  change(0, "스킬 위력", 3);
+  assert.equal(simulateCombatPower(p)?.projected, 10000);
+  change(2, "스킬 위력", 3);
+  assert.equal(simulateCombatPower(p)?.projected, Math.round(1e6 * 10578 / 10579) / 100);
+  p.equipment[slot] = editGrowth(p.equipment[slot], {
+    type: "magic", index: 0, name: "스킬 위력", rank: 3, amount: 9.99,
+  });
+  assert.equal(simulateCombatPower(p)?.projected, null);
+});
+
+test("동료 조회 보정은 기준에 포함하고 추가 성장은 편집본의 기본공에만 합산한다", () => {
+  const p = powerFixture();
+  const lookup = calculatePartTwo(p, p.gems);
+  p.partTwo = { companionPercent: 0.84 };
+  const original = calculatePartTwo(p, p.gems);
+  assert.equal(original.attack, lookup.attack);
+  const ref = combatPowerReference(p);
+  assert.equal(simulateCombatPower(p)?.projected, 10000);
+  p.partTwo.companionGrowthPercent = 0.10;
+  const edited = calculatePartTwo(p, p.gems);
+  assert.ok(Math.abs(edited.inputs!.companionPercent - 0.94) < 1e-9);
+  assert.ok(edited.attack! > original.attack!);
+  assert.equal(edited.attack, original.attack! + Math.round(1081393 * 0.10 / 103.97));
+  const power = simulateCombatPower(p, p.gems, ref);
+  assert.equal(power?.projected, Math.round(1e6 * 104.07 / 103.97) / 100);
+  assert.deepEqual(simulateCombatPower(p), power);
+  const upgraded = levelEquippedGems(p.gems, 12);
+  assert.equal(simulateCombatPower(p, upgraded)?.projected,
+    Math.round(1e6 * (1.0719 / 1.061) * (104.47 / 103.97)) / 100);
+  p.partTwo.companionGrowthPercent = 0;
+  assert.equal(simulateCombatPower(p)?.projected, 10000);
+  assert.equal(calculatePartTwo(p, p.gems).attack, original.attack);
+});
+
+test("보주 고정 점수는 효과 배율에서 빼고 미확인 보주는 계산을 보류한다", () => {
+  const p = powerFixture();
+  p.raw.equipment!.push({ Type: "보주", Name: "운율의 파도 보주", Tooltip: "최대 낙원력 : 1,000,000" });
+  const grid = setGridGem(p, "보스 피해", 120);
+  assert.equal(simulateCombatPower(grid)?.projected, 11298.13);
+  grid.raw.equipment!.at(-1)!.Name = "미확인";
+  assert.equal(simulateCombatPower(grid)?.projected, null);
+});
+
 test("2부 보구 5→9위상 환산은 부위 기본 효과와 세 줄을 한 번씩 적용하고 원본을 유지한다", () => {
   const p = growthFixture(),
     i = p.equipment.findIndex((e) => e.slot === "성물"),

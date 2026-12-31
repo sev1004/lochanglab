@@ -59,6 +59,7 @@ import {
   type ArkEffectProfile, type ArkGridCoreProfile, type GemProfile, type SkillProfile,
 } from "@/domain/character/character-systems-parser";
 import { loadLatestCharacter, lookupCharacter } from "@/lib/character-storage";
+import { CombatPower } from "./combat-power";
 import { SupportLink, type SupportBinding } from "./support-link";
 import { fetchCharacter, LostArkApiError, OPERATOR_API_ENABLED } from "@/lib/lostark-api/client";
 import { OperatorApiError } from "@/lib/lostark-api/operator-client";
@@ -3589,10 +3590,15 @@ export default function Home() {
               <div className="profile-strip">
                 <Artwork icon={character.characterImage} label="⚔" />
                 <div className="profile-identity">
+                  <h1>{character.name}</h1>
                   <span>
                     {character.server} · {character.className}
                   </span>
-                  <h1>{character.name}</h1>
+                  <CombatPower
+                    key={character.name}
+                    profile={character}
+                    gems={character.className === "트레이서" ? character.gems : gems}
+                  />
                 </div>
 
                 <div className="profile-actions">
