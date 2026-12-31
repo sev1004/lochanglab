@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { trackTracerPreset } from "../lib/usage";
 import type { CharacterProfile } from "../domain/character/character-mapper";
 import {
   calculateTracer,
@@ -892,6 +893,7 @@ function TracerBuild({
         )
         .map((s) => s.id),
     });
+    trackTracerPreset(presetName(next));
   }
   function openAnalysis(title: string) {
     setTool(title);
