@@ -21,9 +21,16 @@ import {
   type Interpretation,
   type TracerStyle,
 } from "../domain/combat/tracer-grid";
+import {
+  CycleTile,
+  CycleModeControls,
+  CycleHeading,
+  CycleGroup,
+} from "./cycle-editor";
 import { GridEditor } from "./grid-editor";
 import {
   CycleSummary,
+  CycleReport,
   GrowthEditor,
   BattleEditor,
   ResultRail,
@@ -42,8 +49,13 @@ import {
   defaultAnchor,
   defaultPolicy,
   evaluateLoop,
+  loopClock,
+  tracerDamageReport,
   optimizeLoop,
   presetName,
+  cycleStorageSuffix,
+  tracerPresetGroups,
+  presetPlans,
   presetSequence,
   sectionNames,
 } from "../domain/combat/tracer-loop";
@@ -298,7 +310,11 @@ export function TracerPanel({
           ))}
     </>
   );
-  const presets = (apply: (plan: Plan) => void) => (
+  const presets = (
+    apply: (plan: Plan) => void,
+    groups: ReturnType<typeof tracerPresetGroups>,
+    currentPlan?: Plan,
+  ) => (
     <section className="pinnacle-start" aria-label="전투 프리셋">
       <header>
         <strong>전투 프리셋</strong>
@@ -313,18 +329,40 @@ export function TracerPanel({
           조회 원본 복원
         </button>
       </header>
-      <div className="preset-actions">
-        {[kietPlan, ...plans].map((item) => (
-          <button
-            key={item === kietPlan ? "kiet" : item.guide + "-" + item.id}
-            type="button"
-            aria-pressed={plan === item}
-            onClick={() => apply(item)}
-          >
-            {item.guide === 772 ? "퀘이사" : "셀레"} {item.id}
-            {item === kietPlan ? " 키엇" : item === plans[0] ? " 공략" : ""}
-          </button>
-        ))}
+      <div className="tracer-preset-list">
+        <small>
+          {groups.recommended.length
+            ? "현재 코어 추천"
+            : "현재 코어와 일치하는 프리셋 없음"}
+        </small>
+        {([groups.recommended, groups.others] as const).map(
+          (items, index) =>
+            items.length > 0 && (
+              <div
+                key={index}
+                className="preset-actions"
+                role="group"
+                aria-label={index ? "다른 프리셋" : "현재 코어 추천"}
+              >
+                {items.map((item) => (
+                  <button
+                    key={presetName(item)}
+                    type="button"
+                    title={
+                      item.guide === 285
+                        ? "애로우 슬램 · " +
+                          (item === kietPlan ? "불굴의 사격" : "동시 탄착 사격")
+                        : presetName(item)
+                    }
+                    aria-pressed={!index && item === currentPlan}
+                    onClick={() => apply(item)}
+                  >
+                    {presetName(item)}
+                  </button>
+                ))}
+              </div>
+            ),
+        )}
       </div>
       <details>
         <summary>스킬 코드 · 공략 보기</summary>
@@ -343,19 +381,25 @@ export function TracerPanel({
           {code && !match ? "등록되지 않은 코드입니다. " : ""}등록한 공략 5종만
           지원해요. 프리셋과 스타일 전환 시 시전 기록이 초기화됩니다.
         </small>
-        {plan && (
+        <p>
+          셀레 111은 애로우 슬램의 불굴의 사격과 동시 탄착 사격으로 구분해요.
+        </p>
+        {currentPlan && (
           <p>
             <a
-              href={"https://www.inven.co.kr/board/lostark/6591/" + plan.guide}
+              href={
+                "https://www.inven.co.kr/board/lostark/6591/" +
+                currentPlan.guide
+              }
               target="_blank"
               rel="noreferrer"
             >
-              {planStyle(plan)} {plan.id} 공략 ↗
+              {presetName(currentPlan)} 공략 ↗
             </a>{" "}
             기준 ·{" "}
-            {plan === kietPlan
-              ? "키엇 조회본 · 궁니르 1회 반복. "
-              : plan.guide !== 772
+            {currentPlan === kietPlan
+              ? "궁니르 1회 반복. "
+              : currentPlan.guide !== 772
                 ? "세부 레벨과 트포는 전투정보실 사례로 보완했어요. "
                 : ""}
             보석은 종류와 레벨을 유지하고 남는 보석은 다른 사용 스킬에 배치해요.
@@ -415,7 +459,11 @@ function TracerBuild({
   carryGrid,
 }: Layout & {
   switcher: React.ReactNode;
-  presets: (apply: (plan: Plan) => void) => React.ReactNode;
+  presets: (
+    apply: (plan: Plan) => void,
+    groups: ReturnType<typeof tracerPresetGroups>,
+    currentPlan?: Plan,
+  ) => React.ReactNode;
   saved: Snapshot[];
   save: (x: Snapshot) => void;
   restore: (x: Snapshot) => void;
@@ -456,9 +504,13 @@ function TracerBuild({
   const stats = useMemo(() => tracerStats(p, style), [p, style]);
   const initial = readGrid(p.arkGrid.cores, style);
   const grid = carry ?? initial.grid;
+  // Suggestions follow live cores. Keep the active plan with its shots until explicit selection.
+  const groups = tracerPresetGroups(p, style, grid);
   const [plan] = useState(
     () => chosenPlan ?? (!load ? detectRotation(p, style, grid) : undefined),
   );
+  const matchingPlan =
+    plan && groups.recommended.includes(plan) ? plan : undefined;
   const setGrid = (g: Grid) => {
     // Recompute only the automatic transformation block when its per-cast cost changes.
     if (plan?.guide === 772 && ordered && shots.length && g.달 !== grid.달) {
@@ -546,6 +598,7 @@ function TracerBuild({
   }
   function applyCycle(kind: "loop" | "record" | "manual") {
     rememberCycle();
+    drafts.current = {};
     setCycleKind(kind);
     setDetail(-1);
     setSection(0);
@@ -613,6 +666,7 @@ function TracerBuild({
     if (mode === cycleKind) return;
     rememberCycle();
     setCycleKind(mode);
+    setPresetId("");
     setDetail(-1);
     setSection(0);
     const draft = drafts.current[mode];
@@ -1228,6 +1282,220 @@ function TracerBuild({
       )}
     </>
   );
+  const presetKey =
+    "loafit.tracer.cycle.v1." + style + "." + cycleStorageSuffix(plan);
+  type CyclePreset = {
+    id: string;
+    label: string;
+    shots: Pick<
+      Shot,
+      | "name"
+      | "section"
+      | "uses"
+      | "at"
+      | "variant"
+      | "overdraw"
+      | "stage3"
+      | "hit"
+      | "focusBefore"
+      | "solar"
+      | "operation"
+      | "direction"
+      | "bow"
+      | "bonus"
+      | "awakening"
+      | "mana"
+    >[];
+    cycleKind: typeof cycleKind;
+    anchor: string;
+    duration: number;
+    photons: number;
+  };
+  const [cyclePresets, setCyclePresets] = useState<CyclePreset[]>(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem(presetKey) ?? "[]");
+      return Array.isArray(stored)
+        ? stored.filter(
+            (x) =>
+              typeof x?.id === "string" &&
+              typeof x.label === "string" &&
+              Array.isArray(x.shots),
+          )
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  const [presetId, setPresetId] = useState("");
+  function storeCycles(next: CyclePreset[], id: string) {
+    try {
+      localStorage.setItem(presetKey, JSON.stringify(next));
+      setCyclePresets(next);
+      setPresetId(id);
+    } catch {
+      window.alert("브라우저 저장 공간을 확인하세요.");
+    }
+  }
+  function saveCycle() {
+    const label = window
+      .prompt(
+        "스킬 프리셋 이름을 입력하세요. 스킬 레벨과 피해 계수는 불러올 때 현재 세팅을 사용해요.",
+      )
+      ?.trim();
+    if (!label || !shots.length) return;
+    const id = crypto.randomUUID();
+    const entries = shots.map(
+      ({
+        name,
+        section,
+        uses,
+        at,
+        variant,
+        overdraw,
+        stage3,
+        hit,
+        focusBefore,
+        solar,
+        operation,
+        direction,
+        bow,
+        bonus,
+        awakening,
+        mana,
+      }) => ({
+        name,
+        section,
+        uses,
+        at,
+        variant,
+        overdraw,
+        stage3,
+        hit,
+        focusBefore,
+        solar,
+        operation,
+        direction,
+        bow,
+        bonus,
+        awakening,
+        mana,
+      }),
+    );
+    storeCycles(
+      [
+        ...cyclePresets,
+        { id, label, shots: entries, cycleKind, anchor, duration, photons },
+      ],
+      id,
+    );
+  }
+  function loadCycle(id: string) {
+    const next = presetPlans.find((item) => id === "build:" + presetName(item));
+    if (next) {
+      applyPreset(next);
+      return;
+    }
+    setPresetId(id === "loop" || id === "record" ? "" : id);
+    if (!id) return;
+    if (id === "loop" || id === "record") {
+      applyCycle(id);
+      return;
+    }
+    const saved = cyclePresets.find((x) => x.id === id);
+    if (!saved) return;
+    rememberCycle();
+    drafts.current = {};
+    setSection(0);
+    setDetail(-1);
+    change(saved.shots.map((s) => ({ ...make(s.name, s.at), ...s })));
+    setAnchor(saved.anchor);
+    time(saved.duration);
+    setPhotons(saved.photons);
+    setCycleKind(saved.cycleKind);
+  }
+  const mode = ordered ? "sequence" : counted ? "count" : null;
+  const sections = sectionNames(plan, style);
+  const damageReport = result
+    ? tracerDamageReport(shots, result.rows)
+    : { rows: [], missing: [] };
+  const preferred = defaultAnchor(style);
+  const autoAnchor =
+    anchor ||
+    (clock.choices.some((x) => x.cast.name === preferred)
+      ? preferred
+      : clock.choices[0]?.cast.name);
+  const autoClock = anchor
+    ? clock
+    : loopClock(result?.rows ?? [], autoAnchor ?? "");
+  const [showSettings, setShowSettings] = useState(false);
+  function renderTiles(entries: number[]) {
+    return entries.map((i, order) => {
+      const shot = shots[i];
+      const icon = p.skills.find((x) => x.name === shot.name)?.icon;
+      const shift = shot.name === "퀘이사 시프트";
+      return (
+        <CycleTile
+          key={i}
+          id={"tracer-" + i}
+          skillName={shot.name}
+          icon={icon ?? null}
+          stance={
+            shot.bow === "롱 보우"
+              ? "focus"
+              : shot.bow === "크로스 보우"
+                ? "flurry"
+                : shot.bow === "퀘이사 보우"
+                  ? "quasar"
+                  : undefined
+          }
+          sequence={ordered}
+          order={order}
+          sectionLength={entries.length}
+          useCount={shot.uses ?? 1}
+          onMove={(direction) => moveShot(i, entries[order + direction])}
+          onRemove={() => {
+            change(shots.filter((_, j) => j !== i));
+            setDetail(-1);
+          }}
+          onCount={(uses) => patch(i, { uses })}
+          onDragStart={() => {
+            drag.current = i;
+          }}
+          onDragEnd={() => {
+            drag.current = null;
+          }}
+          onDrop={() => {
+            const from = drag.current;
+            if (from != null && entries.includes(from)) moveShot(from, i);
+            drag.current = null;
+          }}
+        >
+          <div className="cycle-skill-buffs">
+            <button
+              type="button"
+              aria-label={shot.name + " 상세"}
+              aria-pressed={detail === i}
+              className={detail === i ? "active" : ""}
+              onClick={() => editRow(i)}
+            >
+              <span>상세</span>
+            </button>
+            {!shift && (
+              <button
+                type="button"
+                aria-label={shot.name + " 피해 적중"}
+                aria-pressed={shot.hit !== false}
+                className={shot.hit !== false ? "active" : ""}
+                onClick={() => patch(i, { hit: shot.hit === false })}
+              >
+                <span>{shot.hit === false ? "빗남" : "적중"}</span>
+              </button>
+            )}
+          </div>
+        </CycleTile>
+      );
+    });
+  }
   const analysisButtons = (
     <div className="tr-analysis-actions">
       <button type="button" onClick={() => openAnalysis("프리셋 비교")}>
@@ -1457,10 +1725,10 @@ function TracerBuild({
         move={stats.common.moveSpeed}
         speed={stats.common.attackSpeed}
       >
-        {presets(applyPreset)}
+        {presets(applyPreset, groups, matchingPlan)}
         {plan && ordered && (
           <small>
-            {presetName(plan)} ·{" "}
+            {matchingPlan ? presetName(plan) : "기존 순서 유지"} ·{" "}
             {duration ? duration.toFixed(2) + "초" : "시간 확인"} ·{" "}
             {anchor ? "쿨타임 기준" : "직접 지정"}
             {quasar ? " · 포톤 " + photons + " 가정" : ""}
@@ -1595,40 +1863,270 @@ function TracerBuild({
         </div>
       ) : (
         <>
-          <section className="tr-loop">
-            <div className="cycle-builder-mode-options">
-              <button aria-pressed={ordered} onClick={() => switchMode("loop")}>
-                순서 방식
-              </button>
-              <button
-                aria-pressed={counted}
-                onClick={() => switchMode("record")}
-              >
-                횟수 방식
-              </button>
-              <button
-                aria-pressed={cycleKind === "manual"}
-                onClick={() => switchMode("manual")}
-              >
-                시각 직접 입력
-              </button>
-            </div>
-            <div>
-              {(plan || !quasar) && (
-                <button onClick={() => applyCycle("loop")}>
-                  {plan ? presetName(plan) : "셀레 111"} · 기본 순서 복원
-                </button>
-              )}
-              {!quasar && (
-                <>
-                  <button onClick={() => applyCycle("record")}>
-                    키엇 전분 · 181초
+          <CycleSummary
+            dps={dps}
+            seconds={duration}
+            damage={result?.total ?? null}
+          />
+          <section
+            id="cycle-editor"
+            tabIndex={-1}
+            className="cycle-builder cycle-panel"
+          >
+            {mode ? (
+              <CycleHeading mode={mode} />
+            ) : (
+              <div className="section-heading">
+                <h2>시전 시각 직접 입력</h2>
+              </div>
+            )}
+            <div className="cycle-add">
+              <div className="cycle-selection-controls">
+                <select
+                  aria-label="스킬 프리셋 선택"
+                  value={presetId}
+                  onChange={(e) => loadCycle(e.target.value)}
+                >
+                  <option value="">
+                    {groups.recommended.length
+                      ? "프리셋 불러오기"
+                      : "프리셋 불러오기 · 일치 없음"}
+                  </option>
+                  {[groups.recommended, groups.others].map(
+                    (items, index) =>
+                      items.length > 0 && (
+                        <optgroup
+                          key={index}
+                          label={
+                            index
+                              ? "다른 프리셋 · 코어 포함 전체 적용"
+                              : "현재 코어 추천 · 전투 세팅 적용"
+                          }
+                        >
+                          {items.map((item) => (
+                            <option
+                              key={presetName(item)}
+                              value={"build:" + presetName(item)}
+                            >
+                              {presetName(item)}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ),
+                  )}
+                  {(plan || !quasar) && (
+                    <optgroup label="사이클만 변경">
+                      {plan && (
+                        <option value="loop">
+                          {presetName(plan)} · 순서 복원
+                        </option>
+                      )}
+                      {!quasar && (
+                        <option value="record">
+                          셀레 111 전투 기록 · 181초
+                        </option>
+                      )}
+                    </optgroup>
+                  )}
+                  {!!cyclePresets.length && (
+                    <optgroup label="내 스킬 프리셋">
+                      {cyclePresets.map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {x.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+                <div className="cycle-preset-actions">
+                  <button
+                    type="button"
+                    onClick={saveCycle}
+                    disabled={!shots.length}
+                  >
+                    스킬 프리셋 저장
                   </button>
-                </>
+                  <button
+                    type="button"
+                    disabled={!cyclePresets.some((x) => x.id === presetId)}
+                    onClick={() => {
+                      if (window.confirm("선택한 스킬 프리셋을 삭제할까요?"))
+                        storeCycles(
+                          cyclePresets.filter((x) => x.id !== presetId),
+                          "",
+                        );
+                    }}
+                  >
+                    프리셋 삭제
+                  </button>
+                </div>
+                <div className="cycle-section-skill-row">
+                  <select
+                    aria-label="사이클 구간"
+                    value={section}
+                    disabled={!ordered}
+                    onChange={(e) => setSection(+e.target.value)}
+                  >
+                    {ordered ? (
+                      sections.map((name, k) => (
+                        <option key={name} value={k}>
+                          {name}
+                        </option>
+                      ))
+                    ) : (
+                      <option value={0}>
+                        {counted ? "전체 스킬" : "시전 기록"}
+                      </option>
+                    )}
+                  </select>
+                  <select
+                    aria-label="사이클 스킬 추가"
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value) append(e.target.value);
+                    }}
+                  >
+                    <option value="">스킬 선택</option>
+                    <optgroup label="장착 스킬">
+                      {options(skills.map((x) => x.name))}
+                    </optgroup>
+                    <optgroup label="다른 스킬">
+                      {options(
+                        names.filter(
+                          (name) => !skills.some((x) => x.name === name),
+                        ),
+                      )}
+                    </optgroup>
+                  </select>
+                </div>
+              </div>
+              <div className="cycle-duration-controls">
+                <label className="cycle-duration-option">
+                  <input
+                    type="checkbox"
+                    checked={ordered && !!anchor}
+                    disabled={!ordered || !autoAnchor}
+                    onChange={() => {
+                      if (autoAnchor) setAnchor(autoAnchor);
+                    }}
+                  />
+                  <span>예상 사이클 시간</span>
+                  <strong>
+                    {ordered && autoClock.seconds
+                      ? autoClock.seconds.toFixed(2) + "초"
+                      : "—"}
+                  </strong>
+                </label>
+                <label className="cycle-duration-option">
+                  <input
+                    type="checkbox"
+                    checked={!ordered || !anchor}
+                    disabled={!ordered}
+                    onChange={() => {
+                      if (anchor) {
+                        time(duration || manualDuration);
+                        setAnchor("");
+                      }
+                    }}
+                  />
+                  <span>선택 사이클 시간</span>
+                  <input
+                    aria-label="선택 사이클 시간(초)"
+                    type="number"
+                    min="0"
+                    step="any"
+                    disabled={ordered && !!anchor}
+                    value={ordered && anchor ? "" : manualDuration || ""}
+                    onChange={(e) => time(Math.max(0, +e.target.value))}
+                  />
+                  <em>초</em>
+                </label>
+                <CycleModeControls
+                  mode={mode}
+                  empty={!shots.length}
+                  onMode={(m) =>
+                    switchMode(m === "sequence" ? "loop" : "record")
+                  }
+                  onClear={() => {
+                    rememberCycle();
+                    setPresetId("");
+                    change([]);
+                    setDetail(-1);
+                  }}
+                />
+              </div>
+            </div>
+            <div className="cycle-precision tr-cycle-controls">
+              {ordered && (
+                <label>
+                  주기 기준
+                  <select
+                    aria-label="주기 기준"
+                    value={anchor}
+                    onChange={(e) => {
+                      time(duration || manualDuration);
+                      setAnchor(e.target.value);
+                    }}
+                  >
+                    <option value="">시간 직접 지정</option>
+                    {anchor && clock.base == null && (
+                      <option value={anchor}>기준 다시 선택</option>
+                    )}
+                    {clock.choices.map((r) => (
+                      <option key={r.cast.name} value={r.cast.name}>
+                        {r.cast.name} 1회
+                      </option>
+                    ))}
+                  </select>
+                </label>
               )}
+              {ordered && quasar && plan && (
+                <label>
+                  변신 포톤 가정
+                  <select
+                    aria-label="변신 포톤 가정"
+                    value={photons}
+                    onChange={(e) => {
+                      rememberCycle();
+                      const value = Number(e.target.value);
+                      setPhotons(value);
+                      setDetail(-1);
+                      const burst = presetSequence(p, plan, grid, value).filter(
+                        (s) => s.section === 1,
+                      );
+                      change([
+                        ...shots.filter((s) => s.section === 0),
+                        ...burst,
+                        ...shots.filter(
+                          (s) => s.section !== 0 && s.section !== 1,
+                        ),
+                      ]);
+                    }}
+                  >
+                    {[80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180].map(
+                      (n) => (
+                        <option key={n} value={n}>
+                          {n}개
+                        </option>
+                      ),
+                    )}
+                  </select>
+                </label>
+              )}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!mode}
+                  onChange={() => switchMode(mode ? "manual" : "loop")}
+                />
+                시각 직접 입력
+              </label>
               {previous && (
                 <button
                   onClick={() => {
+                    setSection(0);
+                    setPresetId("");
+                    drafts.current = {};
                     change(previous.shots);
                     time(previous.duration);
                     setAnchor(previous.anchor);
@@ -1643,275 +2141,140 @@ function TracerBuild({
                 </button>
               )}
             </div>
-            {analysisButtons}
-            {ordered && (
-              <section
-                className="tr-clock"
-                data-ui-width-group={
-                  quasar && plan ? "tr-loop-clock" : undefined
-                }
-              >
-                <div data-ui-width-row="">
-                  <label>
-                    주기 기준
-                    <select
-                      aria-label="주기 기준"
-                      value={anchor}
-                      onChange={(e) => {
-                        time(duration || 60);
-                        setAnchor(e.target.value);
-                      }}
-                    >
-                      <option value="">시간 직접 지정</option>
-                      {anchor && clock.base == null && (
-                        <option value={anchor}>기준 다시 선택</option>
-                      )}
-                      {clock.choices.map((r) => (
-                        <option key={r.cast.name} value={r.cast.name}>
-                          {r.cast.name} 1회
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <strong>
-                    {duration ? duration.toFixed(2) + "초" : "시간 확인"}
-                  </strong>
+            <p className="cycle-note">
+              {ordered
+                ? anchor
+                  ? clock.base == null
+                    ? "한 주기에 한 번 쓰는 쿨타임 스킬을 선택하세요."
+                    : "기준 쿨 " +
+                      clock.base.toFixed(2) +
+                      "초" +
+                      (anchor !== clock.limiter
+                        ? " · " + clock.limiter + " 재사용 대기 반영"
+                        : "") +
+                      " · 시전 모션과 버프 만료를 제외한 최소 시간이에요."
+                  : "직접 입력한 한 바퀴 시간으로 계산해요."
+                : counted
+                  ? "스킬별 횟수 합산 · " +
+                    (quasar
+                      ? "변신 및 자원 연계 미반영"
+                      : "기본 집중 5중첩 · 신궁 운명 · 치피 시너지 가정")
+                  : "아래에서 스킬별 시전 시각을 입력하세요."}
+              {ordered &&
+                quasar &&
+                " 포톤을 변경하면 변신 구간만 다시 구성해요. 실제 수급량은 계산하지 않아요."}
+            </p>
+            {ordered ? (
+              <div className="cycle-section-panels" data-cycle-section-panels>
+                <div className="cycle-key">
+                  <span data-stance="flurry">크로스 보우</span>
+                  <span data-stance="focus">롱 보우</span>
+                  {quasar && <span data-stance="quasar">퀘이사 보우</span>}
+                  <span>상세에서 시전 조건을 변경할 수 있어요.</span>
                 </div>
-                {anchor && clock.base != null && (
-                  <small>
-                    기준 쿨 {clock.base.toFixed(2)}초
-                    {clock.limiter !== anchor
-                      ? " · " + clock.limiter + " 재사용 대기 반영"
-                      : ""}{" "}
-                    · 신속과 가속 보석에 따라 자동 갱신
-                  </small>
-                )}
-                {anchor && clock.base == null && (
-                  <small>한 주기에 한 번 쓰는 쿨타임 스킬을 선택하세요.</small>
-                )}
-                {quasar && plan && (
-                  <div data-ui-width-row="">
-                    <label>
-                      변신 포톤 가정
-                      <select
-                        aria-label="변신 포톤 가정"
-                        value={photons}
-                        onChange={(e) => {
-                          rememberCycle();
-                          const value = Number(e.target.value);
-                          setPhotons(value);
-                          setDetail(-1);
-                          const burst = presetSequence(
-                            p,
-                            plan,
-                            grid,
-                            value,
-                          ).filter((s) => s.section === 1);
-                          change([
-                            ...shots.filter((s) => s.section === 0),
-                            ...burst,
-                            ...shots.filter(
-                              (s) => s.section !== 0 && s.section !== 1,
-                            ),
-                          ]);
-                        }}
-                      >
-                        {[
-                          80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180,
-                        ].map((n) => (
-                          <option key={n} value={n}>
-                            {n}개
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <small>변신 구간 재구성</small>
-                  </div>
-                )}
-                {quasar && (
-                  <small>
-                    실제 수급량은 계산하지 않아요. 변신 공격은 설정한 포톤
-                    안에서만 배치하며 초각성기는 직접 추가할 수 있어요.
-                  </small>
-                )}
-              </section>
-            )}
-            {cycleKind !== "manual" && (
-              <>
-                <div className="tr-palette">
-                  {skills.map((x) => (
-                    <button
-                      key={x.id}
-                      aria-label={x.name + " 추가"}
-                      onClick={() => append(x.name)}
+                {sections.map((label, index) => {
+                  const entries = shots.flatMap((s, i) =>
+                    s.section === index ? [i] : [],
+                  );
+                  return (
+                    <CycleGroup
+                      key={label}
+                      section={"tracer-" + index}
+                      label={label}
+                      count={entries.length}
+                      required
                     >
-                      {x.icon && <img src={x.icon} alt="" />}
-                      {x.name}
-                    </button>
-                  ))}
-                </div>
-                {ordered ? (
-                  <>
-                    <small>
-                      구간을 선택한 뒤 스킬을 눌러 추가하세요. 드래그나 화살표로
-                      순서를 바꾸고 아이콘을 누르면 판정 조건을 편집할 수
-                      있어요.
-                    </small>
-                    {sectionNames(plan, style).map((title, k) => (
-                      <div className="tr-turn" key={title}>
-                        <button
-                          aria-pressed={section === k}
-                          onClick={() => setSection(k)}
-                        >
-                          {k + 1}. {title}
-                        </button>
-                        <div className="tr-strip">
-                          {shots.map((s, i) => {
-                            if (s.section !== k) return null;
-                            const icon = p.skills.find(
-                              (x) => x.name === s.name,
-                            )?.icon;
-                            const row = result?.rows[i];
-                            return (
-                              <div
-                                key={i}
-                                className="tr-token"
-                                draggable
-                                onDragStart={() => {
-                                  drag.current = i;
-                                }}
-                                onDragEnd={() => {
-                                  drag.current = null;
-                                }}
-                                onDragOver={(e) => e.preventDefault()}
-                                onDrop={(e) => {
-                                  e.preventDefault();
-                                  moveShot(drag.current ?? -1, i);
-                                  drag.current = null;
-                                }}
-                              >
-                                <button
-                                  aria-pressed={detail === i}
-                                  onClick={() => editRow(i)}
-                                >
-                                  {icon && <img src={icon} alt="" />}
-                                  {s.name}
-                                  <small>
-                                    {quasar
-                                      ? "포톤 " + (row?.photons ?? "—")
-                                      : "집중 " + (row?.focus ?? "—")}
-                                  </small>
-                                  <small>
-                                    {row?.damage == null
-                                      ? "조건 확인"
-                                      : (row.damage / 1e8).toFixed(2) + "억"}
-                                  </small>
-                                </button>
-                                <div>
-                                  <button
-                                    disabled={i === 0}
-                                    aria-label={s.name + " 앞으로"}
-                                    onClick={() => moveShot(i, i - 1)}
-                                  >
-                                    ‹
-                                  </button>
-                                  <button
-                                    aria-label={s.name + " 삭제"}
-                                    onClick={() => {
-                                      change(shots.filter((_, j) => j !== i));
-                                      setDetail(-1);
-                                    }}
-                                  >
-                                    ×
-                                  </button>
-                                  <button
-                                    disabled={i === shots.length - 1}
-                                    aria-label={s.name + " 뒤로"}
-                                    onClick={() => moveShot(i, i + 1)}
-                                  >
-                                    ›
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
-                    <small>
-                      한 바퀴 {duration || "—"}초 ·{" "}
-                      {quasar
-                        ? ""
-                        : "직전 반복의 집중과 신궁 운명을 반영합니다. "}
-                      시전 모션과 구간별 버프 만료는 제외해요.
-                      {anchor
-                        ? "기준 스킬과 반복 사용 스킬의 쿨타임으로 계산한 이론 하한입니다."
-                        : "실제 반복 시간을 입력하세요."}
-                    </small>
-                  </>
-                ) : (
-                  <>
-                    {shots.map((s, i) => {
-                      const icon = p.skills.find(
-                        (x) => x.name === s.name,
-                      )?.icon;
-                      return (
-                        <div key={i} className="tr-count">
-                          <button onClick={() => editRow(i)}>
-                            {icon && <img src={icon} alt="" />}
-                            {s.name}
-                            <small>
-                              {result?.rows[i]?.damage == null
-                                ? "조건 확인"
-                                : (result.rows[i].damage! / 1e8).toFixed(2) +
-                                  "억 / 회"}
-                            </small>
-                          </button>
-                          <input
-                            type="number"
-                            min={0}
-                            aria-label={s.name + " 사용 횟수"}
-                            value={s.uses ?? 0}
-                            onChange={(e) =>
-                              patch(i, {
-                                uses: Math.max(0, Math.floor(+e.target.value)),
-                              })
-                            }
-                          />
-                          회
-                          <button
-                            aria-label={s.name + " 삭제"}
-                            onClick={() => {
-                              change(shots.filter((_, j) => j !== i));
-                              setDetail(-1);
-                            }}
-                          >
-                            ×
-                          </button>
-                        </div>
-                      );
-                    })}
-                    <small>
-                      시전 순서 없이 등록한 횟수만 합산합니다.{" "}
-                      {quasar
-                        ? "변신 및 자원 연계 미반영"
-                        : "기본 집중 5중첩 · 신궁 운명 · 치피 시너지 가정"}
-                    </small>
-                  </>
-                )}
-              </>
+                      {renderTiles(entries)}
+                    </CycleGroup>
+                  );
+                })}
+              </div>
+            ) : counted && shots.length ? (
+              <div className="cycle-list count-mode">
+                {renderTiles(shots.map((_, i) => i))}
+              </div>
+            ) : (
+              !shots.length && (
+                <p className="empty-copy">
+                  전투 사이클에 사용할 스킬을 추가하세요.
+                </p>
+              )
             )}
+            {shots.length > 0 &&
+              (!valid || damageReport.missing.length > 0) && (
+                <p role="alert" className="cycle-note">
+                  {damageReport.missing.length
+                    ? "상세에서 피해 조건을 확인하세요 · " +
+                      damageReport.missing.join(", ")
+                    : mode
+                      ? "사이클 시간이나 주기 기준을 확인하세요."
+                      : "시전 시각은 0초부터 전투 종료 전까지 순서대로 입력하세요."}
+                </p>
+              )}
           </section>
-          <CycleSummary
-            dps={dps}
-            seconds={duration}
-            damage={result?.total ?? null}
-          />
-          <div
-            className="cycle-builder cycle-panel tracer-cycle"
-            id="cycle-damage"
-            tabIndex={-1}
+          <CycleReport
+            rows={damageReport.rows}
+            skills={p.skills}
+            columns={{
+              labels: ["적중", "약점 공략", "운명 발동"],
+              note: "적중과 약점 공략은 스킬 사용 기준이며 운명은 발동 횟수예요.",
+              empty: damageReport.missing.length
+                ? "피해 조건 확인 필요 · " + damageReport.missing.join(", ")
+                : undefined,
+            }}
           >
+            {!counted && !!result?.rows.length && (
+              <details className="cast-list">
+                <summary>
+                  시전 순서와 버프<span>{shots.length}회</span>
+                </summary>
+                {result.rows.map((r, i) => (
+                  <div className="cast-line" key={i}>
+                    <time>
+                      {ordered ? i + 1 + "번" : shots[i].at.toFixed(2) + "초"}
+                    </time>
+                    <strong>{r.cast.name}</strong>
+                    <div>
+                      {r.fate && <span>운명 발동</span>}
+                      {r.changes.incomingCrit > 1 && <span>약점 공략</span>}
+                      {quasar ? (
+                        <span>
+                          {r.photons != null
+                            ? "포톤 " + r.photons + "개 소모"
+                            : "스텔라 " + r.charge}
+                        </span>
+                      ) : (
+                        <span>집중 {r.focus}</span>
+                      )}
+                      {r.wait > 0 && <em>쿨 부족 {r.wait.toFixed(2)}초</em>}
+                    </div>
+                    <b>
+                      {r.damage == null
+                        ? "조건 확인"
+                        : (r.damage / 1e8).toFixed(2) + "억"}
+                    </b>
+                  </div>
+                ))}
+              </details>
+            )}
+          </CycleReport>
+          <details
+            className="tracer-cycle"
+            open={showSettings || detail !== -1 || !mode}
+            onToggle={(e) => {
+              if (!e.currentTarget.open) {
+                setDetail(-1);
+                setShowSettings(false);
+              } else if (detail === -1 && mode) setShowSettings(true);
+            }}
+          >
+            <summary>
+              {!mode
+                ? "스킬별 시전 기록"
+                : detail >= 0
+                  ? shots[detail]?.name + " · 시전 조건"
+                  : "계산 조건 및 상세 설정"}
+            </summary>
             <article>
               <header>
                 <h2>
@@ -1941,19 +2304,6 @@ function TracerBuild({
               </p>
               <div className="tracer-fields">
                 <label>
-                  {ordered ? "한 바퀴 시간 (초)" : "전투 시간 (초)"}
-                  <input
-                    type="number"
-                    min="1"
-                    step="any"
-                    value={duration || ""}
-                    onChange={(e) => {
-                      setAnchor("");
-                      time(+e.target.value);
-                    }}
-                  />
-                </label>
-                <label>
                   공격력 직접 지정
                   <input
                     type="number"
@@ -1963,27 +2313,7 @@ function TracerBuild({
                     onChange={(e) => setAttack(num(e.target.value))}
                   />
                 </label>
-                <label>
-                  스킬 추가
-                  <select
-                    aria-label="스킬 추가"
-                    value=""
-                    onChange={(e) => append(e.target.value)}
-                  >
-                    <option value="" disabled>
-                      스킬 선택
-                    </option>
-                    {options(names)}
-                  </select>
-                </label>
               </div>
-              {!valid && (
-                <p role="alert">
-                  {counted
-                    ? "계산할 시간을 입력하세요."
-                    : "시전 시각은 0초부터 전투 종료 전까지 순서대로 입력하세요."}
-                </p>
-              )}
               {shots.map((s, i) => {
                 if (cycleKind !== "manual" && detail !== i) return null;
                 const row = result?.rows[i];
@@ -1994,7 +2324,9 @@ function TracerBuild({
                   <section
                     className="tracer-shot"
                     key={i}
-                    data-ui-width-group="tracer-shot"
+                    data-ui-width-group={
+                      variants.length ? "tracer-shot" : undefined
+                    }
                   >
                     <header>
                       <b>
@@ -2007,7 +2339,10 @@ function TracerBuild({
                       </strong>
                       <button
                         type="button"
-                        onClick={() => change(shots.filter((_, j) => i !== j))}
+                        onClick={() => {
+                          setDetail(-1);
+                          change(shots.filter((_, j) => i !== j));
+                        }}
                       >
                         삭제
                       </button>
@@ -2327,7 +2662,7 @@ function TracerBuild({
                   ))}
               </details>
             </article>
-          </div>
+          </details>
         </>
       )}
     </>

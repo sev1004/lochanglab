@@ -33,6 +33,7 @@ import { applyControlBuild } from "@/domain/combat/control-apply";
 import { combatPresets, controlPresets, isControlPreset, starterForGrid } from "@/domain/combat/part-two-grid";
 import { FreeOptimizer } from "./free-optimizer";
 import { SettingComparison } from "./setting-comparison";
+import { Artwork, CycleTile, CycleHeading, CycleModeControls, CycleGroup } from "./cycle-editor";
 import { railKey, BattleEditor, GrowthEditor, ResultRail, PinnaclePicker, CycleReport, CycleSummary } from "./battle-editor";
 import { buffWeight, resolveBuffOverride, createRotation, cycleYeongaRequest, cycleRate, measuredBurnRow, cpmRounds, standardFocusCycle, usesFlurryPair, type Cast } from "@/domain/combat/part-two-cycle";
 import { MAX_SKILL_POINTS, skillCost, spentPoints } from "@/domain/combat/skill-budget";
@@ -1003,31 +1004,6 @@ function errorMessage(error: unknown) {
     ? "로스트아크 API에 연결하지 못했습니다. 네트워크와 브라우저 설정을 확인해주세요."
     : "캐릭터 조회에 실패했습니다.";
 }
-function Artwork({
-  icon,
-  label,
-  title,
-  className,
-  dataArkGrade,
-}: {
-  icon: string | null;
-  label: string;
-  title?: string;
-  className?: string;
-  dataArkGrade?: string;
-}) {
-  return (
-    <span
-      className={`compact-art${icon ? "" : " compact-art-empty"}${className ? ` ${className}` : ""}`}
-      aria-label={title}
-      data-tooltip={title}
-      data-ark-grade={dataArkGrade}
-    >
-      {icon ? <img src={icon} alt="" /> : <span>{label}</span>}
-    </span>
-  );
-}
-
 function CycleCard({
   mode,
   entry,
@@ -1062,17 +1038,13 @@ function CycleCard({
   const skillName = entry.skillName;
   const sequence = mode === "sequence";
   return (
-    <div
-      className="cycle-skill-tile"
-      data-cycle-card-id={entry.id}
-      data-stance={getGlavierSkill(skillName)?.tags.focus ? "focus" : "flurry"}
-      draggable={sequence}
-      onDragStart={sequence ? () => onDragStart(entry.id) : undefined}
-      onDragOver={sequence ? (event) => event.preventDefault() : undefined}
-      onDrop={sequence ? (event) => { event.preventDefault(); onDrop(entry.id); } : undefined}
-      onDragEnd={onDragEnd}
-    >
-      {sequence && !entry.section && allowSectionChange ? (
+    <CycleTile id={entry.id} skillName={skillName} icon={skill?.icon ?? null}
+      stance={getGlavierSkill(skillName)?.tags.focus ? "focus" : "flurry"}
+      sequence={sequence} order={order} sectionLength={sectionLength} useCount={entry.useCount}
+      onMove={direction => onMove(entry.id, direction)} onRemove={() => onRemove(entry.id)}
+      onCount={useCount => onUpdate(entry.id, { useCount })}
+      onDragStart={() => onDragStart(entry.id)} onDrop={() => onDrop(entry.id)} onDragEnd={onDragEnd}
+      before={sequence && !entry.section && allowSectionChange ? (
         <select
           className="cycle-section-select"
           aria-label={`${skillName} 사이클 구간 지정`}
@@ -1085,9 +1057,7 @@ function CycleCard({
           {getGlavierSkill(skillName)?.tags.focus ? <option value="repeat-focus">집중 사이클</option> : null}
         </select>
       ) : null}
-      <b className="cycle-skill-order">{order + 1}</b>
-      <Artwork icon={skill?.icon ?? null} label={skillName.slice(0, 1)} title={skillName} />
-      <span className="cycle-skill-name">{skillName}</span>
+    >
       {classEngraving !== "절제" ? (
         <div className="cycle-skill-buffs">
           <button
@@ -1112,36 +1082,7 @@ function CycleCard({
           </button>
         </div>
       ) : null}
-      {sequence ? (
-        <div className="cycle-skill-actions">
-          <button type="button" aria-label={skillName + " 한 칸 왼쪽 이동"}
-            disabled={order === 0} onClick={() => onMove(entry.id, -1)}>
-            ←
-          </button>
-          <button type="button" aria-label={skillName + " 한 칸 오른쪽 이동"}
-            disabled={order === sectionLength - 1} onClick={() => onMove(entry.id, 1)}>
-            →
-          </button>
-        </div>
-      ) : (
-        <label className="cycle-use-count">
-          <span>횟수</span>
-          <input
-            type="number"
-            aria-label={skillName + " 사용 횟수"}
-            min="0"
-            step="1"
-            value={entry.useCount}
-            onChange={event => onUpdate(entry.id, {
-              useCount: Math.max(0, Math.floor(Number(event.target.value) || 0)),
-            })}
-          />
-        </label>
-      )}
-      <button className="cycle-skill-remove" type="button" aria-label={skillName + " 삭제"} onClick={() => onRemove(entry.id)}>
-        ×
-      </button>
-    </div>
+    </CycleTile>
   );
 }
 
@@ -4254,14 +4195,7 @@ export default function Home() {
                       tabIndex={-1}
                       className="cycle-builder cycle-panel"
                     >
-                      <div className="section-heading">
-                        <div>
-                          <h2>{cycleBuilderMode === "count" ? "스킬 사용 횟수" : "스킬 사용 순서"}</h2>
-                          <small>
-                            {cycleBuilderMode === "count" ? "스킬별 사용 횟수를 입력하세요." : "같은 구간에서 스킬을 끌거나 화살표로 순서를 바꾸세요."}
-                          </small>
-                        </div>
-                      </div>
+                      <CycleHeading mode={cycleBuilderMode} />
                       <div className="cycle-add">
                         <div className="cycle-selection-controls">
                           <select
@@ -4485,52 +4419,14 @@ export default function Home() {
                             />
                             <em>{isJeoljeong222 ? "CPM" : "초"}</em>
                           </label>
-                          <fieldset
-                            className="cycle-builder-mode-options"
-                            aria-label="사이클 구성 방식"
-                          >
-                            <label
-                              className="cycle-builder-mode-option"
-                              data-tooltip="스킬을 실제 사용 순서대로 배치하고 이동할 수 있는 방식입니다."
-                            >
-                              <input
-                                type="radio"
-                                name="cycle-builder-mode"
-                                value="sequence"
-                                checked={cycleBuilderMode === "sequence"}
-                                disabled={classEngraving === "절제"}
-                                onChange={() =>
-                                  switchCycleBuilderMode("sequence")
-                                }
-                              />
-                              <span>사이클 방식</span>
-                            </label>
-                            <label
-                              className="cycle-builder-mode-option"
-                              data-tooltip="동일한 스킬과 버프 조합을 묶어 사용 횟수로 계산하는 방식입니다."
-                            >
-                              <input
-                                type="radio"
-                                name="cycle-builder-mode"
-                                value="count"
-                                checked={cycleBuilderMode === "count"}
-                                onChange={() => switchCycleBuilderMode("count")}
-                              />
-                              <span>횟수 방식</span>
-                            </label>
-                          </fieldset>
-                          <button
-                            type="button"
-                            className="cycle-clear-button"
-                            onClick={() => {
+                          <CycleModeControls mode={cycleBuilderMode} onMode={switchCycleBuilderMode}
+                            disableSequence={classEngraving === "절제"} empty={!cycle.length}
+                            onClear={() => {
                               manualCycleEditRef.current = true;
                               setCyclePresetId("");
                               setActiveCycle([]);
                             }}
-                            disabled={cycle.length === 0}
-                          >
-                            전체 스킬 제거
-                          </button>
+                          />
                         </div>
                       </div>
                       {isJeoljeong222 && (
@@ -4589,18 +4485,9 @@ export default function Home() {
                             .map(({ key, label, required }) => {
                               const entries = cycle.filter((entry) => entry.section === key);
                               return (
-                                <section className="cycle-section-panel" data-cycle-section={key} key={key}>
-                                  <div className="cycle-section-panel-heading">
-                                    <strong>
-                                      {label}
-                                      <small>{entries.length}회</small>
-                                    </strong>
-                                    {entries.length === 0 ? <span>{required || isJeoljeong222 ? "이 구간에 스킬을 추가하세요." : "선택 구간"}</span> : null}
-                                  </div>
-                                  <div className="cycle-list sequence-mode">
-                                    {entries.map(renderCycleCard)}
-                                  </div>
-                                </section>
+                                <CycleGroup section={key} key={key} label={label} count={entries.length} required={!!required || isJeoljeong222}>
+                                  {entries.map(renderCycleCard)}
+                                </CycleGroup>
                               );
                             })}
                         </div>

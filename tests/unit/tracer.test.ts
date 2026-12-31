@@ -478,7 +478,25 @@ test("추가 랭킹의 10~14레벨 PvE 툴팁 피해를 0.01% 이내로 재현�
   }
 });
 
-import {defaultAnchor, defaultPolicy, evaluateLoop, optimizeLoop, presetPlans, presetSequence} from "../../src/domain/combat/tracer-loop.ts";
+import {defaultAnchor, defaultPolicy, evaluateLoop, optimizeLoop, presetPlans, presetSequence, tracerDamageReport, tracerPresetGroups, presetName, cycleStorageSuffix} from "../../src/domain/combat/tracer-loop.ts";
+
+test("트레이서 추천은 세 코어를 모두 맞추고 기존 저장 키와 다른 세팅도 유지한다",()=>{
+ const p=mapCharacterResponse({apiVersion:11,profile:{CharacterClassName:"트레이서"}});
+ for(const plan of presetPlans){
+   const style=planStyle(plan), i=plan.index;
+   const grid:Grid={해:core(catalog[style].해[i]),달:core(catalog[style].달[i]),별:core(catalog[style].별[i])};
+   const {recommended,others}=tracerPresetGroups(p,style,grid);
+   assert.ok(recommended.includes(plan));
+   assert.ok(recommended.every(x=>x.id===plan.id&&planStyle(x)===style));
+   assert.equal(new Set([...recommended,...others].map(presetName)).size,6);
+   assert.equal(tracerPresetGroups(p,style,{...grid,해:undefined}).recommended.length,0);
+   assert.equal(tracerPresetGroups(p,style,{...grid,달:core(catalog[style].달[(i+1)%3])}).recommended.length,0);
+ }
+ assert.equal(presetName(kietPlan),"셀레 111 불굴");
+ assert.equal(presetName(plans[0]),"셀레 111 동시 탄착");
+ assert.equal(cycleStorageSuffix(kietPlan),"셀레 111 키엇");
+ assert.equal(cycleStorageSuffix(plans[0]),"셀레 111 공략");
+});
 
 test("트레이서 6개 순서에는 한 주기 기준기가 한 번만 있고 전분 횟수는 들어가지 않는다",()=>{
  const p=mapCharacterResponse({apiVersion:11,profile:{CharacterClassName:"트레이서"}});
@@ -545,4 +563,23 @@ test("최적화 적용 후 재계산 결과가 같고 장비·각인·보석 자
  assert.deepEqual(best.profile.engravingDetails.map(x=>x.enhanceLevel).sort(),[1,7]);
  assert.equal(best.profile.arkPassive.stats!.reduce((n,x)=>n+x.level!,0),32);
  assert.equal(best.profile.equipment,p.equipment);
+});
+
+test("사이클 피해 분석은 중복 스킬, 적중 실패와 입력 횟수를 계산 결과와 일치시킨다",()=>{
+ const p=mapCharacterResponse({apiVersion:11,profile:{CharacterClassName:"트레이서"}});
+ const stats=tracerStats(p,bow);
+ const hit={...tracerShot(p,"퓨실레이드"),base:100,section:0};
+ const miss={...hit,hit:false};
+ for(const shots of [[hit,miss,hit],[{...hit,uses:3},{...miss,uses:2}]]){
+   const r=calculateTracer(stats,bow,{},shots,30,defaultPolicy);
+   const report=tracerDamageReport(shots,r.rows);
+   assert.equal(report.rows.length,1);
+   assert.ok(r.total!>0);
+   near(report.rows[0].totalDamage,r.total!);
+   assert.equal(report.rows[0].count,shots.length===3?3:5);
+   assert.equal(report.rows[0].metrics[0],shots.length===3?"2회":"3회");
+   const incomplete=r.rows.map((x,i)=>i?x:{...x,damage:null});
+   assert.deepEqual(tracerDamageReport(shots,incomplete),{rows:[],missing:[hit.name]});
+   assert.equal(tracerDamageReport([{...shots[0],uses:0},...shots.slice(1)],incomplete).missing.length,0);
+ }
 });
