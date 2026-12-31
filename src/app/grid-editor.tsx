@@ -1,3 +1,4 @@
+import {catalog,slots as orderKeys,type Grid,type Core,type TracerStyle} from "../domain/combat/tracer-grid";
 import type { CharacterProfile } from "@/domain/character/character-mapper";
 import { changeCombatStyle } from "@/domain/combat/part-two-style";
 import { arkGridOrderCoreMatchesEngraving } from "@/data/ark-grid-order-core-catalog";
@@ -27,7 +28,9 @@ const points = Array.from({ length: 21 }, (_, i) => 20 - i);
 export function GridEditor({
   profile,
   change,
+  tracer,
 }: {
+  tracer?: {grid:Grid;style:TracerStyle;update:(v:Grid)=>void;initial:Grid};
   profile: CharacterProfile;
   change: (p: CharacterProfile) => void;
 }) {
@@ -52,18 +55,26 @@ export function GridEditor({
         <h2>코어 · 젬 편집</h2>
         <button
           type="button"
-          disabled={!edited}
-          onClick={() => change({ ...profile, arkGrid: original })}
+          disabled={!edited && (!tracer||JSON.stringify(tracer.grid)===JSON.stringify(tracer.initial))}
+          onClick={() => {tracer?.update(tracer.initial);change({ ...profile, arkGrid: original })}}
         >
           그리드 복원
         </button>
       </header>
       {[0, 1, 2].map((row) => (
         <div key={row} className="core-pair" data-ui-width-row="">
-          {[row, row + 3].map((i) => {
-            const core = slots[i],
+          {[row,row+3].map((i) => {
+            const key=orderKeys[row];
+            const order=i<3?tracer:undefined;
+            const selected=order?.grid[key];
+            const core = order?(selected?{...selected,icon:slots[i]?.icon}:undefined):slots[i],
               label = labels[i];
-            const options = [
+            function patch(v:Partial<Core>){
+              if(!order){change(setGridCore(profile,i,v));return}
+              const next={name:"",grade:"유물" as const,point:0,...selected,...v};
+              order.update({...order.grid,[key]:next.name?next:undefined});
+            }
+            const options = order?[...catalog[order.style][key]]:[
               ...new Set(
                 [...gridOptions[i], originals[i]?.name, core?.name].filter(
                   Boolean,
@@ -90,11 +101,7 @@ export function GridEditor({
                   disabled={!core}
                   value={core?.point ?? 0}
                   onChange={(e) =>
-                    change(
-                      setGridCore(profile, i, {
-                        point: Number(e.target.value),
-                      }),
-                    )
+                    patch({point:Number(e.target.value)})
                   }
                 >
                   {points.map((point) => (
@@ -107,7 +114,7 @@ export function GridEditor({
                   aria-label={label + " 코어"}
                   value={core?.name ?? ""}
                   onChange={(e) =>
-                    change(setGridCore(profile, i, { name: e.target.value }))
+                    patch({name:e.target.value})
                   }
                 >
                   <option value="">{label} · 없음</option>
@@ -116,7 +123,7 @@ export function GridEditor({
                       key={name}
                       value={name}
                       disabled={
-                        i < 3 &&
+                        !order && i < 3 &&
                         !!name &&
                         !arkGridOrderCoreMatchesEngraving(name, style)
                       }
@@ -130,7 +137,7 @@ export function GridEditor({
                   disabled={!core}
                   value={core?.grade ?? ""}
                   onChange={(e) =>
-                    change(setGridCore(profile, i, { grade: e.target.value }))
+                    patch({grade:e.target.value as Core["grade"]})
                   }
                 >
                   {!core?.grade ? <option value="">등급 선택</option> : null}

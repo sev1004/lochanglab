@@ -12,7 +12,7 @@
     "build": "node scripts/prepare-ocr.mjs && next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/unit/setting-advisor.test.ts tests/unit/consult-setting-cpm.test.ts tests/unit/consult-recovery.test.ts tests/unit/part-two.test.ts tests/unit/ark-grid-order-skill-effects.test.ts tests/unit/combat-engine.test.ts tests/unit/combat-stat-snapshot.test.ts tests/unit/glavier-skill-catalog.test.ts tests/unit/internal-gear-snapshot.test.ts tests/unit/bracelet-stats.test.ts tests/unit/combat-simulation.test.ts tests/unit/operator-api-client.test.ts",
+    "test": "node --test tests/unit/tracer.test.ts tests/unit/setting-advisor.test.ts tests/unit/consult-setting-cpm.test.ts tests/unit/consult-recovery.test.ts tests/unit/part-two.test.ts tests/unit/ark-grid-order-skill-effects.test.ts tests/unit/combat-engine.test.ts tests/unit/combat-stat-snapshot.test.ts tests/unit/glavier-skill-catalog.test.ts tests/unit/internal-gear-snapshot.test.ts tests/unit/bracelet-stats.test.ts tests/unit/combat-simulation.test.ts tests/unit/operator-api-client.test.ts",
     "generate:glavier-data": "node scripts/generate-glavier-skill-data.mjs",
     "check:glavier-data": "node scripts/generate-glavier-skill-data.mjs --check"
   },

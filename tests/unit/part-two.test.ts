@@ -2343,6 +2343,8 @@ test("낙인·먹물·구간 버프를 각각 한 번 적용하고 공증은 높
     },
   ];
   const support = supportPreview(profile);
+  assert.equal(support.uptime.attack, 99);
+  assert.equal(support.uptime.brand, 100);
   assert.equal(support.uptime.moon, 63.84);
   assert.ok(Math.abs(support.buffs.brand - 14.476) < 1e-8);
   const p = growthFixture();
@@ -2355,7 +2357,7 @@ test("낙인·먹물·구간 버프를 각각 한 번 적용하고 공증은 높
   }));
   p.support = support;
   const buff = calculatePartTwo(p, []);
-  assert.equal(buff.attack, solo.attack! + 200);
+  assert.equal(buff.attack, solo.attack! + 200 * 0.99);
   assert.equal(buff.supportSpeed, 9);
   assert.ok(
     Math.abs(buff.enemyMultiplier / solo.enemyMultiplier - 1.14476 * 1.08) <
@@ -2496,7 +2498,10 @@ test("서포터 3직업의 선택 트포, 낙인, 아이덴티티, 초각성 버
     const support = supportPreview(profile);
     assert.equal(support.skills[0].rate, 22);
     assert.equal(support.buffs.moon, rate);
-    assert.equal(support.uptime.moon, job === "바드" ? 54.13 : job === "발키리" ? 60.30 : 60.64);
+    assert.equal(support.uptime.attack, 99);
+    assert.equal(support.uptime.brand, 100);
+    assert.equal(support.uptime.mir, job === "바드" ? 40 : undefined);
+    assert.equal(support.uptime.moon, job === "바드" ? 60 : job === "발키리" ? 60.30 : 60.64);
     assert.equal(support.buffs.mir, 10);
     assert.equal(support.buffs.brand, 10);
     const p = growthFixture();
@@ -3131,7 +3136,7 @@ test("몽몽도아가 기본공을 증감 내역에서 역산하고 운명 공�
   const p = bossFixture();
   const solo = calculatePartTwo(p,p.gems);
   p.support = support;
-  assert.equal(calculatePartTwo(p,p.gems).attack,solo.attack! + 10150*1.0593);
+  assert.equal(calculatePartTwo(p,p.gems).attack,solo.attack! + 10150*0.99*1.0593);
   support.uptime.attack = 50;
   assert.equal(calculatePartTwo(p,p.gems).supportGain,5075*1.0593);
   support.enabled.attack = false;

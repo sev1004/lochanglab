@@ -81,6 +81,7 @@ export function mapCharacterResponse(data: CharacterApiResponse): CharacterProfi
     저받: "저주받은 인형",
     질증: "질량 증가",
     속속: "속전속결",
+    타대: "타격의 대가",
     마효증: "마나 효율 증가",
   };
   const engravingDetails: EngravingProfile[] = engravingItems.map((item) => {
@@ -97,7 +98,9 @@ export function mapCharacterResponse(data: CharacterApiResponse): CharacterProfi
     } : {}), level: v11 ? level : Math.min(4, Math.max(0, level)), abilityStoneLevel: Math.min(4, Math.max(0, abilityStoneLevel)), icon: engravingIcon(name) ?? ("Icon" in item ? item.Icon : null) ?? null };
   });
   const identityText = v11 ? [arkPassive.title, ...arkPassive.effects.map(effect => effect.name)].join(" ") : [...arkPassive.enlightenment, ...arkPassive.effects].map((effect) => `${effect.name} ${effect.description ?? ""}`).join(" ");
-  const identity = identityText.includes("절제") ? "절제" : identityText.includes("절정") ? "절정" : engravingItems.some((item) => item.Name?.includes("절제")) ? "절제" : engravingItems.some((item) => item.Name?.includes("절정")) ? "절정" : "직업 각인 미상";
+  const identity = profile.CharacterClassName === "트레이서"
+    ? ["셀레스티얼 보우","퀘이사 프로토콜"].find(s=>identityText.replace(/\s/g,"").includes(s.replace(/\s/g,""))) ?? "트레이서"
+    : identityText.includes("절제") ? "절제" : identityText.includes("절정") ? "절정" : engravingItems.some((item) => item.Name?.includes("절제")) ? "절제" : engravingItems.some((item) => item.Name?.includes("절정")) ? "절정" : "직업 각인 미상";
   return {
     partTwo: v11 ? {} : undefined,
     name: profile.CharacterName ?? "이름 없음",

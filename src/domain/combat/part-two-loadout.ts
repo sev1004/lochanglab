@@ -104,6 +104,14 @@ const engravingRules: Record<
     describe: (pct: string, slotBonus: number) => string;
   }
 > = {
+  "속전속결": {
+    base:1800, step:75, slots:regular,
+    describe:p=>"홀딩, 캐스팅 및 드로우 속도가 20% 증가하고, 피해량이 "+p+"% 증가한다.",
+  },
+  "타격의 대가": {
+    base:1400, step:75, slots:regular,
+    describe:p=>"백 어택 및 헤드 어택에 해당되지 않는 공격의 피해가 "+p+"% 증가한다. 각성기 제외.",
+  },
   "안정된 상태": {
     base: 1400,
     step: 75,

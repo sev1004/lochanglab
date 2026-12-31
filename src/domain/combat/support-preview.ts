@@ -3,10 +3,10 @@ import { parseTooltip } from "../character/equipment-parser.ts";
 import { convertedAttribute } from "../../data/part-two-attributes.ts";
 import { tooltipBaseAttack } from "./part-two.ts";
 
-// 2025-12-28, North American identity medians, not 3-bubble-only figures.
+// 바드는 사용자 지정 기본값. 나머지는 2025-12-28 북미 아덴 중앙값.
 // https://www.inven.co.kr/board/lostark/6271/3092752
-export const identityMedian: Record<string, number> = {
-  바드: 54.13, 도화가: 63.84, 홀리나이트: 60.64, 발키리: 60.30,
+export const identityDefault: Record<string, number> = {
+  바드: 60, 도화가: 63.84, 홀리나이트: 60.64, 발키리: 60.30,
 };
 const jobs = new Set(["도화가", "바드", "홀리나이트", "발키리"]);
 const lines = (v?: string | null) =>
@@ -232,7 +232,7 @@ export function supportPreview(p: CharacterProfile) {
   };
   return {
     buffs,
-    uptime: { moon: identityMedian[p.className] } as Partial<Record<"attack" | "ink" | "brand" | "assistance" | "moon" | "secondary" | "mir" | "bright" | "haste" | "fate", number>>,
+    uptime: { attack: 99, brand: 100, moon: identityDefault[p.className], ...(p.className === "바드" ? { mir: 40 } : {}) } as Partial<Record<"attack" | "ink" | "brand" | "assistance" | "moon" | "secondary" | "mir" | "bright" | "haste" | "fate", number>>,
     enabled: {
       haste: false,
       fate: false,

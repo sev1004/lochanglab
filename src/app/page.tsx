@@ -1,5 +1,6 @@
 "use client";
 
+import { TracerPanel } from "./tracer-panel";
 import { siteName, siteNameKo, siteUrl } from "../lib/site";
 import { ImportPrevious } from "./import-previous";
 import { ORIGINAL_REFERENCE } from "./setting-types";
@@ -57,7 +58,7 @@ import {
   type ArkEffectProfile, type ArkGridCoreProfile, type GemProfile, type SkillProfile,
 } from "@/domain/character/character-systems-parser";
 import { loadLatestCharacter, lookupCharacter } from "@/lib/character-storage";
-import { SupportLink } from "./support-link";
+import { SupportLink, type SupportBinding } from "./support-link";
 import { fetchCharacter, LostArkApiError, OPERATOR_API_ENABLED } from "@/lib/lostark-api/client";
 import { OperatorApiError } from "@/lib/lostark-api/operator-client";
 import { ENGRAVING_NAMES, engravingIcon } from "@/data/engraving-catalog";
@@ -1296,6 +1297,7 @@ export default function Home() {
   const [characterName, setCharacterName] = useState("");
   const consultDraft=useRef<import("./combat-report").ConsultDraft>({});
   const [combatLog,attachLog]=useState<import("../lib/combat-report").ReportData>();
+  const [tracer,setTracer]=useState<CharacterProfile|null>(null);
   const [character, setCharacter] = useState<CharacterProfile | null>(null);
   const [restoringProfile, setRestoringProfile] = useState(true);
   const skipStartupRestore = useRef(false);
@@ -1324,7 +1326,7 @@ export default function Home() {
   const manualCycleEditRef = useRef(false);
   const restoreSavedCycleRef = useRef(false);
   const simulationWorkspaceRef = useRef<HTMLElement | null>(null);
-  const dopingPanelRef = useRef<HTMLElement | null>(null);
+  const [dopingElement,setDopingElement]=useState<HTMLElement|null>(null);
   const [dopingInline, setDopingInline] = useState(true);
 
   const [rateSession, resetRateSession] = useState(0);
@@ -1526,6 +1528,15 @@ export default function Home() {
     setCriticalRateSynergyEnabled(false);
     setAttackMoveSpeedSynergyEnabled(false);
     automaticCycleKeyRef.current=null;
+    if(profile.className==="트레이서"){
+      setCharacter(null);
+      setTracer(profile);
+      setCharacterName(profile.name);
+      buildStart.current=null;
+      buildOrigin.current=null;
+      return;
+    }
+    setTracer(null);
     const profileWithClassSkill = ensureStyleSkills(profile);
     const cleanProfile = {
       ...profileWithClassSkill,
@@ -1613,7 +1624,7 @@ export default function Home() {
         if (stored) {
           const draft = await readDraft<SavedSettingSnapshot>(stored.source.name).catch(() => null);
           if (!active || skipStartupRestore.current) return;
-          if (draft?.current?.character?.partTwo && draft?.baseline?.character?.partTwo) {
+          if (stored.source.className!=="트레이서" && draft?.current?.character?.partTwo && draft?.baseline?.character?.partTwo) {
             setBaseline(draft.baseline);
             setComparisonSettingId(draft.referenceId ?? "");
             restoreSnapshot(draft.current);
@@ -1768,7 +1779,7 @@ export default function Home() {
   }, []);
   useEffect(() => {
     const workspace = simulationWorkspaceRef.current;
-    const panel = dopingPanelRef.current;
+    const panel = dopingElement;
     if (!workspace || !panel) {
       setDopingPanelLeft(null);
       return;
@@ -1805,7 +1816,7 @@ export default function Home() {
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
     };
-  }, [character, menu, dopingInline]);
+  }, [character,tracer,menu,dopingInline,dopingElement]);
 
   function switchCycleBuilderMode(nextMode: CycleBuilderMode) {
     if (nextMode === "sequence" && classEngraving === "절제") return;
@@ -3222,6 +3233,7 @@ export default function Home() {
     restoreSavedCycleRef.current = true;
     manualCycleEditRef.current = true;
     buildOrigin.current=null;
+    setTracer(null);
     const restored = ensureStyleSkills(snapshot.character);
     const characterWithClassSkill = restored.partTwo?.missingPet && !petCorrection(restored)?.needsCheck
       ? { ...restored, partTwo: { ...restored.partTwo, missingPet: undefined } }
@@ -3625,6 +3637,56 @@ export default function Home() {
     { key: "repeat-focus", label: "집중 사이클", required: true },
   ];
 
+  function workspace(character:CharacterProfile,support:SupportBinding,actions:React.ReactNode,conditions:React.ReactNode,content:React.ReactNode){
+    return (
+            <section
+              className="workspace simulation-workspace"
+              ref={simulationWorkspaceRef}
+            >
+              <div className="profile-strip">
+                <Artwork icon={character.characterImage} label="⚔" />
+                <div className="profile-identity">
+                  <span>
+                    {character.server} · {character.className}
+                  </span>
+                  <h1>{character.name}</h1>
+                </div>
+
+                <div className="profile-actions">
+{actions}
+                </div>
+              </div>
+
+
+              {<nav className="sim-tabs battle-tabs" aria-label="시뮬레이션 탭">
+                  {["전투 세팅", "장비·성장", "사이클 분석", "세팅 비교", "AI 상담"].map(item=>(
+                    <button key={item} className={item===screen?"active":""} type="button" onClick={()=>setScreen(item)}>
+                      {item}
+                    </button>
+                  ))}
+                </nav>}
+              <aside
+                className={`floating-doping-panel${dopingInline ? " doping-panel-inline" : ""}`}
+                ref={setDopingElement}
+                style={
+                  dopingInline || dopingPanelLeft === null
+                    ? undefined
+                    : { left: `${dopingPanelLeft}px` }
+                }
+              >
+                <strong>도핑 · 시너지</strong>
+                <SupportLink key={"support:" + character.name} apiKey={apiKey}
+                  selected={character.support ?? null} {...support} />
+                {conditions}
+              </aside>
+
+              <div className="sim-content">
+{content}
+              </div>
+
+            </section>
+);
+}
   return (
     <main className="shell simulator-shell" data-battle="">
       <script
@@ -3638,7 +3700,7 @@ export default function Home() {
           <span className="brand-mark" aria-hidden="true" />
           <div>
             <strong title={siteNameKo}>{siteName}</strong>
-            <small>창술사 DPS · v{appVersion}</small>
+            <small>{tracer ? "트레이서" : character ? "창술사" : "창술사 · 트레이서"} DPS · v{appVersion}</small>
           </div>
         </div>
         <nav className="main-menu">
@@ -3742,23 +3804,16 @@ export default function Home() {
           <ImportPrevious />
         </section>
       ) : null}
-      {menu === "simulation" ? (
+      {menu === "simulation" && tracer ? (
+        <TracerPanel frame={workspace} screen={screen} setScreen={setScreen} key={tracer.name} profile={tracer} />
+      ) : menu === "simulation" ? (
         <>
           {character ? (
-            <section
-              className="workspace simulation-workspace"
-              ref={simulationWorkspaceRef}
-            >
-              <div className="profile-strip">
-                <Artwork icon={character.characterImage} label="⚔" />
-                <div className="profile-identity">
-                  <span>
-                    {character.server} · {character.className}
-                  </span>
-                  <h1>{character.name}</h1>
-                </div>
-
-                <div className="profile-actions">
+            workspace(character,{
+              attack:sharedCombatSnapshot?.partTwo?.soloAttack,
+              attackMultiplier:sharedCombatSnapshot?.partTwo?.supportAttackMultiplier??1,
+              select:support=>setCharacter(current=>current?{...current,support:support??undefined}:current),
+            },<>
                   {savedSettings.some((setting) => setting.snapshot) ? (
                     <label className="saved-setting-load-control">
                       <select
@@ -3826,30 +3881,7 @@ export default function Home() {
                       </div>
                     </details>
                   ) : null}
-                </div>
-              </div>
-
-
-              {<nav className="sim-tabs battle-tabs" aria-label="시뮬레이션 탭">
-                  {["전투 세팅", "장비·성장", "사이클 분석", "세팅 비교", "AI 상담"].map(item=>(
-                    <button key={item} className={item===screen?"active":""} type="button" onClick={()=>setScreen(item)}>
-                      {item}
-                    </button>
-                  ))}
-                </nav>}
-              <aside
-                className={`floating-doping-panel${dopingInline ? " doping-panel-inline" : ""}`}
-                ref={dopingPanelRef}
-                style={
-                  dopingInline || dopingPanelLeft === null
-                    ? undefined
-                    : { left: `${dopingPanelLeft}px` }
-                }
-              >
-                <strong>도핑 · 시너지</strong>
-                {character.partTwo && <SupportLink key={"support:" + character.name} apiKey={apiKey} attack={sharedCombatSnapshot?.partTwo?.soloAttack}
-                  attackMultiplier={sharedCombatSnapshot?.partTwo?.supportAttackMultiplier??1}
-                  selected={character.support??null} select={support=>setCharacter(current=>current?{...current,support:support??undefined}:current)} />}
+</>,<>
 
                 {sharedCombatSnapshot?.partTwo && (() => {
                   const { selectedBanquet, food, inferred } = sharedCombatSnapshot.partTwo;
@@ -4039,9 +4071,7 @@ export default function Home() {
                   </div>
                 </div>
               </details>
-              </aside>
-
-              <div className="sim-content">
+</>,<>
                 {sharedCombatSnapshot?.partTwo ? (
                   <>
                     <DpsTools current={liveSetting()!} compare={compareOptions} openRef={toolRef}
@@ -4601,14 +4631,13 @@ export default function Home() {
                     />
                   </>
                 ) : null}
-              </div>
-
-            </section>
+</>)
           ) : (
             <section className="empty-start">
-              <h1>로스트아크 창술사 DPS 계산기</h1>
-              <p>캐릭터명을 검색해 절정·절제 세팅을 불러오세요. 특성, 각인, 보석과 아크그리드를 바꾸며 예상 DPS를 비교할 수 있어요.</p>
-              <p>사이클 분석에서 스킬 순서와 백어택 비율을 조정하거나, AI 상담에서 연격·창식이·적기 프리셋을 비교해 보세요.</p>
+              <h1>로스트아크 창술사 · 트레이서 DPS 계산기</h1>
+              <p>캐릭터명을 검색하고 현재 장비로 프리셋별 DPS를 비교해 보세요.</p>
+              <p>트레이서는 셀레 111·333과 퀘이사 111·222·333을 지원해요. 사이클 분석에서 한 주기의 기준 스킬과 시간을 바꿀 수 있어요.</p>
+              <p>창술사는 절정·절제 세팅 비교와 AI 상담을 지원해요.</p>
               {restoringProfile && <p role="status">저장한 세팅을 불러오는 중…</p>}
               {!restoringProfile && <ImportPrevious />}
             </section>

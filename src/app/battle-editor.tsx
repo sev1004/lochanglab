@@ -1,3 +1,5 @@
+import {tracerEngravings} from "../data/engraving-catalog";
+import {engraving as tracerBook} from "../domain/combat/tracer-build";
 import { MAX_SKILL_POINTS, skillCost, spentPoints } from "@/domain/combat/skill-budget";
 import { ORIGINAL_REFERENCE } from "./setting-types";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -85,9 +87,10 @@ export function BattleEditor({
   remove,
   style,
   switchStyle,
-  openTool,
+  openTool,tracer,
 }: Editor & {
-  openTool: (tool: "보석 효율" | "특성 1P") => void;
+  tracer?:{switcher:React.ReactNode;grid:React.ReactNode;original:CharacterProfile;append:(name:string)=>void};
+  openTool?: (tool: "보석 효율" | "특성 1P") => void;
   common: Common;
   skills: SkillProfile[];
   updateSkill: (id: string, patch: Partial<SkillProfile>) => void;
@@ -111,18 +114,18 @@ export function BattleEditor({
   const spent = spentPoints(skills);
   const available = p.skills.filter(
     (x) =>
-      GLAVIER_SKILL_BY_NAME[x.name] &&
-      supportsStyleSkill(x.name, style) &&
+      (tracer || (GLAVIER_SKILL_BY_NAME[x.name] && supportsStyleSkill(x.name, style))) &&
       !skills.includes(x),
   );
-  const pool = skills.filter((s) => GLAVIER_SKILL_BY_NAME[s.name]);
+  const pool = tracer?skills:skills.filter((s) => GLAVIER_SKILL_BY_NAME[s.name]);
   const s = pool.find((x) => x.name === selected) ?? pool[0];
   const orderedGems = [...gems].sort(
     (a, b) => Number(a.slot === "가속") - Number(b.slot === "가속"),
   );
   const levels = gems.flatMap((g) => (g.level == null ? [] : [g.level]));
-  const hyper = s && hyperTripods[s.name];
   const rawSkill = p.raw.skills?.find((x) => x.Name === s?.name);
+  const tierChoice = (tier:number) => rawSkill?.Tripods?.find(t=>t.Tier===tier&&t.IsSelected)?.Name;
+  const hyper = tracer&&Number(rawSkill?.SkillType)===1?rawSkill?.Tripods?.map(t=>t.Name!):s && hyperTripods[s.name];
   const count = !s
     ? 0
     : hyper
@@ -152,13 +155,13 @@ export function BattleEditor({
   );
   const names = [
     ...new Set([
-      ...ENGRAVING_NAMES,
+      ...(tracer?tracerEngravings:ENGRAVING_NAMES),
       ...p.engravingDetails.map((x) => x.name),
       ...originals.map((x) => x.name),
     ]),
   ];
   function swapEngraving(index: number, name: string) {
-    const details = replaceEngraving(slots, index, name, originals);
+    const details = tracer?slots.map((item,i)=>i===index?tracerBook(tracer.original,name,originals.find(o=>o.name===name)?.level??item.level,item.enhanceLevel??0):item):replaceEngraving(slots, index, name, originals);
     change({
       ...p,
       engraving: details[0].name,
@@ -193,7 +196,7 @@ export function BattleEditor({
     <div className="battle-body atelier">
       <section className="talents">
         <div className="passives">
-          <div className="stance-switch" role="group" aria-label="전투 스타일">
+          {tracer?tracer.switcher:<><div className="stance-switch" role="group" aria-label="전투 스타일">
             {(["절정", "절제"] as const).map((name) => (
               <button
                 type="button"
@@ -220,6 +223,7 @@ export function BattleEditor({
               {x.name}
             </span>
           ))}
+        </>}
         </div>
         {p.simulatedStyle ? (
           <small className="sim-style-note">
@@ -229,7 +233,7 @@ export function BattleEditor({
         ) : null}
         <h2>
           <span>전투 특성{" "}
-            <button type="button" className="quick-dps" onClick={() => openTool("특성 1P")}>1P 비교</button>
+            {openTool&&<button type="button" className="quick-dps" onClick={() => openTool("특성 1P")}>1P 비교</button>}
           </span>
           <small>
             <span className="unit-tip">1P당 특성 +100</span>남은 포인트{" "}
@@ -322,7 +326,7 @@ export function BattleEditor({
       <section className="gem-overview">
         <header>
           <h2>보석{" "}
-            <button type="button" className="quick-dps" onClick={() => openTool("보석 효율")}>보석 효율</button>
+            {openTool&&<button type="button" className="quick-dps" onClick={() => openTool("보석 효율")}>보석 효율</button>}
           </h2>
           <label className="gem-bulk">
             <span>일괄 변경</span>
@@ -330,7 +334,7 @@ export function BattleEditor({
               aria-label="장착 보석 일괄 변경"
               value={[10, 11, 12].find(level => gems.length && gems.every(g => g.level === level)) ?? ""}
               disabled={!gems.length}
-              onChange={event => setGems(levelEquippedGems(gems, Number(event.target.value) as 10 | 11 | 12, p.gems))}
+              onChange={event => setGems(levelEquippedGems(gems, Number(event.target.value) as 10 | 11 | 12, tracer?.original.gems??p.gems))}
             >
               <option disabled value="">레벨 선택</option>
               {[10, 11, 12].map(level => (
@@ -485,7 +489,7 @@ export function BattleEditor({
               </div>
               <select
                 aria-label={s.name + " 레벨"}
-                disabled={!!hyper || s.name === "연가비기"}
+                disabled={!!hyper || (!!tracer&&Number(rawSkill?.SkillType)!==0) || s.name === "연가비기"}
                 value={s.level}
                 onChange={(e) =>
                   updateSkill(s.id, { level: Number(e.target.value) })
@@ -507,7 +511,8 @@ export function BattleEditor({
                 삭제
               </button>
             </div>
-            {s.name !== "연가비기" ? (
+            {tracer&&<button type="button" className="quick-dps" onClick={()=>tracer.append(s.name)}>＋ 시전 기록에 추가</button>}
+            {s.name !== "연가비기" && (!tracer||!!rawSkill?.Tripods?.length) ? (
               <>
                 <h3 data-ui-width-row="">
                   트라이포드 <small>{hyper ? s.defaultTripod ? "조회값 없음 · 기본 선택" : "2개 중 1개 선택" : "선택한 효과를 다시 누르면 해제"}</small>
@@ -524,12 +529,12 @@ export function BattleEditor({
                   data-ui-width-group="트라이포드"
                 >
                   {Array.from({ length: hyper ? 1 : 3 }, (_, i) => {
-                    const name = currentTripodName(
+                    const name = tracer?tierChoice(i)??"없음":currentTripodName(
                       s.name,
                       s.tripods[i]?.name ?? "없음",
                     );
                     const group =
-                      hyper ?? GLAVIER_SKILL_TRIPODS[s.name]?.[i] ?? [];
+                      hyper ?? (tracer?rawSkill?.Tripods?.filter(t=>t.Tier===i).map(t=>t.Name!):GLAVIER_SKILL_TRIPODS[s.name]?.[i]) ?? [];
                     const apiTier =
                       rawSkill?.Tripods?.filter(
                         (x) => x.Tier === i && x.Name && group.includes(x.Name),
@@ -553,7 +558,7 @@ export function BattleEditor({
                               <button
                                 key={t}
                                 title={
-                                  GLAVIER_SKILL_BY_NAME[s.name]?.tripods.find(
+                                  (tracer?detail?.Tooltip?.replace(/<[^>]*>/g,""):undefined) ?? GLAVIER_SKILL_BY_NAME[s.name]?.tripods.find(
                                     (effect) => effect.name === t,
                                   )?.description ?? undefined
                                 }
@@ -573,7 +578,7 @@ export function BattleEditor({
                                               name: t === name ? "없음" : t,
                                               level: t === name ? null : 1,
                                             }
-                                          : (s.tripods[j] ?? {
+                                          : (tracer?{name:tierChoice(j)??"없음",level:null}:s.tripods[j] ?? {
                                               name: "없음",
                                               level: null,
                                             }),
@@ -595,8 +600,8 @@ export function BattleEditor({
                 </div>
               </>
             ) : null}
-            {hyper ? (
-              <small>초각성 스킬에는 보석을 장착할 수 없습니다.</small>
+            {hyper || (tracer && Number(rawSkill?.SkillType)>=100 && Number(rawSkill?.SkillType)!==102) ? (
+              <small>이 스킬에는 보석을 장착할 수 없습니다.</small>
             ) : (
               <>
                 <h3 data-ui-width-row="">
@@ -617,6 +622,7 @@ export function BattleEditor({
                 </h3>
                 <div className="jewels" data-ui-width-row="">
                   {(["피해", "가속"] as const).map((slot) => {
+                    if(tracer&&s.name==="궁니르"&&slot==="가속")return null;
                     const gem = gems.find(
                       (g) => g.skill === s.name && g.slot === slot,
                     );
@@ -656,7 +662,7 @@ export function BattleEditor({
                                   s.name,
                                   slot,
                                   Number(e.target.value),
-                                  p.gems,
+                                  tracer?.original.gems??p.gems,
                                 ),
                               )
                             }
@@ -824,7 +830,7 @@ export function BattleEditor({
               </b>
             </small>
           </summary>
-          <GridEditor profile={p} change={change} />
+          {tracer?.grid??<GridEditor profile={p} change={change} />}
         </details>
       </div>
     </div>
@@ -1077,6 +1083,7 @@ function CastTime({ setup, name }: { setup: MotionSetup; name: string }) {
 }
 
 export function ResultRail({
+  tracerResult, dpsTitle = '예상 DPS',
   motionSkills,
   motionGems,
   children,
@@ -1093,6 +1100,8 @@ export function ResultRail({
   move,
   speed,
 }: {
+  tracerResult?:React.ReactNode;
+  dpsTitle?:string;
   motionSkills: MotionSetup["skills"];
   motionGems: MotionSetup["gems"];
   children?: React.ReactNode;
@@ -1207,7 +1216,7 @@ export function ResultRail({
           setExpanded(!expanded);
         }}
       >
-        <span>예상 DPS</span>
+        <span>{dpsTitle}</span>
         <strong>{eok(dps)}</strong>
         {summaryDelta && (
           <span data-trend={changeValue ? (changeValue > 0 ? "up" : "down") : undefined}>
@@ -1218,7 +1227,7 @@ export function ResultRail({
       </button>
       <div className="dps-card">
         <div className="score">
-          <small>예상 DPS</small>
+          <small>{dpsTitle}</small>
           <svg viewBox="0 0 140 112" aria-hidden="true">
             <path d="M8 110 97 30l6 4-94 80zm102-81-10 1 33-26-17 34-12-5-6 14-21 7 10-10 6-19 11-4-6 11z" />
             <path
@@ -1280,7 +1289,7 @@ export function ResultRail({
           </div>
         </section>
         <h3 className="result-title">스킬별 기대 피해</h3>
-        <div className="picked">
+        {tracerResult??<div className="picked">
           <select
             aria-label="결과 스킬"
             value={skill?.calculation.skill.name ?? ""}
@@ -1293,7 +1302,7 @@ export function ResultRail({
             ))}
           </select>
           <b data-trend={trend(row?.averageDamage, before?.damage)}>{eok(row?.averageDamage)}</b>
-        </div>
+        </div>}
         <button
           className="mobile-detail"
           aria-expanded={open}
@@ -1302,7 +1311,7 @@ export function ResultRail({
           {open ? "접기" : "단타 조건 · 피해 범위 · 시전 시간"}
         </button>
         <div className="rail-detail">
-          <div className="styles">
+          {!tracerResult&&<><div className="styles">
             <button aria-pressed={back} onClick={() => setBack(!back)}>
               백어택
             </button>
@@ -1344,6 +1353,7 @@ export function ResultRail({
               setup={{ skills: motionSkills, gems: motionGems, attackSpeed: speed }}
             />
           )}
+          </>}
           <hr />
           <h3>적용 능력치</h3>
           <p>
@@ -1365,7 +1375,7 @@ export function ResultRail({
                   ((c.combatRules.bossScale ?? 0.46) * 100).toFixed(2) +
                   "%"
                 : "일반 대상 · 기존 방어"}{" "}
-              · 적룡포 퍼펙트 기준
+              {tracerResult?"· 트레이서 시전 기록 기준":"· 적룡포 퍼펙트 기준"}
             </small>
             <small>
               타격별 일반 {(c.combatRules.minimum * 100).toFixed(2)}~{(c.combatRules.maximum * 100).toFixed(2)}% 균등,
@@ -1417,10 +1427,10 @@ function CycleTimes({ setup }: { setup: MotionSetup }) {
   );
 }
 export function CycleSummary({ dps, seconds, damage, motion }: {
-  motion: MotionSetup;
+  motion?: MotionSetup;
   dps: number | null;
   seconds: number;
-  damage: number;
+  damage: number|null;
 }) {
   return (
     <div className="battle-body cycle-overview">
@@ -1449,7 +1459,7 @@ export function CycleSummary({ dps, seconds, damage, motion }: {
             <dd>{eok(damage)}</dd>
           </div>
         </dl>
-        <CycleTimes setup={motion} />
+        {motion&&<CycleTimes setup={motion} />}
       </section>
     </div>
   );

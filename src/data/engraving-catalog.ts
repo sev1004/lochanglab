@@ -19,6 +19,13 @@ export const ENGRAVING_CATALOG: EngravingCatalogEntry[] = [
 
 export const ENGRAVING_NAMES = ENGRAVING_CATALOG.map((engraving) => engraving.name);
 
+export const tracerEngravings = [
+  ...ENGRAVING_NAMES.filter(name => name !== "기습의 대가"),
+  "속전속결", "타격의 대가",
+];
+
 export function engravingIcon(name: string) {
+  if (name === "속전속결" || name === "타격의 대가")
+    return "https://cdn-lostark.game.onstove.com/EFUI_IconAtlas/Ability/Ability_" + (name === "속전속결" ? 236 : 233) + ".png";
   return ENGRAVING_CATALOG.find((engraving) => engraving.name === name)?.icon ?? null;
 }
