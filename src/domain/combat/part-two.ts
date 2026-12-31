@@ -8,6 +8,7 @@ import {
   pet,
   equipmentAttack,
   normalizeAttackSettings,
+  companionGrowth,
   type AttackSettings,
 } from "./part-two-attack.ts";
 import {
@@ -72,6 +73,7 @@ export const manualFields = {
   moveSpeed: "이동 속도 총합 (%)",
 };
 export type ManualStats = AttackSettings & {
+  companionGrowthPercent?: number;
   food?: AttackFood | "none" | "azena" | "blessing" | "wine";
   missingPet?: "치명" | "특화" | "신속" | "기량";
   nonBoss?: boolean;
@@ -1299,6 +1301,7 @@ export function calculatePartTwo(
   const settings = normalizeAttackSettings(profile.partTwo ?? null);
   const observedCompanion = tooltipCompanion(profile);
   const companion = settings.companionPercent ?? observedCompanion ?? 0;
+  const growth = companionGrowth(profile.partTwo?.companionGrowthPercent, companion);
   const observed = tooltipBaseAttack(profile);
   const equipmentEdited = profile.equipment.some((g) => g.growth?.simulated);
   // Compare only with the original lookup, never a previously edited item.
@@ -1338,7 +1341,7 @@ export function calculatePartTwo(
     { ...profile, partTwo: { ...profile.partTwo, banquetPercent: selectedBanquet } },
     gems,
     selectedBanquet > 0,
-    companion,
+    companion + growth,
     originalStats,
   );
   const detection = { ...detectAzena(observed, missing ? null : baseline), detected: inferred?.azena ?? null };
@@ -1405,7 +1408,9 @@ export function calculatePartTwo(
     observed !== null &&
     stats.apiAttack !== null &&
     !profile.partTwo?.useEstimate &&
-    (!!inferred || ((!companion || companion === observedCompanion) && settings.azenaMode === "auto"));
+    // A companion correction describes the lookup. Even if the meal cannot
+    // be identified, it must not replace the API total with a gear estimate.
+    (!!inferred || settings.azenaMode === "auto");
   // Apply only the relative change to the observed character. This avoids a jump
   // to an incomplete roster estimate on the first edit, even for a non-damage line.
   const gemDelta =
@@ -1424,11 +1429,11 @@ export function calculatePartTwo(
       ).base;
       if (originalBase > 0)
         scaledBase = (observed * estimate.base) / originalBase;
-    } else if (Math.abs(gemDelta) > 1e-8) {
+    } else if (Math.abs(gemDelta + growth) > 1e-8) {
       scaledBase =
         observed *
         (1 +
-          gemDelta /
+          (gemDelta + growth) /
             (100 +
               pet.basePercent +
               companion +
@@ -1483,7 +1488,7 @@ export function calculatePartTwo(
             ? "그리드 변경 추정"
             : equipmentEdited
               ? "장비 변경 추정"
-              : "보석 변경 추정"
+              : growth ? "동료 성장 추정" : "보석 변경 추정"
           : estimate && !useApi
             ? "장비 추정"
             : stats.apiAttack != null

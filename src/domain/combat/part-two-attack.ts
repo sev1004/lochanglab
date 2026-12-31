@@ -5,6 +5,14 @@
 
 export const pet = { primaryPercent: 1, basePercent: 1 } as const;
 
+// Only the lookup correction persists across searches. Growth belongs to
+// the edited setup and is expressed in percentage points of base attack.
+export const maxCompanionPercent = 12.3;
+export function companionGrowth(value: number | undefined, original: number) {
+  if (!value || !Number.isFinite(value) || value <= 0) return 0;
+  return Math.min(value, Math.max(0, Number((maxCompanionPercent - original).toFixed(2))));
+}
+
 export function normalizeAttackSettings(
   value: AttackSettings | null,
 ): AttackSettings {

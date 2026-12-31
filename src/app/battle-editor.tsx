@@ -17,6 +17,7 @@ import {
   type GemProfile,
 } from "@/domain/character/character-systems-parser";
 import { petCorrection, tooltipCompanion, type calculatePartTwo } from "@/domain/combat/part-two";
+import { companionGrowth, maxCompanionPercent } from "@/domain/combat/part-two-attack";
 import type { SingleSkillCalculationResult } from "@/domain/combat/combat-engine";
 import { durationAt } from "@/data/guide-motion";
 import {
@@ -1715,6 +1716,9 @@ export function GrowthEditor(props: Editor & {common: Common}) {
     });
 
   const both = group === "함께 보기";
+  const observedCompanion = tooltipCompanion(p);
+  const companion = p.partTwo?.companionPercent ?? observedCompanion ?? 0;
+  const growth = companionGrowth(p.partTwo?.companionGrowthPercent, companion);
   const groups = ["전투 장비", "장신구·보구"];
   return (
     <div className="battle-body workshop">
@@ -1758,27 +1762,59 @@ export function GrowthEditor(props: Editor & {common: Common}) {
           ))}
         </div>
       </section>
-      <label className="companion-setting">
-        동료 기본 공격력 증가율
-        <input
-          aria-label="동료 기본 공격력 증가율"
-          type="number"
-          inputMode="decimal"
-          min="0"
-          step="any"
-          placeholder={String(tooltipCompanion(p) ?? 0)}
-          value={p.partTwo?.companionPercent ?? ""}
-          onChange={event => {
-            const input = event.currentTarget;
-            if (!input.validity.valid) return;
-            change({ ...p, partTwo: {
-              ...p.partTwo,
-              companionPercent: input.value === "" ? undefined : input.valueAsNumber,
-            }});
-          }}
-        />
-        %
-      </label>
+      <div className="companion-setting" data-ui-width-group="companion">
+        <strong>동료 기본 공격력</strong>
+        <label data-ui-width-row>
+          조회 당시 보정
+          <input
+            aria-label="동료 기본 공격력 증가율"
+            type="number"
+            inputMode="decimal"
+            min="0"
+            max={maxCompanionPercent}
+            step="any"
+            placeholder={String(observedCompanion ?? 0)}
+            value={p.partTwo?.companionPercent ?? ""}
+            onChange={event => {
+              const input = event.currentTarget;
+              if (!input.validity.valid) return;
+              const value = input.value === "" ? undefined : input.valueAsNumber;
+              change({ ...p, partTwo: {
+                ...p.partTwo,
+                companionPercent: value,
+                companionGrowthPercent: companionGrowth(growth, value ?? observedCompanion ?? 0) || undefined,
+              }});
+            }}
+          />
+          <span>%</span>
+        </label>
+        <label data-ui-width-row>
+          추가 성장
+          <input
+            aria-label="동료 추가 성장"
+            type="number"
+            inputMode="decimal"
+            min="0"
+            max={Number(Math.max(0, maxCompanionPercent - companion).toFixed(2))}
+            step="0.01"
+            placeholder="0.00"
+            value={p.partTwo?.companionGrowthPercent == null ? "" : growth}
+            onChange={event => {
+              const input = event.currentTarget;
+              if (!input.validity.valid) return;
+              change({ ...p, partTwo: {
+                ...p.partTwo,
+                companionGrowthPercent: input.value === "" ? undefined : input.valueAsNumber,
+              }});
+            }}
+          />
+          <span>%p</span>
+        </label>
+        <small>
+          {p.partTwo?.companionPercent == null && observedCompanion == null && "조회값 미확인 · 0% 가정 · "}
+          적용 합계 <b>{(companion + growth).toFixed(2)}%</b> · 0.84%에서 0.94%로 올리려면 추가 성장에 0.10을 입력하세요.
+        </small>
+      </div>
       <details className="avatar-settings roster-settings">
         <summary>
           <b>주스탯 보정</b>
