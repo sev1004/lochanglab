@@ -3643,7 +3643,7 @@ export default function Home() {
           <span className="brand-mark" aria-hidden="true" />
           <div>
             <strong title={siteNameKo}>{siteName}</strong>
-            <small>{tracer ? "트레이서" : character ? "창술사" : "창술사 · 트레이서"} DPS · v{appVersion}</small>
+            <small>{tracer ? "트레이서" : character ? "창술사" : "로스트아크"} DPS · v{appVersion}</small>
           </div>
         </div>
         <nav className="main-menu">
@@ -4524,10 +4524,10 @@ export default function Home() {
 </>)
           ) : (
             <section className="empty-start">
-              <h1>로스트아크 창술사 · 트레이서 DPS 계산기</h1>
-              <p>캐릭터명을 검색하고 현재 장비로 프리셋별 DPS를 비교해 보세요.</p>
-              <p>트레이서는 셀레 111·333과 퀘이사 111·222·333을 지원해요. 사이클 분석에서 한 주기의 기준 스킬과 시간을 바꿀 수 있어요.</p>
-              <p>창술사는 절정·절제 세팅 비교와 AI 상담을 지원해요.</p>
+              <h1>로스트아크 DPS 계산기</h1>
+              <p>캐릭터를 검색하면 내 장비로 직업별 프리셋과 예상 DPS를 비교할 수 있어요.</p>
+              <p>각인과 보석을 바꿔 보고 스킬별 피해 비중과 사이클을 확인하세요. AI 상담에서 현재 세팅도 점검할 수 있어요.</p>
+              <p>현재 지원 직업 · 창술사, 트레이서</p>
               {restoringProfile && <p role="status">저장한 세팅을 불러오는 중…</p>}
               {!restoringProfile && <ImportPrevious />}
             </section>

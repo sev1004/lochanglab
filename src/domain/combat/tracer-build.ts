@@ -210,7 +210,14 @@ export function applyPlan(
     const [level, t] = (plan.skills[i] ?? "1/000").split("/");
     next = editSkill(next, name, +level, { 0: +t[0], 1: +t[1], 2: +t[2] });
   }
-  if (plan === kietPlan) next = editSkill(next, "이그니션 드로우", 1, { 0: 1 });
+  // Keep both Slam variants on the same ignition tripod. For other builds
+  // restore the searched choice instead of inheriting the previous preset.
+  const ignition = original.raw.skills
+    ?.find((s) => s.Name === "이그니션 드로우")
+    ?.Tripods?.find((t) => t.IsSelected)?.Slot;
+  next = editSkill(next, "이그니션 드로우", 1, {
+    0: plan.guide === 285 ? 1 : (ignition ?? 0),
+  });
   const books = p.engravingDetails.map((x) => x.name);
   const rest = plan.books.filter((n) => !books.includes(n));
   const engravingDetails = plan.books.map((_, i) => {
