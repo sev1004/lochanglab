@@ -255,6 +255,294 @@ test("셀레스티얼 111 궁니르 특화 두 줄은 선택 전 합산을 보�
     near(a.rows[1].passive,1.1*expected);
     assert.ok(a.dps);
   }
+  const preview=(fate:boolean,synergy:boolean)=>calculateTracer(stats,bow,grid,[g],10,{gungnir:"product"},{fate,synergy}).rows[0];
+  const bare=preview(false,false);
+  near(preview(true,false).damage!,bare.damage!*1.22);
+  near(preview(true,true).damage!,bare.damage!*1.22*1.08);
+  near(calculateTracer(stats,bow,grid,[g],10,{gungnir:"product"}).rows[0].damage!,bare.damage!);
   const star=calculateTracer(stats,bow,{},[{...tracerShot(p,"스텔라 트레이스"),base:1000}],10);
   near(star.rows[0].passive,1);
+});
+
+import {kietCycle,kietSequence,drawLoopSeconds} from "../../src/domain/combat/tracer.ts";
+import {kietPlan,applyPlan,plans,planStyle,editSkill,engraving} from '../../src/domain/combat/tracer-build.ts';
+import {spentPoints} from '../../src/domain/combat/skill-budget.ts';
+import {selectGem} from '../../src/domain/combat/part-two-loadout.ts';
+import {tripodModifiers} from '../../src/domain/combat/tracer-passives.ts';
+
+test("트레이서 공략 5종은 스킬명으로 배분하고 보유 보석과 질서 단계, 슬롯을 유지한다",()=>{
+ const names=["블리츠 샷","멀티 샷","애로우 레인","피어싱 게일","퓨실레이드","백스텝 스캐터","애로우 슬램","크로스컷","트라이 벡터","스텔라 트레이스","레조넌스 볼트","볼트 스톰","롤링 스파이럴","체이싱 볼트","궁니르",basic,"퀘이사 : 레조넌스 홀","퀘이사 : 디바이드 스톰","퀘이사 : 체이싱 글로우"];
+ const p=mapCharacterResponse({apiVersion:11,profile:{CharacterClassName:"트레이서"},skills:names.map((Name,index)=>({Name,Level:1,SkillType:index<14?"0":"102",Tripods:[0,1,2].flatMap(Tier=>[1,2,3].map(Slot=>({Tier,Slot,Name:Tier+"-"+Slot,IsSelected:false})))})).reverse()});
+ p.engravingDetails=[engraving(p,"원한",4,7)];
+ for(let i=0;i<11;i++)p.gems=selectGem(p.gems,names[i],i<3?"피해":"가속",i+1);
+ const original=JSON.stringify(p);
+ assert.equal(plans.length,5);
+ const kp=applyPlan(p,p,kietPlan).profile;
+ assert.deepEqual(tracerShot(kp,"애로우 슬램").tripods,["0-1","1-1","2-2"]);
+ assert.deepEqual(tracerShot(kp,"롤링 스파이럴").tripods,["0-2","1-1","2-1"]);
+ const sequence=kietSequence(kp);
+ assert.equal(sequence.length,20);
+ assert.deepEqual(sequence.filter(s=>s.section===0).map(s=>s.name),["블리츠 샷","궁니르","스텔라 트레이스"]);
+ assert.deepEqual(sequence.filter(s=>s.section===4).map(s=>s.name),["애로우 슬램","크로스컷"]);
+ assert.ok(sequence.every(s=>s.uses==null));
+ const loop=kietCycle(kp,"loop");
+ for(const row of loop)assert.equal(sequence.filter(s=>s.name===row.name).length,row.uses);
+ assert.deepEqual(loop.map(s=>s.uses),[1,1,2,2]);
+ const timings=loop.map((cast,i)=>({cast,cooldown:[null,34.188,17.076906,17.076906][i]}));
+ assert.equal(drawLoopSeconds(timings),34.188);
+ timings[2].cooldown=18;
+ assert.equal(drawLoopSeconds(timings),36);
+ timings[2].cooldown=null;
+ assert.equal(drawLoopSeconds(timings),null);
+ const counts=kietCycle(kp);
+ assert.deepEqual(counts.map(s=>s.uses),[5,5,9,8]);
+ const counted=calculateTracer(tracerStats(kp),bow,{},counts.map(s=>({...s,direction:"비방향" as const,base:1000,overdraw:false})),181);
+ assert.ok(counted.dps, JSON.stringify(counted.rows.map(r=>r.pending)));
+ near(counted.dps,counted.rows.reduce((a,r,i)=>a+r.damage!*counts[i].uses!,0)/181);
+ for(const plan of [kietPlan,...plans]){
+ const {profile:q,grid}=applyPlan(p,p,plan,{해:{name:"신궁",grade:"고대",point:18}});
+ assert.deepEqual(grid.해,{name:catalog[planStyle(plan)].해[plan.index],grade:"고대",point:18});
+ assert.equal(q.engravingDetails[0].enhanceLevel,7);
+ assert.equal(new Set(q.engravingDetails.map(x=>x.name)).size,5);
+ assert.deepEqual(q.gems.map(x=>x.level).sort(),p.gems.map(x=>x.level).sort());
+ assert.equal(spentPoints(q.skills),plan.guide===772?480:482);
+ for(const [i,row] of Object.entries(plan.skills)){
+ const s=tracerShot(q,names[+i]);assert.equal(s.level,+row.split("/")[0]);
+ assert.deepEqual(s.tripods,row.split("/")[1].split("").flatMap((n,t)=>+n?[t+"-"+n]:[]));
+ }
+ }
+ assert.equal(JSON.stringify(p),original);
+ const q=editSkill(p,"블리츠 샷",7,{0:1,1:2,2:1});
+ assert.deepEqual(tracerShot(q,"블리츠 샷").tripods,["0-1","1-2"]);
+ assert.deepEqual(tracerShot(editSkill(q,"블리츠 샷",1),"블리츠 샷").tripods,[]);
+});
+test("트레이서 전용 각인 단계 및 드로우 단계별 피해를 분리한다",()=>{
+ const p=mapCharacterResponse({apiVersion:11,profile:{CharacterClassName:"트레이서"}});
+ p.engravingDetails=[engraving(p,"속전속결",4,0),engraving(p,"타격의 대가",4,1)];
+ const s=tracerStats(p);
+ assert.equal(s.hitMaster,17.75);assert.equal(s.allOut,21);assert.equal(s.allOutSpeed,20);
+ assert.ok(p.engravingDetails.every(x=>x.icon?.endsWith(".png")));
+ const name="명확한 타이밍";
+ s.effects.tips=[{name:"트라이 벡터",rows:[{name,text:"1단계 및 2단계 드로우의 피해량이 99.0% 감소하지만, 3단계 드로우의 적에게 주는 피해가 85.0% 증가한다."}]}];
+ const c=cast("트라이 벡터",0,{tripods:[name]});
+ assert.equal(tripodModifiers(s.effects,c,3).multiplier,1.85);
+ assert.ok(Math.abs(tripodModifiers(s.effects,c,1).multiplier-.01)<1e-9);
+});
+
+test("퓨실레이드 1·3·5발 제한과 레조넌스 피해 확산의 총 피해",()=>{
+  const build=(name:string,tip:string,text:string)=>mapCharacterResponse({apiVersion:11,profile:{CharacterClassName:"트레이서"},skills:[{Name:name,Level:14,Tripods:[{Name:tip,IsSelected:true,Tooltip:text}]}]});
+  for(const [tip,max,percent] of [["일점 사격",1,155],["집중 사격",5,45],["",3,0]] as const){
+    const p=build("퓨실레이드",tip,"적에게 주는 피해가 "+percent+".0% 증가한다.");
+    const stats=tracerStats(p);
+    const shot={...tracerShot(p,"퓨실레이드"),reference:{variants:[{label:"1발 적중",hits:[100],damage:100}],weakSeconds:0},variant:undefined};
+    const row=calculateTracer(stats,bow,{},[shot],60,{estimateBoss:true}).rows[0];
+    assert.equal(row.referenceDamage,100*max);
+    near(row.fit![0],8.125213623683523*max);
+    near(row.tripod,1+percent/100);
+    if(max===1)assert.equal(calculateTracer(stats,bow,{},[{...shot,variant:2}],60).rows[0].referenceDamage,100);
+  }
+  const p=build("레조넌스 볼트","피해 확산","총 5회 타격하여 적에게 총 70.0% 증가된 피해를 준다.");
+  near(calculateTracer(tracerStats(p),bow,{},[tracerShot(p,"레조넌스 볼트")],60).rows[0].tripod,1.7);
+});
+
+import {tracerCoefficients} from "../../src/domain/combat/tracer-coefficients.ts";
+test("트레이서 10~14레벨 추가 계수는 산출에 쓰지 않은 실착 툴팁과 0.01% 이내로 일치한다",()=>{
+  const samples = [
+    ["피어싱 게일/10/기본",333343.09170750336,5964476],
+    ["피어싱 게일/10/기본",329894.44682544546,5902697],
+    ["레조넌스 볼트/14/전체 적중",334178.61080485117,4468467],
+    ["레조넌스 볼트/14/전체 적중",344964.60176991153,4612644],
+    ["볼트 스톰/10/전체 적중",391646.1956521739,7312770],
+    ["볼트 스톰/10/전체 적중",344964.60176991153,6441482],
+    ["볼트 스톰/11/전체 적중",334178.61080485117,6787537],
+    ["크로스컷/13/전체 적중",381193.3547565634,11492689],
+    ["멀티 샷/14/전체 적중",325036.46180913673,3208741],
+    ["멀티 샷/14/전체 적중",334483.36187912896,3301952],
+    ["멀티 샷/14/전체 적중",355769.76145930775,3512115],
+    ["롤링 스파이럴/14/전체 적중",343589.70167552104,8746619],
+    ["애로우 슬램/10/1회 적중",329894.44682544546,3467608],
+    ["애로우 슬램/10/2회 적중",329894.44682544546,6935216],
+    ["애로우 슬램/10/3회 적중",329894.44682544546,10402824],
+  ] as const;
+  for (const [key,attack,damage] of samples){
+    const [name,level,label]=key.split("/");
+    const fit=tracerCoefficients(name,Number(level),label);
+    assert.ok(fit,key);
+    assert.ok(Math.abs((fit[0]*attack+fit[1])/damage-1)<=0.0001,key);
+  }
+});
+
+test("다음 레벨에서 추가한 8개 조건의 공격력 범위 양끝에서 툴팁 피해를 재현한다",()=>{
+  const samples=[
+    ["레조넌스 볼트/11/전체 적중",298763,3557601],
+    ["레조넌스 볼트/11/전체 적중",590334.8441926346,7027544],
+    ["블리츠 샷/11/전체 적중",316153.2725766363,2140944],
+    ["블리츠 샷/11/전체 적중",439831.9526627219,2978187],
+    ["롤링 스파이럴/12/전체 적중",323349.7452338696,7692079],
+    ["롤링 스파이럴/12/전체 적중",401932.0113314447,9561181],
+    ["멀티 샷/12/전체 적중",337955.5995164304,3118320],
+    ["멀티 샷/12/전체 적중",400847.13076199434,3698325],
+    ["체이싱 볼트/12/전체 적중",322906.4200217628,1799883],
+    ["체이싱 볼트/12/전체 적중",437289.4684252598,2437219],
+    ["애로우 슬램/11/1회 적중",329894.44682544546,3772100],
+    ["애로우 슬램/11/1회 적중",349186.1139038382,3992683],
+    ["애로우 슬램/11/2회 적중",329894.44682544546,7544200],
+    ["애로우 슬램/11/2회 적중",349186.1139038382,7985366],
+    ["애로우 슬램/11/3회 적중",329894.44682544546,11316300],
+    ["애로우 슬램/11/3회 적중",349186.1139038382,11978049],
+  ] as const;
+  for(const [key,x,y] of samples){
+    const [name,level,label]=key.split("/");
+    const pair=tracerCoefficients(name,+level,label);
+    assert.ok(pair,key);
+    assert.ok(Math.abs((x*pair[0]+pair[1])/y-1)<=0.0001,key);
+  }
+});
+
+test("추가 랭킹의 10~14레벨 PvE 툴팁 피해를 0.01% 이내로 재현한다",()=>{
+  const samples=[
+    ["스텔라 트레이스/10/드로우 1단계",398253.54155047407,4039276],
+    ["스텔라 트레이스/10/드로우 1단계",334178.61080485117,3389576],
+    ["스텔라 트레이스/10/드로우 1단계",339332.1506711608,3441921],
+    ["스텔라 트레이스/10/드로우 1단계",329033.9644970414,3337445],
+    ["스텔라 트레이스/10/드로우 2단계",398253.54155047407,10097199],
+    ["스텔라 트레이스/10/드로우 2단계",334178.61080485117,8473109],
+    ["스텔라 트레이스/10/드로우 2단계",339332.1506711608,8603957],
+    ["스텔라 트레이스/10/드로우 2단계",329033.9644970414,8342793],
+    ["스텔라 트레이스/10/드로우 3단계",398253.54155047407,20195186],
+    ["스텔라 트레이스/10/드로우 3단계",334178.61080485117,16946880],
+    ["스텔라 트레이스/10/드로우 3단계",339332.1506711608,17208586],
+    ["스텔라 트레이스/10/드로우 3단계",329033.9644970414,16686237],
+    ["스텔라 트레이스/11/드로우 1단계",398253.54155047407,4393722],
+    ["스텔라 트레이스/11/드로우 1단계",334178.61080485117,3686996],
+    ["스텔라 트레이스/11/드로우 1단계",339332.1506711608,3743926],
+    ["스텔라 트레이스/11/드로우 1단계",329033.9644970414,3630285],
+    ["스텔라 트레이스/11/드로우 2단계",398253.54155047407,10983710],
+    ["스텔라 트레이스/11/드로우 2단계",334178.61080485117,9216990],
+    ["스텔라 트레이스/11/드로우 2단계",339332.1506711608,9359310],
+    ["스텔라 트레이스/11/드로우 2단계",329033.9644970414,9075223],
+    ["스텔라 트레이스/11/드로우 3단계",398253.54155047407,21968208],
+    ["스텔라 트레이스/11/드로우 3단계",334178.61080485117,18434642],
+    ["스텔라 트레이스/11/드로우 3단계",339332.1506711608,18719292],
+    ["스텔라 트레이스/11/드로우 3단계",329033.9644970414,18151098],
+    ["퓨실레이드/10/1발 적중",355316.9092945128,2363917],
+    ["퓨실레이드/10/1발 적중",334178.61080485117,2223268],
+    ["퓨실레이드/10/1발 적중",339332.1506711608,2257601],
+    ["퓨실레이드/10/1발 적중",335899.23863906733,2234758],
+    ["퓨실레이드/10/1발 적중",364004.7871431014,2421613],
+    ["퓨실레이드/10/1발 적중",329033.9644970414,2189074],
+    ["퓨실레이드/10/2발 적중",355316.9092945128,4727834],
+    ["퓨실레이드/10/2발 적중",334178.61080485117,4446536],
+    ["퓨실레이드/10/2발 적중",339332.1506711608,4515202],
+    ["퓨실레이드/10/2발 적중",335899.23863906733,4469516],
+    ["퓨실레이드/10/2발 적중",364004.7871431014,4843226],
+    ["퓨실레이드/10/2발 적중",329033.9644970414,4378148],
+    ["퓨실레이드/10/3발 적중",355316.9092945128,7091751],
+    ["퓨실레이드/10/3발 적중",334178.61080485117,6669804],
+    ["퓨실레이드/10/3발 적중",339332.1506711608,6772803],
+    ["퓨실레이드/10/3발 적중",335899.23863906733,6704274],
+    ["퓨실레이드/10/3발 적중",364004.7871431014,7264839],
+    ["퓨실레이드/10/3발 적중",329033.9644970414,6567222],
+    ["퓨실레이드/11/1발 적중",355316.9092945128,2571421],
+    ["퓨실레이드/11/1발 적중",334178.61080485117,2418428],
+    ["퓨실레이드/11/1발 적중",339332.1506711608,2455771],
+    ["퓨실레이드/11/1발 적중",335899.23863906733,2430923],
+    ["퓨실레이드/11/1발 적중",364004.7871431014,2634191],
+    ["퓨실레이드/11/1발 적중",329033.9644970414,2381230],
+    ["퓨실레이드/11/2발 적중",355316.9092945128,5142842],
+    ["퓨실레이드/11/2발 적중",334178.61080485117,4836856],
+    ["퓨실레이드/11/2발 적중",339332.1506711608,4911542],
+    ["퓨실레이드/11/2발 적중",335899.23863906733,4861846],
+    ["퓨실레이드/11/2발 적중",364004.7871431014,5268382],
+    ["퓨실레이드/11/2발 적중",329033.9644970414,4762460],
+    ["퓨실레이드/11/3발 적중",355316.9092945128,7714263],
+    ["퓨실레이드/11/3발 적중",334178.61080485117,7255284],
+    ["퓨실레이드/11/3발 적중",339332.1506711608,7367313],
+    ["퓨실레이드/11/3발 적중",335899.23863906733,7292769],
+    ["퓨실레이드/11/3발 적중",364004.7871431014,7902573],
+    ["퓨실레이드/11/3발 적중",329033.9644970414,7143690],
+    ["크로스컷/10/전체 적중",405730.6679563652,10329669],
+    ["크로스컷/10/전체 적중",331639.5816572808,8443988],
+    ["크로스컷/10/전체 적중",348598.97678079497,8875496],
+    ["크로스컷/10/전체 적중",342307.50042519416,8715755],
+    ["크로스컷/11/전체 적중",405730.6679563652,11236477],
+    ["크로스컷/11/전체 적중",331639.5816572808,9185201],
+    ["크로스컷/11/전체 적중",348598.97678079497,9654613],
+    ["크로스컷/11/전체 적중",342307.50042519416,9480811],
+  ] as const;
+  for(const [key,x,y] of samples){
+    const [name,level,label]=key.split("/");
+    const pair=tracerCoefficients(name,+level,label);
+    assert.ok(pair,key);
+    assert.ok(Math.abs((x*pair[0]+pair[1])/y-1)<=0.0001,key);
+  }
+});
+
+import {defaultAnchor, defaultPolicy, evaluateLoop, optimizeLoop, presetPlans, presetSequence} from "../../src/domain/combat/tracer-loop.ts";
+
+test("트레이서 6개 순서에는 한 주기 기준기가 한 번만 있고 전분 횟수는 들어가지 않는다",()=>{
+ const p=mapCharacterResponse({apiVersion:11,profile:{CharacterClassName:"트레이서"}});
+ assert.equal(presetPlans.length,6);
+ for(const plan of presetPlans){
+   const style=planStyle(plan);
+   const grid:Grid={해:core(catalog[style].해[plan.index]),달:core(catalog[style].달[plan.index])};
+   const shots=presetSequence(p,plan,grid,120);
+   assert.equal(shots.filter(s=>s.name===defaultAnchor(style)).length,1);
+   assert.ok(shots.every(s=>s.uses==null&&s.section!=null));
+   if(style===bow){
+     assert.equal(shots.filter(s=>s.name==="궁니르").length,1);
+     if(plan.id===333)assert.equal(shots.filter(s=>s.name==="퓨실레이드").length,4);
+     continue;
+   }
+   assert.equal(shots[0].hit,false);
+   const burst=shots.filter(s=>s.section===1);
+   assert.equal(burst.length,plan.id===333?15:12);
+   assert.equal(presetSequence(p,plan,grid,80).filter(s=>s.section===1).length,plan.id===333?10:8);
+   const result=calculateTracer(tracerStats(p,style),style,grid,shots,30,defaultPolicy);
+   assert.equal(result.photonTotal,120);
+   if(plan.id===222){
+     assert.ok(burst.every(s=>s.name===basic));
+     assert.equal(result.rows[1].effects.some(e=>e.percent===35),true);
+   }
+   if(plan.id===333)assert.ok(result.rows.find(x=>x.cast.name==="스텔라 트레이스")!.effects.some(e=>e.percent===120));
+ }
+});
+
+test("주기 시간은 보석과 쿨감에 연동하고 재사용 대기, 초기화, 기준 삭제와 직접 지정도 구분한다",()=>{
+ const p=mapCharacterResponse({apiVersion:11,profile:{CharacterClassName:"트레이서"}});
+ const stats=tracerStats(p,bow);
+ stats.common.cooldown=0;
+ const shot=(name:string,cooldown:number)=>({...tracerShot(p,name),section:0,base:100,cooldown});
+ const key=shot("이그니션 드로우",30),f=shot("퓨실레이드",20);
+ const opts={grid:{},style:bow,anchor:key.name,shots:[key,f,f],duration:181,policy:defaultPolicy};
+ const a=evaluateLoop(p,opts,stats);
+ assert.equal(a.seconds,40);
+ near(a.dps!,a.result!.total!/40);
+ stats.common.cooldown=25;
+ assert.equal(evaluateLoop(p,opts,stats).seconds,30);
+ const g:Grid={해:core("무명의 사수"),달:core("절제된 움직임")};
+ assert.equal(evaluateLoop(p,{...opts,grid:g,shots:[key,f,shot("체이싱 볼트",5),f]},stats).seconds,22.5);
+ assert.equal(evaluateLoop(p,{...opts,anchor:""},stats).seconds,181);
+ assert.equal(evaluateLoop(p,{...opts,shots:[f]},stats).dps,null);
+ assert.equal(evaluateLoop(p,{...opts,shots:[key,key]},stats).dps,null);
+ const boosted={...p,gems:selectGem([],key.name,"가속",10)};
+ assert.ok(evaluateLoop(boosted,{...opts,shots:[key]}).seconds!<evaluateLoop(p,{...opts,shots:[key]}).seconds!);
+});
+
+test("최적화 적용 후 재계산 결과가 같고 장비·각인·보석 자산과 특성 총량을 유지한다",()=>{
+ const names=["치명","특화","신속","기량"];
+ const p=mapCharacterResponse({apiVersion:11,profile:{CharacterClassName:"트레이서",Stats:names.map((Type,i)=>({Type,Value:String([76,1835,677,1075][i])}))},arkPassive:{Stats:names.map((Name,i)=>({Name,Point:[0,16,6,10][i]}))}});
+ p.gems=selectGem(selectGem([],"블리츠 샷","피해",12),"트라이 벡터","피해",10);
+ p.engravingDetails=[engraving(p,"원한",4,1),engraving(p,"저주받은 인형",4,7)];
+ const before=JSON.stringify(p);
+ const shots=["트라이 벡터","블리츠 샷"].map((n,i)=>({...tracerShot(p,n),section:0,base:i?1:10000,cooldown:i?5:30}));
+ const opts={style:bow,grid:{},shots,anchor:shots[0].name,duration:0,policy:defaultPolicy};
+ const best=optimizeLoop(p,p,opts)!;
+ assert.ok(best.tested>1&&best.dps>best.before);
+ near(evaluateLoop(best.profile,opts).dps!,best.dps);
+ assert.equal(JSON.stringify(p),before);
+ assert.deepEqual(best.profile.gems.map(g=>g.level).sort(),[10,12]);
+ assert.deepEqual(best.profile.engravingDetails.map(x=>x.enhanceLevel).sort(),[1,7]);
+ assert.equal(best.profile.arkPassive.stats!.reduce((n,x)=>n+x.level!,0),32);
+ assert.equal(best.profile.equipment,p.equipment);
 });

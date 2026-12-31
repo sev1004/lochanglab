@@ -47,13 +47,13 @@ export type Interpretation={
   shooter?:"all"|"skill"; gungnir?:"only"|"product"|"sum";
   chain?:"total"|"each"|"miss";
 };
-export function timeline(style:TracerStyle,grid:Grid,casts:Cast[],interpretation:Interpretation={}){
+export function timeline(style:TracerStyle,grid:Grid,casts:Cast[],interpretation:Interpretation={},initialFate=false){
   for(const slot of slots){
     const c=grid[slot];
     if(c&&(!catalog[style][slot].some(n=>n===c.name)||!Number.isInteger(c.point)||c.point<0||c.point>20||
         !["유물","고대"].includes(c.grade)))throw Error("코어와 전투 스타일을 확인하세요.");
   }
-  let fateUntil=0,weakUntil=0,searchUntil=0,search=0,immersionUntil=0,rechargeUntil=0,charge=0;
+  let fateUntil=initialFate&&(grid.해?.name==="신궁"||grid.해?.name==="포톤 리피터")&&grid.해.point>=14?30:0,weakUntil=0,searchUntil=0,search=0,immersionUntil=0,rechargeUntil=0,charge=0;
   return casts.map((cast,index)=>{
     const t=cast.at;
     if(!Number.isFinite(t)||t<0||(index>0&&t<casts[index-1].at))throw Error("시전 시각을 오름차순으로 입력하세요.");

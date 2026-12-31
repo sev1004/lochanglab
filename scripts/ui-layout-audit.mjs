@@ -8,8 +8,7 @@ export function auditUiLayout() {
   const rect = e => e.getBoundingClientRect();
   const issue = (rule, selector, detail) => issues.push({ rule, selector, detail });
   const shell = document.querySelector('.simulator-shell');
-  const tracer = document.querySelector('.tracer-shell');
-  const workspace = tracer ?? document.querySelector('.simulation-workspace');
+  const workspace = document.querySelector('.simulation-workspace');
   if (!shell || !workspace) {
     return { status: 'incomplete', issues: [{ rule: 'fixture', detail: 'Load a character before auditing.' }] };
   }
@@ -24,25 +23,6 @@ export function auditUiLayout() {
     issue('document-overflow', 'html', 'Document has horizontal overflow');
   }
   checked.push('document-overflow');
-  if (tracer) {
-    if(all('.tracer-core').length!==3 || all('.tracer-summary strong').length!==4)
-      issue('tracer-structure','.tracer-shell','Expected three core slots and four results');
-    for(const el of all('.tracer-shell, .tracer-core, .tracer-fields, .tracer-shot, .tracer-actions, .tracer-summary, .tracer-shell article')){
-      if(el.scrollWidth>el.clientWidth+tolerance) issue('tracer-overflow',el.className,el.scrollWidth-el.clientWidth);
-    }
-    for(const el of all('.tracer-core, .tracer-fields')){
-      const inputs=[...el.querySelectorAll('input,select')].filter(visible);
-      for (const control of inputs) {
-        const box=rect(control);
-        if(box.left<rect(el).left-tolerance || box.right>rect(el).right+tolerance || box.height<32)
-          issue('tracer-control',el.className,control.outerHTML.slice(0,70));
-        if(inputs.some(x=>Math.abs(rect(x).height-box.height)>tolerance))
-          issue('tracer-alignment',el.className,'Control heights differ');
-      }
-    }
-    checked.push('tracer-structure','tracer-overflow','tracer-control','tracer-alignment');
-    return {status:issues.length?'failed':'passed',viewport:{width:innerWidth,height:innerHeight},checked,issues};
-  }
   const w = rect(workspace);
   for (const [selector, side, token] of [
     ['.floating-doping-panel', 'left', '--ui-panel-gap-left'],

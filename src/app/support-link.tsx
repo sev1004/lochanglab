@@ -1,21 +1,23 @@
 import { useState, useRef } from "react";
 import { fetchCharacter, OPERATOR_API_ENABLED } from "@/lib/lostark-api/client";
 import { mapCharacterResponse } from "@/domain/character/character-mapper";
-import { supportPreview, supportNames, identityMedian } from "@/domain/combat/support-preview";
+import { supportPreview, supportNames, identityDefault } from "@/domain/combat/support-preview";
 import { lookupCharacter } from "@/lib/character-storage";
 type Result = ReturnType<typeof supportPreview>;
+export type SupportBinding = {
+  attack: number | null | undefined;
+  attackMultiplier: number;
+  select: (support: Result | null) => void;
+};
 export function SupportLink({
   apiKey,
   attack,
   attackMultiplier,
   selected,
   select,
-}: {
+}: SupportBinding & {
   selected: Result | null;
-  select: (support: Result | null) => void;
   apiKey: string;
-  attack?: number | null;
-  attackMultiplier: number;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
   const token = useRef(0);
@@ -214,7 +216,7 @@ export function SupportLink({
                           {descriptions[key]}
                           {key === "moon" && (
                             <small className="haste-detail">
-                              아덴 기본값 {identityMedian[result.job].toFixed(2)}%
+                              아덴 기본값 {identityDefault[result.job].toFixed(2)}%
                             </small>
                           )}
                           {key === "secondary" && (

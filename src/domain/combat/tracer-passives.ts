@@ -63,10 +63,10 @@ export function readTracerEffects(p:CharacterProfile){
 // Only the selected and observed rows are interpreted. A hit-count change
 // described by a total damage modifier is not multiplied a second time.
 const directNames=new Set(["더블 샷","지속 사격","쏜살","팬텀 애로우","폭풍 해일","마찰 강화",
-  "와이어 강화","별빛 역류","점착 볼트","비장의 한 발","팬텀 볼트","플레임 베일"]);
-export function tripodModifiers(data:ReturnType<typeof readTracerEffects>,cast:Cast){
+  "와이어 강화","별빛 역류","점착 볼트","비장의 한 발","팬텀 볼트","플레임 베일","플린트 스트라이크","화살촉 강화","강화 릴리즈","집중 폭우","장대비","약점 화살","회전력 강화","뇌진탕","실버 리차지","웨이브 해일","안정된 사격","집중 사격","일점 사격","선제 사격","트리플 택티컬 샷","에어 워킹","불굴의 사격","동시 탄착 사격","블레이드 컷","숙련된 조준","옵티컬 사이트","프리 드로우","공명 강화","강화된 일격","전략 조준경 부착","활공","더블 액션"]);
+export function tripodModifiers(data:ReturnType<typeof readTracerEffects>,cast:Cast,stage?:number){
   const selected=data.tips.find(t=>t.name===cast.name)?.rows??[];
-  let multiplier=1,delta=0,speed=0,weak=0,normal=false,capacity=1;
+  let multiplier=1,delta=0,speed=0,weak=0,move=0,duration=0,crit=0,critDamage=0,normal=false,capacity=1;
   for(const {name,text} of selected){
     if(!cast.tripods.some(t=>compact(t)===compact(name)))continue;
     if(directNames.has(name)){
@@ -74,16 +74,33 @@ export function tripodModifiers(data:ReturnType<typeof readTracerEffects>,cast:C
       delta-=percent(text,/재사용 대기\s*시간이\s*([\d.]+)\s*초 감소/);
       delta+=percent(text,/재사용 대기\s*시간이\s*([\d.]+)\s*초 늘어/);
     }
+    if(cast.name==="레조넌스 볼트"&&name==="피해 확산")
+      multiplier*=factor(percent(text,/적에게 총\s*([\d.]+)%\s*증가된 피해/));
+    if(name==="약점 포착")multiplier*=factor(percent(text,/피격이상 면역인 적에게 공격 적중 시 주는 피해가\s*([\d.]+)%/));
+    if(name==="가벼운 발걸음"){
+      move=percent(text,/이동속도가\s*([\d.]+)%/);
+      duration=percent(text,/([\d.]+)\s*초간/);
+    }
+    if(name==="예리한 사격"){
+      crit=percent(text,/치명타 적중률이\s*([\d.]+)%/);
+      critDamage=percent(text,/치명타 피해가\s*([\d.]+)%/);
+    }
+    if(name==="헤비 애로우")multiplier*=factor(stage===3&&text.includes("총")?percent(text,/총\s*([\d.]+)%/):percent(text,/적에게 주는 피해가\s*([\d.]+)%/));
+    if(name==="명확한 타이밍"&&stage){
+      multiplier*=stage===3?factor(percent(text,/적에게 주는 피해가\s*([\d.]+)%/)):1-percent(text,/피해량이\s*([\d.]+)%\s*감소/)/100;
+      if(stage===1)speed-=percent(text,/시전 속도가\s*([\d.]+)%/);
+    }
+    if(name==="숙련된 조준"&&stage&&stage<3)speed+=percent(text,/시전 속도가\s*([\d.]+)%/);
     if(name==="약점 공략"&&/받는 피해가\s*8(?:\.0)?%/.test(text))weak=percent(text,/([\d.]+)\s*초 동안/);
     if(name==="팬텀 배러지"){
       const hits=text.match(/공격 횟수가\s*(\d+)\s*배.*각 타격이 적에게 주는 피해가\s*([\d.]+)%\s*증가/);
       if(hits)multiplier*=Number(hits[1])*factor(Number(hits[2]));
     }
-    if(name==="추가 화살"||name==="추가 볼트")capacity=percent(text,/최대\s*(\d+)\s*회까지 중첩/)||1;
+    if(name==="더블 액션"||name==="추가 화살"||name==="추가 볼트")capacity=percent(text,/최대\s*(\d+)\s*회까지 중첩/)||1;
     if(name==="별빛 역류"&&text.includes("일반 조작으로 변경"))normal=true;
     if(name==="쏜살"||name==="재빠른 손놀림")speed+=percent(text,/시전 속도가\s*([\d.]+)%/);
   }
-  return {multiplier,delta,speed,weak,normal,capacity};
+  return {multiplier,delta,speed,weak,normal,capacity,move,duration,crit,critDamage};
 }
 
 // State is scoped to one timeline. Only learned tooltip values are used.
