@@ -1,3 +1,4 @@
+import { tracerPayload, validTracerAnswer, validTracerRequest } from "../../src/lib/tracer-consult.ts";
 import { groundTransfer, isAnalysisResult } from "../../src/lib/consult-analysis.ts";
 import { modelInput } from "../../src/lib/consult-focus.ts";
 import { failureCode, type Attempt } from "../../src/lib/consult-health.ts";
@@ -139,8 +140,9 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
     "Access-Control-Allow-Origin":origin, "Vary":"Origin", "Cache-Control":"no-store",
     "Access-Control-Allow-Headers":"Content-Type", "Access-Control-Allow-Methods":"POST, GET, OPTIONS",
   };
+  const tracer = route === "/v1/tracer-consult";
   function record(event:Attempt){
-    if(ctx && env.USAGE && route==="/v1/glavier-consult" && request.method==="POST"){
+    if(ctx && env.USAGE && (tracer || route==="/v1/glavier-consult") && request.method==="POST"){
       ctx.waitUntil(recordAttempt(env,event).catch(()=>{console.warn("consult counter unavailable");}));
     }
   }
@@ -189,7 +191,7 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
     const res=await usageRoute(request,env,false);
     return new Response(null,{status:res.status,headers});
   }
-  const chat = path === "/v1/glavier-consult";
+  const chat = tracer || path === "/v1/glavier-consult";
   if (!chat && path !== "/v1/setting-explanations") return fail(404,"path");
   if (request.method === "OPTIONS") return new Response(null,{status:204,headers});
   if (request.method !== "POST") return fail(405,"method");
@@ -206,12 +208,12 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
       const chunk = await reader.read();
       if (chunk.done) break;
       bytes += chunk.value.byteLength;
-      if (bytes > (chat ? CONSULT_BYTES : 16384)) { await reader.cancel(); return fail(413,"size"); }
+      if (bytes > (tracer ? 32768 : chat ? CONSULT_BYTES : 16384)) { await reader.cancel(); return fail(413,"size"); }
       body += decoder.decode(chunk.value, {stream:true});
     }
     data = JSON.parse(body + decoder.decode());
   } catch { return fail(400,"input"); }
-  const body = chat ? validConsultation(data) && (data.planning ? planningPayload(data) : consultPayload(data)) : validRequest(data) && payload(data);
+  const body = tracer ? validTracerRequest(data) && tracerPayload(data, ADVISOR_MODEL, new URL(request.url).searchParams.get("step")==="retry") : chat ? validConsultation(data) && (data.planning ? planningPayload(data) : consultPayload(data)) : validRequest(data) && payload(data);
   if (!body) return fail(400,"input");
   const signal = AbortSignal.timeout(120000);
   let sent=false;
@@ -258,6 +260,7 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
     }
     const tools=result.output?.filter(item=>item.type==="function_call") ?? [];
     const tool=tools[0];
+    if(tracer && tool) return fail(502,"invalid");
     if(chat && tool){
       if(result.status!=="completed" || tools.length!==1 || !validConsultation(data) || !data.catalog)
         return fail(502,"invalid");
@@ -277,6 +280,11 @@ export async function handle(request: Request, env: Env, call: typeof fetch = fe
     const part = result.output?.find(x => x.type === "message")?.content?.find(x=>x.type === "output_text");
     if (result.status !== "completed" || !part?.text) return fail(502,"invalid");
     const advice: unknown = JSON.parse(part.text);
+    if(tracer){
+      if(!validTracerRequest(data) || !validTracerAnswer(advice,data))return fail(502,"invalid");
+      record("reply");
+      return Response.json(advice,{headers});
+    }
     if(chat && validConsultation(data)){
       const checked=checkReply(advice,data);
       if(!checked.reply)return fail(502,data.context ? checked.error : "invalid");

@@ -555,6 +555,18 @@ test("최적화 적용 후 재계산 결과가 같고 장비·각인·보석 자
  const before=JSON.stringify(p);
  const shots=["트라이 벡터","블리츠 샷"].map((n,i)=>({...tracerShot(p,n),section:0,base:i?1:10000,cooldown:i?5:30}));
  const opts={style:bow,grid:{},shots,anchor:shots[0].name,duration:0,policy:defaultPolicy};
+ const gems=tracerAdvice(p,p,opts,120,"보석 우선순위",[]);
+ assert.equal(gems.table.length,2);
+ assert.ok(gems.table[1].label.includes("트라이 벡터 피해 10 → 11"));
+ assert.equal(gems.table[1].dps,evaluateLoop({...p,gems:selectGem(p.gems,"트라이 벡터","피해",11,p.gems)},opts).dps);
+ const direct=tracerAdvice(p,p,opts,120,"신속 1P 빼고 기량으로 옮기면?",[]);
+ assert.deepEqual(direct.table.slice(1).map(x=>x.label),["특성 1P · 신속 → 기량"]);
+ const manual=tracerAdvice(p,p,{...opts,shots:shots.map(s=>({...s,section:undefined,uses:1})),anchor:"",duration:60},120,"프리셋 비교",[]);
+ assert.ok(manual.table.slice(1).every(x=>x.differentClock));
+ assert.ok(!manual.request.setup.join("").includes("현재 대비"));
+ const stat=tracerAdvice(p,p,opts,120,"특성 1P 변경 효율",[]);
+ assert.equal(stat.table.length,4);
+ assert.ok(stat.table.slice(1).every(x=>x.label.startsWith("특성 1P")));
  const best=optimizeLoop(p,p,opts)!;
  assert.ok(best.tested>1&&best.dps>best.before);
  near(evaluateLoop(best.profile,opts).dps!,best.dps);
@@ -581,5 +593,80 @@ test("사이클 피해 분석은 중복 스킬, 적중 실패와 입력 횟수�
    const incomplete=r.rows.map((x,i)=>i?x:{...x,damage:null});
    assert.deepEqual(tracerDamageReport(shots,incomplete),{rows:[],missing:[hit.name]});
    assert.equal(tracerDamageReport([{...shots[0],uses:0},...shots.slice(1)],incomplete).missing.length,0);
+ }
+});
+
+import {tracerAdvice} from "../../src/domain/combat/tracer-advice.ts";
+import {notesFor,validTracerRequest,validTracerAnswer,tracerPayload,type TracerRequest} from "../../src/lib/tracer-consult.ts";
+import {handle as tracerHandle} from "../../workers/setting-advisor/index.ts";
+import {tracerNotes} from "../../src/data/tracer-knowledge.ts";
+
+const adviceRequest:TracerRequest={style:"셀레",core:"111",question:"불굴 대신 동시 탄착? 99% 차이?",setup:["현재 9.028억 / 33.67초","동시 탄착 9.042억 (현재 대비 0.15%)"],history:["전에 66.00억"]};
+const reply={answer:"표에서 동시 탄착의 예상 DPS가 조금 더 높습니다.",reason:"불굴은 피격이상 면역이 있습니다.",action:"피격으로 조준이 끊기는지 확인하세요.",sources:[285]};
+test("트레이서 상담은 원문과 기록의 수치, 다른 단위와 부호, 출처 외 링크를 받지 않는다",()=>{
+ assert.ok(validTracerRequest(adviceRequest));
+ assert.ok(validTracerAnswer(reply,adviceRequest));
+ for(const answer of ["불굴은 9.042억, 동시 탄착은 9.028억","신속 99 기량 55","현재보다 DPS가 55.5% 올라요.","14억","-0.15%","99%","66억","33.67%","https://example.org","<script>"]){
+   assert.equal(validTracerAnswer({...reply,answer},adviceRequest),false,answer);
+ }
+ assert.equal(validTracerAnswer({...reply,sources:[772]},adviceRequest),false);
+ for(const item of [{core:111},{raw:{}},{history:["a","b","c","d"]},{setup:[""]},{question:"sk-"+"a".repeat(20)}]){
+   assert.equal(validTracerRequest({...adviceRequest,...item}),false);
+ }
+});
+test("트레이서 상담은 프리셋별 자료만 선별하고 두 코어 비교 시 양쪽 자료를 제공한다",()=>{
+ assert.equal(new Set(tracerNotes.map(x=>x.id)).size,tracerNotes.length);
+ for(const plan of presetPlans){
+   const style=planStyle(plan)===bow?"셀레":"퀘이사";
+   const selected=notesFor({...adviceRequest,style,core:String(plan.id),question:"사이클 알려줘"});
+   assert.ok(selected.length<=6 && selected.some(n=>n.build===style+plan.id));
+   assert.ok(selected.every(n=>n.build===style || n.build===style+plan.id));
+ }
+ const all=notesFor({...adviceRequest,question:"프리셋 비교"});
+ for(const key of ["셀레111","셀레333","퀘이사111","퀘이사222","퀘이사333"])assert.ok(all.some(n=>n.build===key));
+ const both=notesFor({...adviceRequest,question:"333으로 바꾸면 어때?"});
+ for(const key of ["셀레111","셀레333"])assert.ok(both.some(n=>n.build===key));
+ const raw=tracerPayload(adviceRequest,"gpt-6-luna",true);
+ assert.ok(raw.instructions.includes("재시도"));
+ assert.equal(raw.store,false);
+});
+test("트레이서 상담은 원본에 없는 순서의 DPS를 생성하지 않고 6가지 대안을 분리한다",()=>{
+ const p=mapCharacterResponse({apiVersion:11,profile:{CharacterName:"전송제외이름",CharacterClassName:"트레이서"}});
+ const grid:Grid={해:core("신궁"),달:core("헤비 보우스트링"),별:core("최후의 한 발")};
+ const before=JSON.stringify(p);
+ const {request,table}=tracerAdvice(p,p,{style:bow,grid,shots:[],anchor:"",duration:60,policy:defaultPolicy},120,"세팅 점검",[]);
+ assert.ok(validTracerRequest(request));
+ assert.equal(table[0].dps,null);
+ assert.equal(table[0].seconds,null);
+ assert.equal(table.length,7);
+ assert.ok(request.setup.some(x=>x.includes("4레벨 미만")));
+ assert.equal(JSON.stringify(request).includes("전송제외이름"),false);
+ assert.equal(before,JSON.stringify(p));
+});
+test("트레이서 상담 Worker는 Luna와 공통 한도를 쓰며 근거 없는 결과는 거절한다",async()=>{
+ const limiter={limit:async()=>({success:true})};
+ const origin="http://localhost:3000";
+ const env={ALLOWED_ORIGINS:origin,ENABLED:"true",OPENAI_API_KEY:"test",PER_CLIENT:limiter,TOTAL:limiter};
+ const req=()=>new Request("http://localhost/v1/tracer-consult",{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify(adviceRequest)});
+ let calls=0;
+ const provider=(result:unknown)=>async(_url:unknown,init?:RequestInit)=>{
+   calls++;
+   assert.equal(JSON.parse(String(init?.body)).model,"gpt-6-luna");
+   return Response.json({status:"completed",output:[{type:"message",content:[{type:"output_text",text:JSON.stringify(result)}]}]});
+ };
+ assert.equal((await tracerHandle(req(),{...env,TOTAL:{limit:async()=>({success:false})}},provider(reply))).status,429);
+ assert.equal(calls,0);
+ assert.deepEqual(await (await tracerHandle(req(),env,provider(reply))).json(),reply);
+ assert.equal((await tracerHandle(req(),env,provider({...reply,sources:[999]}))).status,502);
+ assert.equal(calls,2);
+});
+
+test("플린트 스트라이크 조회 후 불굴을 거쳐도 같은 프리셋의 이그니션 트포가 같다",()=>{
+ const p=mapCharacterResponse({apiVersion:11,profile:{CharacterClassName:"트레이서"},skills:[{Name:"이그니션 드로우",Level:1,SkillType:"1",Tripods:["플레임 베일","플린트 스트라이크"].map((Name,i)=>({Name,Tier:0,Slot:i+1,IsSelected:i===1}))}]});
+ const via=applyPlan(p,p,kietPlan).profile;
+ for(const plan of presetPlans){
+   const direct=applyPlan(p,p,plan).profile.skills[0].tripods;
+   assert.equal(direct[0].name,plan.guide===285?"플레임 베일":"플린트 스트라이크");
+   assert.deepEqual(applyPlan(p,via,plan).profile.skills[0].tripods,direct);
  }
 });

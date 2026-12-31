@@ -23,7 +23,7 @@ import {
   tracerStats,
   type Shot,
 } from "./tracer.ts";
-import { changePoints } from "./upgrade-options.ts";
+import { changePoints, gemUpgrades, pointMoves } from "./upgrade-options.ts";
 
 export const presetPlans = [kietPlan, ...plans];
 export const presetName = (plan: Plan) =>
@@ -66,18 +66,28 @@ export function tracerPresetGroups(p: Profile, style: TracerStyle, grid: Grid) {
   return { recommended, others };
 }
 
+export function rotationGaps(p: Profile, plan: Plan, grid: Grid) {
+  return [
+    ...new Set(
+      presetSequence(p, plan, grid)
+        .filter(
+          (s) =>
+            s.hit !== false &&
+            s.name !== "궁니르" &&
+            s.name !== "이그니션 드로우" &&
+            s.bow !== "퀘이사 보우" &&
+            (s.level ?? 0) < 4,
+        )
+        .map((s) => s.name),
+    ),
+  ];
+}
+
 // Detect only a fully matching core trio and equipped normal skills. Never reallocate a searched profile.
 export function detectRotation(p: Profile, style: TracerStyle, grid: Grid) {
   return tracerPresetGroups(p, style, grid).recommended.find((plan) => {
     if (plan === kietPlan && !hasSlamTripod(p, 1)) return false;
-    return presetSequence(p, plan, grid).every(
-      (s) =>
-        s.hit === false ||
-        s.name === "궁니르" ||
-        s.name === "이그니션 드로우" ||
-        s.bow === "퀘이사 보우" ||
-        (s.level ?? 0) >= 4,
-    );
+    return !rotationGaps(p, plan, grid).length;
   });
 }
 export const defaultAnchor = (style: TracerStyle) =>
@@ -342,6 +352,14 @@ export function evaluateLoop(
   return { clock, seconds, dps, result: result ? { ...result, dps } : null };
 }
 
+export function comparablePresetClock(options: RunOptions) {
+  return (
+    options.anchor === defaultAnchor(options.style) &&
+    options.shots.length > 0 &&
+    options.shots.every((s) => s.uses == null && s.section != null)
+  );
+}
+
 export function comparePlans(
   original: Profile,
   p: Profile,
@@ -370,9 +388,33 @@ export function comparePlans(
       const missing = profile.engravingDetails
         .filter((x) => !x.level)
         .map((x) => x.name);
-      return { plan, ...run, missing, pending };
+      const unused = profile.gems
+        .filter((g) => g.skill && !shots.some((s) => s.name === g.skill))
+        .map((g) => g.skill + " " + g.slot);
+      return { plan, ...run, missing, pending, unused };
     })
     .sort((a, b) => (b.dps ?? -1) - (a.dps ?? -1));
+}
+
+export function tracerUpgrades(
+  original: Profile,
+  p: Profile,
+  options: RunOptions,
+  tool: "특성 1P" | "보석 효율",
+) {
+  const list =
+    tool === "특성 1P"
+      ? pointMoves(p)
+      : gemUpgrades(original, p.gems, 0).map((g) => ({
+          label: g.label,
+          profile: { ...p, gems: g.inventory },
+        }));
+  return list
+    .flatMap((item) => {
+      const { dps, seconds } = evaluateLoop(item.profile, options);
+      return dps == null ? [] : [{ ...item, score: dps, seconds }];
+    })
+    .sort((a, b) => b.score - a.score);
 }
 
 export function optimizeLoop(

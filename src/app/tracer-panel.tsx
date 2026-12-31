@@ -27,6 +27,7 @@ import {
   CycleHeading,
   CycleGroup,
 } from "./cycle-editor";
+import { TracerConsult, type TracerTurn } from "./tracer-consult";
 import { GridEditor } from "./grid-editor";
 import {
   CycleSummary,
@@ -45,12 +46,15 @@ import {
 } from "../domain/combat/tracer-build";
 import {
   comparePlans,
+  comparablePresetClock,
   detectRotation,
+  rotationGaps,
   defaultAnchor,
   defaultPolicy,
   evaluateLoop,
   loopClock,
   tracerDamageReport,
+  tracerUpgrades,
   optimizeLoop,
   presetName,
   cycleStorageSuffix,
@@ -64,7 +68,6 @@ import type { SupportBinding } from "./support-link";
 import { attackFoods } from "../domain/combat/part-two-attack";
 import { SettingComparison } from "./setting-comparison";
 import type { SavedSettingSnapshot } from "./setting-types";
-import { pointMoves, gemUpgrades } from "../domain/combat/upgrade-options";
 import { useRef } from "react";
 import "./tracer.css";
 
@@ -225,6 +228,7 @@ export function TracerPanel({
 }: Layout & {
   profile: CharacterProfile;
 }) {
+  const chat = useState<TracerTurn[]>([]);
   const [saved, save] = useState<Snapshot[]>([]);
   const [load, setLoad] = useState<Snapshot>();
   const detected = tracerStyle(p);
@@ -237,6 +241,7 @@ export function TracerPanel({
   const [version, reset] = useState(0);
   if (source !== p) {
     save([]);
+    chat[1]([]);
     setSource(p);
     edit(p);
     choose(detected);
@@ -411,6 +416,7 @@ export function TracerPanel({
   );
   return style ? (
     <TracerBuild
+      chat={chat}
       frame={frame}
       screen={screen}
       setScreen={setScreen}
@@ -441,6 +447,7 @@ export function TracerPanel({
   );
 }
 function TracerBuild({
+  chat,
   frame,
   screen,
   setScreen,
@@ -458,6 +465,7 @@ function TracerBuild({
   carry,
   carryGrid,
 }: Layout & {
+  chat: React.ComponentProps<typeof TracerConsult>["chat"];
   switcher: React.ReactNode;
   presets: (
     apply: (plan: Plan) => void,
@@ -743,6 +751,16 @@ function TracerBuild({
   const originalResult = useMemo(() => {
     if (!valid || !shots.length || !originalStyle || originalStyle !== style)
       return null;
+    // A newly applied rotation cannot be used as the searched character's
+    // reference if that character did not have its skills equipped.
+    const originalGrid = readGrid(original.arkGrid.cores, style).grid;
+    if (
+      plan &&
+      ordered &&
+      (!detectRotation(original, style, originalGrid) ||
+        rotationGaps(original, plan, originalGrid).length)
+    )
+      return null;
     const before = shots.map((s) => ({
       ...tracerShot(original, s.name, s.at),
       section: s.section,
@@ -758,13 +776,24 @@ function TracerBuild({
     }));
     return evaluateLoop(original, {
       style,
-      grid: readGrid(original.arkGrid.cores, style).grid,
+      grid: originalGrid,
       shots: before,
-      anchor,
+      anchor: ordered ? anchor : "",
       duration,
       policy,
     }).result;
-  }, [valid, shots, original, originalStyle, style, duration, policy, anchor]);
+  }, [
+    valid,
+    shots,
+    original,
+    originalStyle,
+    style,
+    duration,
+    policy,
+    anchor,
+    plan,
+    ordered,
+  ]);
   const originalDps = originalResult?.dps ?? null;
   const dps = shots.length ? (result?.dps ?? null) : null;
   const current = {
@@ -786,19 +815,7 @@ function TracerBuild({
   const [tool, setTool] = useState("");
   const candidates = useMemo(() => {
     if ((tool !== "특성 1P" && tool !== "보석 효율") || !dps) return [];
-    const list =
-      tool === "특성 1P"
-        ? pointMoves(p)
-        : gemUpgrades(original, p.gems, 0).map((g) => ({
-            label: g.label,
-            profile: { ...p, gems: g.inventory },
-          }));
-    return list
-      .flatMap((item) => {
-        const score = evaluateLoop(item.profile, runOptions).dps;
-        return score == null ? [] : [{ ...item, score }];
-      })
-      .sort((a, b) => b.score - a.score);
+    return tracerUpgrades(original, p, runOptions, tool);
   }, [
     tool,
     dps,
@@ -1127,6 +1144,10 @@ function TracerBuild({
             p.gems.some((g) => g.skill === skill.name && g.slot === "피해"),
           )
           .map((skill) => tracerShot(p, skill.name));
+  const gaps =
+    !shots.length && groups.recommended[0]
+      ? rotationGaps(p, groups.recommended[0], grid)
+      : [];
   const report = (
     <>
       <div className="picked">
@@ -1272,6 +1293,9 @@ function TracerBuild({
       )}
       {!shots.length && (
         <small>
+          {gaps.length > 0 && (
+            <>추천 순서에 필요한 {gaps.join("·")} 스킬이 4레벨 미만이에요. </>
+          )}
           프리셋 비교에서 세팅을 적용하거나 사이클 분석에서 스킬을 추가하세요.
         </small>
       )}
@@ -1535,6 +1559,11 @@ function TracerBuild({
                 셀레는 이그니션 드로우 1회, 퀘이사는 스텔라 트레이스 1회와 포톤{" "}
                 {photons}개 기준이에요. 퀘이사 초각성기는 제외해요.
               </small>
+              {!!dps && !comparablePresetClock(runOptions) && (
+                <small>
+                  현재 입력과 프리셋의 시간 기준이 달라 증감은 생략했어요.
+                </small>
+              )}
               {comparisons.map((item) => (
                 <article key={presetName(item.plan)}>
                   <div>
@@ -1545,6 +1574,9 @@ function TracerBuild({
                     </small>
                     {!!item.missing.length && (
                       <small>{item.missing.join(" · ")} 유물 0단계</small>
+                    )}
+                    {!!item.unused.length && (
+                      <small>순서에 없는 보석 · {item.unused.join(", ")}</small>
                     )}
                     {!item.dps && (
                       <small>
@@ -1558,12 +1590,14 @@ function TracerBuild({
                         ? "미확인"
                         : (item.dps / 1e8).toFixed(3) + "억"}
                     </b>
-                    {!!dps && !!item.dps && (
-                      <small data-sign={Math.sign(item.dps - dps)}>
-                        {item.dps > dps ? "+" : ""}
-                        {((item.dps / dps - 1) * 100).toFixed(2)}%
-                      </small>
-                    )}
+                    {comparablePresetClock(runOptions) &&
+                      !!dps &&
+                      !!item.dps && (
+                        <small data-sign={Math.sign(item.dps - dps)}>
+                          {item.dps > dps ? "+" : ""}
+                          {((item.dps / dps - 1) * 100).toFixed(2)}%
+                        </small>
+                      )}
                   </div>
                   <button
                     type="button"
@@ -1857,9 +1891,15 @@ function TracerBuild({
           <small>이 화면에서 저장한 세팅만 비교해요.</small>
         </SettingComparison>
       ) : screen === "AI 상담" ? (
-        <div className="battle-body workshop">
-          <h2>AI 상담</h2>
-          <p>트레이서 전용 상담은 준비 중입니다.</p>
+        <div className="comparison">
+          <TracerConsult
+            chat={chat}
+            original={original}
+            profile={p}
+            options={runOptions}
+            photons={photons}
+            open={openAnalysis}
+          />
         </div>
       ) : (
         <>
