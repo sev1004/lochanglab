@@ -370,7 +370,7 @@
     gap: var(--ui-space-group);
   }
   .sim-content:has(> .cycle-panel) > .equipment-ark-grid { order: 1; }
-  .sim-content:has(> .cycle-panel) > .cycle-panel { order: 2; }
+  .sim-content:has(> .cycle-panel):not(:has(> .cycle-overview)) > .cycle-panel { order: 2; }
   .sim-content:has(> .cycle-panel) > .skills-cycle { order: 3; }
   .sim-content > .cycle-panel {
     height: auto !important;

@@ -26,27 +26,50 @@ import {
 import { changePoints } from "./upgrade-options.ts";
 
 export const presetPlans = [kietPlan, ...plans];
+export const presetName = (plan: Plan) =>
+  (planStyle(plan) === "퀘이사 프로토콜" ? "퀘이사 " : "셀레 ") +
+  plan.id +
+  (plan === kietPlan ? " 불굴" : plan === plans[0] ? " 동시 탄착" : "");
+
+// Previously saved cycles use the old display names as storage suffixes.
+export const cycleStorageSuffix = (plan?: Plan) =>
+  !plan
+    ? "custom"
+    : plan === kietPlan
+      ? "셀레 111 키엇"
+      : plan === plans[0]
+        ? "셀레 111 공략"
+        : presetName(plan);
+
+function hasSlamTripod(p: Profile, slot: number) {
+  const name = p.raw.skills
+    ?.find((s) => s.Name === "애로우 슬램")
+    ?.Tripods?.find((t) => t.Tier === 1 && t.Slot === slot)?.Name;
+  return (
+    !!name &&
+    !!p.skills
+      .find((s) => s.name === "애로우 슬램")
+      ?.tripods.some((t) => t.name === name)
+  );
+}
+
+export function tracerPresetGroups(p: Profile, style: TracerStyle, grid: Grid) {
+  const sameStyle = presetPlans.filter((plan) => planStyle(plan) === style);
+  const recommended = sameStyle.filter((plan) =>
+    slots.every((key) => grid[key]?.name === catalog[style][key][plan.index]),
+  );
+  if (recommended.length > 1 && hasSlamTripod(p, 3)) recommended.reverse();
+  const others = [
+    ...sameStyle.filter((plan) => !recommended.includes(plan)),
+    ...presetPlans.filter((plan) => planStyle(plan) !== style),
+  ];
+  return { recommended, others };
+}
+
 // Detect only a fully matching core trio and equipped normal skills. Never reallocate a searched profile.
 export function detectRotation(p: Profile, style: TracerStyle, grid: Grid) {
-  return presetPlans.find((plan) => {
-    if (
-      planStyle(plan) !== style ||
-      !slots.every((k) => grid[k]?.name === catalog[style][k][plan.index])
-    )
-      return false;
-    if (
-      plan === kietPlan &&
-      !p.skills
-        .find((s) => s.name === "애로우 슬램")
-        ?.tripods.some(
-          (t) =>
-            t.name ===
-            p.raw.skills
-              ?.find((s) => s.Name === "애로우 슬램")
-              ?.Tripods?.find((t) => t.Tier === 1 && t.Slot === 1)?.Name,
-        )
-    )
-      return false;
+  return tracerPresetGroups(p, style, grid).recommended.find((plan) => {
+    if (plan === kietPlan && !hasSlamTripod(p, 1)) return false;
     return presetSequence(p, plan, grid).every(
       (s) =>
         s.hit === false ||
@@ -57,10 +80,6 @@ export function detectRotation(p: Profile, style: TracerStyle, grid: Grid) {
     );
   });
 }
-export const presetName = (plan: Plan) =>
-  (plan.guide === 772 ? "퀘이사 " : "셀레 ") +
-  plan.id +
-  (plan === kietPlan ? " 키엇" : plan === plans[0] ? " 공략" : "");
 export const defaultAnchor = (style: TracerStyle) =>
   style === "셀레스티얼 보우" ? "이그니션 드로우" : "스텔라 트레이스";
 export const defaultPolicy = {
@@ -183,6 +202,61 @@ export function presetSequence(
 }
 
 type Rows = ReturnType<typeof calculateTracer>["rows"];
+// Keep the report on the same per-cast values as calculateTracer. A counted
+// row stores damage for one cast, even when the user entered many uses.
+export function tracerDamageReport(shots: Shot[], rows: Rows) {
+  const totals = new Map<
+    string,
+    {
+      count: number;
+      totalDamage: number;
+      hits: number;
+      fate: number;
+      weakness: number;
+    }
+  >();
+  const missing = new Set<string>();
+  shots.forEach((shot, i) => {
+    const count = shot.uses ?? 1;
+    if (!count) return;
+    const row = rows[i];
+    if (row?.damage == null) {
+      missing.add(shot.name);
+      return;
+    }
+    const entry = totals.get(shot.name) ?? {
+      count: 0,
+      totalDamage: 0,
+      hits: 0,
+      fate: 0,
+      weakness: 0,
+    };
+    entry.count += count;
+    entry.totalDamage += row.damage * count;
+    if (shot.hit !== false) {
+      entry.hits += count;
+      if (row.changes.incomingCrit > 1) entry.weakness += count;
+    }
+    if (row.fate) entry.fate += count;
+    totals.set(shot.name, entry);
+  });
+  return {
+    missing: [...missing],
+    rows: missing.size
+      ? []
+      : Array.from(totals, ([skillName, t]) => ({
+          skillName,
+          count: t.count,
+          totalDamage: t.totalDamage,
+          metrics: [t.hits + "회", t.weakness + "회", t.fate + "회"] as [
+            string,
+            string,
+            string,
+          ],
+        })),
+  };
+}
+
 export function loopClock(rows: Rows, anchor: string) {
   const counts = new Map<string, number>();
   const reset = new Set(rows.map((row) => row.changes.reset).filter(Boolean));

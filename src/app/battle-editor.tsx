@@ -1467,21 +1467,30 @@ export function CycleSummary({ dps, seconds, damage, motion }: {
 
 type BuffKey = "azureCount" | "yeongaCount";
 export function CycleReport({
-  overrides,
-  canYeonga,
+  overrides = {},
+  canYeonga = false,
   updateCount,
   skills,
   rows,
-  log,
+  log = [],
+  columns,
+  children,
 }: {
   skills: SkillProfile[];
   rows: Array<{ skillName: string; totalDamage: number; count: number;
-    azureCount?: number; yeongaCount?: number; backRate?: number }>;
+    azureCount?: number; yeongaCount?: number; backRate?: number;
+    metrics?: [string, string, string] }>;
+  children?: React.ReactNode;
+} & ({
+  columns: { labels: [string, string, string]; note: string; empty?: string };
+  overrides?: never; canYeonga?: never; updateCount?: never; log?: never;
+} | {
+  columns?: never;
   overrides: import("./setting-types").CycleSkillRatioSettings;
   canYeonga: boolean;
   updateCount: (name: string, key: BuffKey, value?: number) => void;
   log: Array<Cast & { name: string; damage: number; time: number }>;
-}) {
+})) {
   const sum = rows.reduce((s, r) => s + r.totalDamage, 0);
   const ordered = [...rows].sort((a, b) => b.totalDamage - a.totalDamage);
   const count = rows.reduce((n, row) => n + row.count, 0);
@@ -1498,9 +1507,9 @@ export function CycleReport({
           <small>총 {formatCount(count)}회 사용</small>
         </h2>
         {ordered.length ? (
-          <div className="damage-ranks" data-ui-width-group="cycle-damage">
+          <div className="damage-ranks" data-ui-width-group={ordered.length > 1 ? "cycle-damage" : undefined}>
             <p className="cycle-note">
-              버프 횟수는 소수점까지 반영해요. 입력을 지우면 자동 계산으로 돌아가요.
+              {columns?.note ?? "버프 횟수는 소수점까지 반영해요. 입력을 지우면 자동 계산으로 돌아가요."}
               {edits > 0 && <strong>직접 입력 {edits}개 스킬</strong>}
             </p>
             <div className="damage-line rank-heading">
@@ -1508,9 +1517,7 @@ export function CycleReport({
               <span className="share-title">피해 비중</span>
               <span>사용</span>
               <div className="cycle-effects">
-                <span>청룡진</span>
-                <span>연가심공</span>
-                <span>백어택</span>
+                {(columns?.labels ?? ["청룡진", "연가심공", "백어택"]).map(label => <span key={label}>{label}</span>)}
               </div>
               <span>피해량</span>
             </div>
@@ -1537,7 +1544,7 @@ export function CycleReport({
                       data-edited={!disabled && value != null}
                       value={disabled || value == null ? "" : Math.min(value, max)}
                       onFocus={e => e.target.select()}
-                      onChange={e => updateCount(r.skillName, key, e.target.value === "" ? undefined :
+                      onChange={e => updateCount?.(r.skillName, key, e.target.value === "" ? undefined :
                         Math.min(max, Math.max(0, Number(e.target.value))))}
                     />
                   </span>
@@ -1563,9 +1570,13 @@ export function CycleReport({
                       : formatCount(r.count) + "회"}
                   </span>
                   <div className="cycle-effects">
+                    {columns ? columns.labels.map((label, i) => (
+                      <span key={label} data-label={label}>{r.metrics?.[i] ?? "—"}</span>
+                    )) : <>
                     {countInput("azureCount", "청룡진")}
                     {countInput("yeongaCount", "연가심공")}
                     <span data-label="백어택">{r.backRate == null || !r.count ? "—" : formatCount(r.backRate) + "%"}</span>
+                    </>}
                   </div>
                   <b>{eok(r.totalDamage)}</b>
                 </div>
@@ -1574,9 +1585,10 @@ export function CycleReport({
           </div>
         ) : (
           <p>
-            위에서 스킬과 사이클 시간을 설정하면 피해 기여도를 볼 수 있어요.
+            {columns?.empty ?? "위에서 스킬과 사이클 시간을 설정하면 피해 기여도를 볼 수 있어요."}
           </p>
         )}
+        {children}
         {log.length > 0 ? (
           <details className="cast-list">
             <summary>
