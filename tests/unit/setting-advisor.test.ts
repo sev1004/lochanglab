@@ -562,6 +562,50 @@ test("333은 이속 목표와 쿨 정렬을 구분하고 연격으로 이월하�
   assert.ok(!material({...consult,grid:"222",history:["창식이 질증"],question:"연격 특성"}).some(x=>x.entry.chang));
 });
 
+test("직업별 검색은 성공마다 한 번 집계하고 서포터, 실패, 기존 미분류를 분리한다",async()=>{
+  const {DatabaseSync}=await import("node:sqlite");
+  const {UsageStats,usageRoute}=await import("../../workers/setting-advisor/usage.ts");
+  const {koreanDay}=await import("../../src/lib/usage.ts");
+  const {breakdownSummary,searchAction,failureAction,tracerPresets}=await import("../../src/lib/usage-breakdown.ts");
+  const {presetPlans,presetName}=await import("../../src/domain/combat/tracer-loop.ts");
+  assert.deepEqual(presetPlans.map(presetName),tracerPresets);
+  const db=new DatabaseSync(":memory:");
+  const stats=new UsageStats({storage:{
+    sql:{exec:(s,...args)=>db.prepare(s).all(...args)},getAlarm:async()=>1,setAlarm:async()=>{}
+  }});
+  const env={USAGE:{get:()=>stats,idFromName:String},USAGE_TOKEN:"admin",USAGE_RATE:{limit:async()=>({success:true})}};
+  const day=koreanDay(Date.now()),id=crypto.randomUUID();
+  const add=(action:string)=>{
+    const body=JSON.stringify({action,day,id,returning:false,seconds:0});
+    return usageRoute(new Request("https://host/v1/usage",{method:"POST",headers:{"Content-Length":String(Buffer.byteLength(body))},body}),env,false);
+  };
+  const read=(key:string)=>usageRoute(new Request("https://host/internal/usage?dashboard=1",{headers:{Authorization:"Bearer "+key}}),env,true);
+  assert.equal((await read("x")).status,403);
+  assert.equal(searchAction("임의의 입력"),"search:기타 직업");
+  for(const action of ["search:닉네임","support:창술사","failed:원문","chat:unknown","preset:임의값"])
+    assert.equal((await add(action)).status,400);
+  for(const action of ["search",searchAction("창술사"),searchAction("창술사"),searchAction("트레이서"),
+    searchAction("바드",true),failureAction({status:404}),failureAction({code:"RATE_LIMITED"},true),
+    "chat_recovered:트레이서","chat:창술사","chat_fallback:창술사","222","preset:절제 222","preset:셀레 111 불굴"])
+    assert.equal((await add(action)).status,204);
+  const report=await (await read("admin")).json();
+  assert.equal(JSON.stringify(report).includes(id),false);
+  const row=report.rows[0];
+  assert.deepEqual([row.visitors,row.searches,row.chats,row.chatUsers,row.p222],[1,4,2,1,1]);
+  const data=breakdownSummary(report.activity,row.searches);
+  assert.deepEqual(data.main,[{label:"창술사",n:2},{label:"트레이서",n:1},{label:"직업 미분류",n:1}]);
+  assert.deepEqual(data.support,[{label:"바드",n:1}]);
+  assert.deepEqual(data.failed,[{label:"캐릭터 없음",n:1}]);
+  assert.deepEqual(data.supportFailed,[{label:"요청 제한",n:1}]);
+  assert.deepEqual(data.chats.map(c=>[c.answered,c.recovered,c.fallback]),[[1,0,1],[1,1,0]]);
+  assert.equal(data.presets.length,2);
+  db.exec("INSERT INTO activity VALUES('2000-01-01','search:창술사',99)");
+  await stats.alarm();
+  assert.equal(db.prepare("SELECT * FROM activity WHERE day='2000-01-01'").get(),undefined);
+  assert.deepEqual((await (await read("admin")).json()).activity,report.activity);
+  db.close();
+});
+
 test("KST usage counts daily browsers, successful actions and archives only totals",async()=>{
   const {DatabaseSync}=await import("node:sqlite");
   const {UsageStats,validEvent,usageRoute}=await import("../../workers/setting-advisor/usage.ts");

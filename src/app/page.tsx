@@ -22,7 +22,7 @@ import { raidCpmBasis } from "../domain/combat/consult-raid-cpm";
 import { compareDragonCpm, unavailable, type CpmCheck } from "../domain/combat/consult-cpm";
 import { raidSpeedBonus, type RaidSpeedPolicy } from "../domain/combat/consult-speed";
 import { buildSummary } from "../lib/build-usage";
-import { koreanDay, trackBuild, startUsage, trackUsage, usageDisabled, setUsageDisabled } from "../lib/usage";
+import { koreanDay, trackBuild, startUsage, trackUsage, trackSearch, trackSearchFailure, usageDisabled, setUsageDisabled } from "../lib/usage";
 import { createJeoljeong222SectionedEntries, type FlurryMode, flurryLabels } from "@/domain/combat/flurry-cycle";
 import { presetTradeoffs } from "@/data/pinnacle-suggestions";
 import { DpsTools, type Tool, type OptionRow } from "./dps-tools";
@@ -2782,11 +2782,12 @@ export default function Home() {
       priorSetting.current = null;
       setShared(false);
       applyProfile(profile,true);
-      trackUsage("search");
+      trackSearch(profile.className);
       setMessage("최신 정보 조회 완료" +
         " · " + new Date(result.savedAt).toLocaleString("ko-KR") +
         (result.persistent ? "" : " · 브라우저 저장 실패, 현재 탭에서만 유지됩니다."));
     } catch (error) {
+      trackSearchFailure(!apiKey.trim() && !OPERATOR_API_ENABLED ? {code:"OPERATOR_DISABLED"} : error);
       setMessage(errorMessage(error));
     } finally {
       setSearching(false);
@@ -3522,7 +3523,7 @@ export default function Home() {
     setGems(result.gems);
     setVisibleSkillIds(active.map(s => s.id));
     selectName(isControlPreset(code) ? "반월섬" : "적룡포");
-    if (!isControlPreset(code)) trackUsage(code);
+    trackUsage(code);
     setAppliedStarter({ before, source, after: result.profile, afterGems: result.gems,
       report: [(mode === "auto" ? presetNames[code] : flurryLabels[mode].split(" · ")[0]) + " 적용됨", ...result.notes].join(" · ") });
   }
@@ -4619,7 +4620,7 @@ export default function Home() {
         <p>Data based on Lostark Open API.</p>
         <details>
           <summary>이용 통계 설정</summary>
-          <p>방문·재방문, 화면 표시 시간, 검색·프리셋 적용·GPT 상담 횟수를 집계합니다. 브라우저에 방문 날짜와 매일 바뀌는 임의 번호를 저장합니다. 검색·편집·저장 시 코어, 보석, 스킬·트포, 각인·슬롯, 특성 분포도 집계합니다. 중복 제거를 위해 서버와 캐릭터명을 일별 해시로 변환해 전송합니다. 다음 날 집계 후 해시를 지우고 분포는 30일간 보관합니다. 이름 원문·장비·전분·상담 내용은 통계에 보내지 않습니다.</p>
+          <p>방문·재방문, 화면 표시 시간, 직업별 캐릭터·서포터 조회 횟수와 실패 유형, 프리셋 적용·GPT 상담 결과를 집계합니다. 브라우저에 방문 날짜와 매일 바뀌는 임의 번호를 저장합니다. 창술사는 검색·편집·저장 시 코어, 보석, 스킬·트포, 각인·슬롯, 특성 분포도 집계합니다. 중복 제거를 위해 서버와 캐릭터명을 일별 해시로 변환해 전송합니다. 다음 날 집계 후 해시를 지우고 분포는 30일간 보관합니다. 이름 원문·장비·전분·상담 내용은 통계에 보내지 않습니다.</p>
           <label>
             <input type="checkbox" checked={noUsage} onChange={e=>disableUsage(setUsageDisabled(e.target.checked))} />
             이 브라우저에서 통계 수집 끄기

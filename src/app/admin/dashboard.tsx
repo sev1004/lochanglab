@@ -6,10 +6,12 @@ import {phases,comboKinds,buildKinds,type BuildRow,type Phase} from "../../lib/b
 import {consultSummary,type HealthRow} from "../../lib/consult-health";
 import {monthlyCost,type CostDay} from "../../lib/consult-cost";
 import {koreanDay} from "../../lib/usage";
+import {Activity} from "./activity";
+import type {Breakdown} from "../../lib/usage-breakdown";
 
 type Row={day:string;visitors:number;returningUsers:number;searches:number;chats:number;chatUsers:number;
   seconds:number;p222:number;p333:number;p113:number;p122:number};
-type Report={now:number;rows:Row[];consult?:HealthRow[];costs?:CostDay[];budget:{used:number;limit:number}|null};
+type Report={now:number;rows:Row[];activity?:Breakdown[];consult?:HealthRow[];costs?:CostDay[];budget:{used:number;limit:number}|null};
 const rate=(n:number,d:number)=>d?(100*n/d).toFixed(1)+"%":"—";
 const fmt=(n:number)=>n.toLocaleString("ko-KR");
 const dayMs=86400000;
@@ -148,8 +150,6 @@ export default function Dashboard(){
   const dates=[...new Set([today,...rows.map(r=>r.day),...(report.consult??[]).map(r=>r.day),...(report.costs??[]).map(r=>r.day)])].sort().reverse();
   const current=rows.find(r=>r.day===selected);
   const visitors=current?.visitors??0;
-  const presets=[current?.p222??0,current?.p333??0,current?.p113??0,current?.p122??0];
-  const total=presets.reduce((a,b)=>a+b,0);
   const bars=Array.from({length:weekly?4:7},(_,i)=>{
     const end=now-((weekly?3:6)-i)*(weekly?7:1)*dayMs;
     const start=koreanDay(end-(weekly?6:0)*dayMs);
@@ -193,6 +193,7 @@ export default function Dashboard(){
           </section>
         ))}
       </div>
+      <Activity rows={rows} activity={report.activity??[]} consult={report.consult??[]} selected={selected} today={today} />
       <ConsultHealth rows={report.consult?.filter(row=>row.day===selected)} />
       <ConsultCosts days={report.costs??[]} selected={selected} today={today} />
       <div className="usage-charts">
@@ -212,17 +213,6 @@ export default function Dashboard(){
             </div>
           ))}
           <small>{weekly?"오늘부터 7일씩 묶은 일별 순방문 합계":"오늘까지 7일간 순방문"} · — 집계 없음</small>
-        </section>
-        <section>
-          <h2>프리셋 적용 · {fmt(total)}회</h2>
-          {presets.map((n,i)=>(
-            <div className="usage-bar" key={i}>
-              <span>{["연격 222","창식이 333","적기 113","적기 122"][i]}</span>
-              <meter min={0} max={total||1} value={n} aria-label="적용 횟수"/>
-              <b>{fmt(n)}회 · {rate(n,total)}</b>
-            </div>
-          ))}
-          <small>선택한 날짜의 실제 적용 횟수 기준</small>
         </section>
       </div>
       <BuildStats key={selected+now} date={selected} token={key.current} />
@@ -277,6 +267,7 @@ function ConsultCosts({days,selected,today}:{days:CostDay[];selected:string;toda
 
 function ConsultHealth({rows}:{rows?:HealthRow[]}){
   const {errors,failed,attempts,answered,recovered,fallback,missing,reported}=consultSummary(rows??[]);
+  const simulations=rows?.find(r=>r.event==="simulation")?.n??0;
   return (
     <section className="consult-health" data-ui-width-group="상담 응답 통계">
       <header data-ui-width-row="">
@@ -305,6 +296,7 @@ function ConsultHealth({rows}:{rows?:HealthRow[]}){
           </small>
           <div className="consult-attempts" data-ui-width-row="">
             <b>{attempts?"서버 요청 "+fmt(attempts)+"회 중 실패 "+fmt(failed)+"회":"서버 요청 집계 없음"}</b>
+            {attempts>0 && <small>최종 답변 {fmt(attempts-failed-simulations)}회 · 추가 계산 요청 {fmt(simulations)}회</small>}
             {errors.length>0 && (
               <ul>
                 {errors.map(({label,n})=>(
@@ -352,7 +344,7 @@ function BuildStats({date,token}:{date:string;token:string}){
   }
   return (
     <section className="build-stats">
-      <h2>세팅 분포 · {count} 캐릭터</h2>
+      <h2>창술사 세팅 분포 · {count} 캐릭터</h2>
       <header>
         <select aria-label="세팅 시점" value={phase} onChange={e=>{setPhase(e.target.value as Phase);setGrid("");if(kind==="코어 전환")setKind("아크그리드");}}>
           {phases.map(v=><option key={v}>{v}</option>)}

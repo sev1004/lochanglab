@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { trackUsage } from "../lib/usage";
 import type { CharacterProfile } from "../domain/character/character-mapper";
 import {
   tracerAdvice,
@@ -133,6 +134,7 @@ export function TracerConsult({
     const controller = new AbortController();
     task.current = controller;
     const turn: TracerTurn = { question, table, refs: [] };
+    let recovered = false;
     try {
       const host = endpoint();
       if (!host) throw Error("상담 서버 미설정");
@@ -153,6 +155,7 @@ export function TracerConsult({
         const result = await response.json();
         if (response.ok && validTracerAnswer(result, request)) {
           turn.reply = result;
+          recovered = i > 0;
           turn.refs = [...new Set(result.sources)];
           break;
         }
@@ -184,6 +187,7 @@ export function TracerConsult({
         turn.refs = notesFor(request)
           .slice(0, 3)
           .map((n) => n.id);
+      trackUsage(turn.reply ? recovered ? "chat_recovered" : "chat" : "chat_fallback", "트레이서");
       save((prev) => [...prev, turn].slice(-historyLimit));
     }
   }

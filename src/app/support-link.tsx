@@ -3,6 +3,7 @@ import { fetchCharacter, OPERATOR_API_ENABLED } from "@/lib/lostark-api/client";
 import { mapCharacterResponse } from "@/domain/character/character-mapper";
 import { supportPreview, supportNames, identityDefault } from "@/domain/combat/support-preview";
 import { lookupCharacter } from "@/lib/character-storage";
+import { trackSearch, trackSearchFailure } from "@/lib/usage";
 type Result = ReturnType<typeof supportPreview>;
 export type SupportBinding = {
   attack: number | null | undefined;
@@ -42,12 +43,16 @@ export function SupportLink({
       if (id !== token.current) return;
       try {
         set(supportPreview(lookup.profile));
+        trackSearch(lookup.profile.className,true);
         tell((lookup.cached ? "저장본" : "API 조회") + " · " + new Date(lookup.savedAt).toLocaleString("ko-KR") +
           (lookup.persistent ? "" : " · 현재 탭에서만 유지"));
       } catch {
+        trackSearchFailure({code:"NOT_SUPPORT"},true);
         tell("서포터 캐릭터를 입력해 주세요.");
       }
-    } catch {
+    } catch (error) {
+      if (id !== token.current) return;
+      trackSearchFailure(!apiKey.trim() && !OPERATOR_API_ENABLED ? {code:"OPERATOR_DISABLED"} : error,true);
       if (id === token.current)
         tell(!apiKey.trim() && !OPERATOR_API_ENABLED ? "API 설정에서 키를 등록해 주세요." :
           "조회 실패 · 닉네임과 API 설정을 확인해 주세요.");
