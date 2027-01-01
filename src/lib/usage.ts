@@ -1,10 +1,11 @@
+import {lookupDiagnostic,type LookupDetail,type Stage} from "./lostark-api/diagnostics.ts";
 import type {Build,Phase} from "./build-usage.ts";
 import { outcomes, type Outcome } from "./consult-health.ts";
 import { control, detailedActions, failureAction, pinnacle, searchAction } from "./usage-breakdown.ts";
 type Action = Outcome | keyof typeof pinnacle | keyof typeof control;
 const key="lochanglab:daily-usage";
 export const koreanDay=(now:number)=>new Date(now+9*3600000).toISOString().slice(0,10);
-let send:(action:string,seconds:number,now:number)=>void=()=>{};
+let send:(action:string,seconds:number,now:number,diagnostic?:LookupDetail)=>void=()=>{};
 function detail(action:string){
   if(detailedActions.has(action))send(action,0,Date.now());
 }
@@ -14,7 +15,10 @@ export function trackUsage(action:Action,job:"창술사"|"트레이서"="창술�
   else if(Object.hasOwn(pinnacle,action))send(action,0,Date.now());
 }
 export function trackSearch(job:string,support=false){detail(searchAction(job,support));}
-export function trackSearchFailure(error:unknown,support=false){detail(failureAction(error,support));}
+export function trackSearchFailure(error:unknown,support=false,personal=false,stage:Stage="client"){
+  const {code,detail}=lookupDiagnostic(error,personal,stage);
+  send(failureAction({code},support),0,Date.now(),detail);
+}
 export function trackTracerPreset(name:string){detail("preset:"+name);}
 
 let sendBuild:((phase:Phase,id:string,build:Build)=>void)|undefined;
@@ -40,7 +44,7 @@ export function startUsage(){
   };
   sendBuild=sender;
   let last=0;
-  send=(action,seconds,now)=>{
+  send=(action,seconds,now,diagnostic)=>{
     try {
       if(localStorage.getItem(key+":off")) return;
       const day=koreanDay(now);
@@ -51,7 +55,7 @@ export function startUsage(){
       }
       void fetch(endpoint.replace(/\/$/,"")+"/v1/usage",{
         method:"POST",keepalive:true,credentials:"omit",referrerPolicy:"no-referrer",
-        body:JSON.stringify({day,id:record.id,returning:record.returning,action,seconds})
+        body:JSON.stringify({day,id:record.id,returning:record.returning,action,seconds,diagnostic})
       }).catch(()=>{});
     } catch { /* Statistics are optional. */ }
   };

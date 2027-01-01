@@ -169,7 +169,7 @@ test("v11 combined direct lookup uses embedded skills and optional fallback", as
       paths.push(new URL(String(url)).pathname);
       return paths.length === 1
         ? Response.json({
-            ArmoryProfile: fixture.profile,
+            ArmoryProfile: {...fixture.profile,CharacterName:"test"},
             ArmorySkills: fixture.skills,
             ArmoryEquipment: fixture.equipment,
             ArmoryEngraving: fixture.engravings,

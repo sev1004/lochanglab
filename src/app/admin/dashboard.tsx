@@ -8,10 +8,11 @@ import {monthlyCost,type CostDay} from "../../lib/consult-cost";
 import {koreanDay} from "../../lib/usage";
 import {Activity} from "./activity";
 import type {Breakdown} from "../../lib/usage-breakdown";
+import type {SearchRecord} from "../../lib/lostark-api/diagnostics";
 
 type Row={day:string;visitors:number;returningUsers:number;searches:number;chats:number;chatUsers:number;
   seconds:number;p222:number;p333:number;p113:number;p122:number};
-type Report={now:number;rows:Row[];activity?:Breakdown[];consult?:HealthRow[];costs?:CostDay[];budget:{used:number;limit:number}|null};
+type Report={now:number;rows:Row[];activity?:Breakdown[];searchErrors?:SearchRecord[];consult?:HealthRow[];costs?:CostDay[];budget:{used:number;limit:number}|null};
 const rate=(n:number,d:number)=>d?(100*n/d).toFixed(1)+"%":"—";
 const fmt=(n:number)=>n.toLocaleString("ko-KR");
 const dayMs=86400000;
@@ -193,7 +194,8 @@ export default function Dashboard(){
           </section>
         ))}
       </div>
-      <Activity rows={rows} activity={report.activity??[]} consult={report.consult??[]} selected={selected} today={today} />
+      <Activity rows={rows} activity={report.activity??[]} consult={report.consult??[]}
+        searchErrors={report.searchErrors??[]} selected={selected} today={today} />
       <ConsultHealth rows={report.consult?.filter(row=>row.day===selected)} />
       <ConsultCosts days={report.costs??[]} selected={selected} today={today} />
       <div className="usage-charts">

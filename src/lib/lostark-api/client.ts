@@ -1,3 +1,4 @@
+import { httpFailure, type Endpoint, type LookupCode } from "./diagnostics.ts";
 import type { CharacterApiResponse, LostArkArmoryResponse } from "../../types/lostark-api.ts";
 import { fetchCharacterFromOperator, OperatorApiError } from "./operator-client.ts";
 
@@ -5,10 +6,12 @@ const BASE_URL = "https://developer-lostark.game.onstove.com";
 
 export class LostArkApiError extends Error {
   public readonly status: number;
-  constructor(status: number) {
+  readonly stage:Endpoint;
+  readonly code:LookupCode;
+  constructor(status:number,stage:Endpoint="armory",code:LookupCode=httpFailure(status)) {
     super(`Lost Ark API returned ${status}`);
     this.name = "LostArkApiError";
-    this.status = status;
+    this.status = status; this.stage=stage; this.code=code;
   }
 }
 
@@ -17,14 +20,23 @@ function normalizeApiKey(apiKey: string) {
 }
 
 async function request<T>(path: string, apiKey: string): Promise<T> {
+  const stage=path.split("/").length===4?"armory":path.endsWith("/arkpassive")?"arkpassive":"arkgrid";
   const response = await fetch(`${BASE_URL}${path}`, {
     headers: { Accept: "application/json", Authorization: `bearer ${normalizeApiKey(apiKey)}` },
     cache: "no-store",
+  }).catch(()=>{throw new LostArkApiError(0,stage,"NETWORK");});
+  if (!response.ok) throw new LostArkApiError(response.status,stage);
+  if(stage==="armory" && response.status===204)throw new LostArkApiError(204,stage,"EMPTY_RESULT");
+  const body=await response.json().catch((error:unknown)=>{
+    throw new LostArkApiError(response.status,stage,error instanceof SyntaxError?"BAD_JSON":"NETWORK");
   });
-  if (!response.ok) {
-    throw new LostArkApiError(response.status);
+  if(stage==="armory"){
+    if(body===null)throw new LostArkApiError(response.status,stage,"EMPTY_RESULT");
+    if(typeof body!=="object"||Array.isArray(body))throw new LostArkApiError(response.status,stage,"INVALID_DATA");
+    const name=body.ArmoryProfile?.CharacterName;
+    if(typeof name!=="string"||!name.trim())throw new LostArkApiError(response.status,stage,"PROFILE_MISSING");
   }
-  return response.json() as Promise<T>;
+  return body as T;
 }
 
 async function optionalRequest<T>(path: string, apiKey: string, fallback: T): Promise<T> {

@@ -1,3 +1,4 @@
+import {failureLabels,lookupDiagnostic} from "./lostark-api/diagnostics.ts";
 import { outcomes, type Outcome } from "./consult-health.ts";
 
 // Keep the public vocabulary finite. Neither character names nor exception text are events.
@@ -8,7 +9,7 @@ const jobs = [
   "호크아이","스카우터","건슬링어","아르카나","서머너","소서리스","데모닉",
   "블레이드","리퍼","소울이터","기상술사","환수사","가디언나이트","기타 직업","직업 미상",
 ];
-const reasons = ["캐릭터 없음","요청 제한","API 설정·인증","시간 초과","기타 오류"];
+const reasons = Object.values(failureLabels).filter(label=>label!=="서포터 아님");
 export const pinnacle = {"222":"연격 222","333":"창식이 333","113":"적기 113","122":"적기 122"} as const;
 export const control = {"절제222":"절제 222","232":"절제 232","112":"절제 112","절제333":"절제 333"} as const;
 export const tracerPresets = ["셀레 111 불굴","셀레 111 동시 탄착","셀레 333","퀘이사 111","퀘이사 222","퀘이사 333"];
@@ -27,13 +28,8 @@ export function searchAction(job:string, support=false){
   return "search:"+(jobs.includes(job)?job:"기타 직업");
 }
 export function failureAction(error:unknown,support=false){
-  const {code,status}=(error??{}) as {code?:string;status?:number};
-  const reason=support&&code==="NOT_SUPPORT"?"서포터 아님"
-    :code==="CHARACTER_NOT_FOUND"||status===404?"캐릭터 없음"
-    :code==="RATE_LIMITED"||status===429?"요청 제한"
-    :code==="OPERATOR_TIMEOUT"||status===408||status===504?"시간 초과"
-    :code==="OPERATOR_AUTH_UNAVAILABLE"||code==="OPERATOR_DISABLED"||status===401||status===403?"API 설정·인증"
-    :"기타 오류";
+  const {code}=lookupDiagnostic(error);
+  const reason=code==="NOT_SUPPORT"&&!support?"기타 오류":failureLabels[code];
   return (support?"support_failed:":"failed:")+reason;
 }
 export function breakdownSummary(data:Breakdown[],searches:number){

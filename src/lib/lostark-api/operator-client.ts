@@ -1,51 +1,35 @@
 import type { CharacterApiResponse } from "../../types/lostark-api.ts";
 
-export type OperatorErrorCode =
-  | "OPERATOR_DISABLED"
-  | "OPERATOR_AUTH_UNAVAILABLE"
-  | "CHARACTER_NOT_FOUND"
-  | "RATE_LIMITED"
-  | "OPERATOR_UNAVAILABLE"
-  | "OPERATOR_TIMEOUT";
+import {failureLabels,isStage,isStatus,type LookupCode,type Stage} from "./diagnostics.ts";
+export type OperatorErrorCode=LookupCode;
 
 export class OperatorApiError extends Error {
   public readonly code: OperatorErrorCode;
   public readonly retryAfterSeconds?: number;
+  readonly stage:Stage;
+  readonly status:number;
+  readonly upstream:number;
   constructor(
     code: OperatorErrorCode,
-    retryAfterSeconds?: number,
+    retryAfterSeconds?: number, stage:Stage="gateway", status=0, upstream=0,
   ) {
     super(code);
     this.name = "OperatorApiError";
     this.code = code;
+    this.stage=stage;
+    this.status=status;
+    this.upstream=upstream;
     this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
 type OperatorEnvelope = {
   data?: CharacterApiResponse;
-  error?: { code?: string; message?: string; retryAfterSeconds?: number };
+  error?: { code?: string; message?: string; retryAfterSeconds?: number; stage?:Stage; upstream?:number };
 };
 
 function normalizeName(name: string) {
   return name.trim().normalize("NFC");
-}
-
-function mapError(code: string | undefined, retryAfterSeconds?: number) {
-  const known = new Set<OperatorErrorCode>([
-    "OPERATOR_DISABLED",
-    "OPERATOR_AUTH_UNAVAILABLE",
-    "CHARACTER_NOT_FOUND",
-    "RATE_LIMITED",
-    "OPERATOR_UNAVAILABLE",
-    "OPERATOR_TIMEOUT",
-  ]);
-  return new OperatorApiError(
-    known.has(code as OperatorErrorCode)
-      ? (code as OperatorErrorCode)
-      : "OPERATOR_UNAVAILABLE",
-    retryAfterSeconds,
-  );
 }
 
 export async function fetchCharacterFromOperator(
@@ -63,17 +47,21 @@ export async function fetchCharacterFromOperator(
       { headers: { Accept: "application/json" }, signal },
     );
   } catch {
-    throw new OperatorApiError("OPERATOR_UNAVAILABLE");
+    throw new OperatorApiError("NETWORK",undefined,"client");
   }
 
   let body: OperatorEnvelope = {};
   try {
     body = (await response.json()) as OperatorEnvelope;
   } catch {
-    if (!response.ok) throw new OperatorApiError("OPERATOR_UNAVAILABLE");
+    throw new OperatorApiError(response.status===429?"RATE_LIMITED":"BAD_JSON",undefined,"gateway",response.status);
   }
-  if (!response.ok || !body.data) {
-    throw mapError(body.error?.code, body.error?.retryAfterSeconds);
+  if (!response.ok || !body?.data) {
+    const e=body?.error;
+    const code=e?.code && Object.hasOwn(failureLabels,e.code)?e.code as LookupCode:
+      response.status===429?"RATE_LIMITED":response.ok?"INVALID_DATA":"OPERATOR_UNAVAILABLE";
+    throw new OperatorApiError(code,e?.retryAfterSeconds,isStage(e?.stage)?e.stage:"gateway",
+      response.status,isStatus(e?.upstream)?e.upstream:0);
   }
   return body.data;
 }

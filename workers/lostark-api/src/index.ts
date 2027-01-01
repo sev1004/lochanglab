@@ -1,3 +1,5 @@
+import { httpFailure, type LookupCode, type Stage, type Endpoint } from "../../../src/lib/lostark-api/diagnostics.ts";
+
 type Json = Record<string, unknown>;
 
 export type Env = {
@@ -80,7 +82,7 @@ async function fetchUpstream(name: string, apiKey: string, requestIdValue: strin
   const timeout = setTimeout(() => controller.abort(), 8_000);
   const fetchOptions = { headers, redirect: "manual" as const, signal: controller.signal };
   let degraded = false;
-  const request = async (path: string, endpoint: string) => {
+  const request = async (path: string, endpoint: Endpoint) => {
     let stage = "upstream_fetch";
     let status: number | undefined;
     try {
@@ -100,25 +102,33 @@ async function fetchUpstream(name: string, apiKey: string, requestIdValue: strin
       if (status === 404) throw new OperatorFailure("CHARACTER_NOT_FOUND", 404);
       if (!response.ok) {
         if (status >= 300 && status < 400) stage = "upstream_redirect";
-        throw new OperatorFailure("OPERATOR_UNAVAILABLE", 502);
+        throw new OperatorFailure(httpFailure(status), status===408||status===504?504:502);
       }
       stage = "upstream_json";
-      return await response.json();
+      if(status===204 && endpoint==="armory")throw new OperatorFailure("EMPTY_RESULT",404);
+      const body:unknown = await response.json();
+      if(endpoint==="armory"){
+        stage="upstream_schema";
+        if(body===null)throw new OperatorFailure("EMPTY_RESULT",404);
+        if(typeof body!=="object"||Array.isArray(body))throw new OperatorFailure("INVALID_DATA",502);
+        const profile=(body as Json).ArmoryProfile as Json|undefined;
+        if(typeof profile?.CharacterName!=="string"||!profile.CharacterName.trim())
+          throw new OperatorFailure("PROFILE_MISSING",502);
+      }
+      return body;
     } catch (error) {
+      const aborted=controller.signal.aborted || (error instanceof DOMException && error.name==="AbortError");
       const failure = error instanceof OperatorFailure ? error :
-        new OperatorFailure(controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError") ? "OPERATOR_TIMEOUT" : "OPERATOR_UNAVAILABLE",
-          controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError") ? 504 : 502);
+        new OperatorFailure(aborted?"OPERATOR_TIMEOUT":error instanceof SyntaxError?"BAD_JSON":"UPSTREAM_NETWORK",aborted?504:502);
+      failure.stage=endpoint;
+      failure.upstream=status??0;
       diagnosticFailure(requestIdValue, stage, failure.code, endpoint, status,
         error instanceof TypeError ? "TypeError" : error instanceof SyntaxError ? "SyntaxError" : undefined);
       throw failure;
     }
   };
   try {
-    const armory = await request(`/armories/characters/${encoded}`, "armory") as Record<string, unknown> | null;
-    if (!armory || typeof armory !== "object" || Array.isArray(armory)) {
-      diagnosticFailure(requestIdValue, "upstream_schema", "OPERATOR_UNAVAILABLE", "armory");
-      throw new OperatorFailure("OPERATOR_UNAVAILABLE", 502);
-    }
+    const armory = await request(`/armories/characters/${encoded}`, "armory") as Json;
     const optionalResults = await Promise.allSettled([
       request(`/armories/characters/${encoded}/arkpassive`, "arkpassive"),
       request(`/armories/characters/${encoded}/arkgrid`, "arkgrid"),
@@ -148,11 +158,14 @@ async function fetchUpstream(name: string, apiKey: string, requestIdValue: strin
 }
 
 class OperatorFailure extends Error {
-  public readonly code: string;
+  public readonly code: LookupCode;
+  public stage:Stage;
+  public upstream=0;
   public readonly status: number;
   public readonly retryAfterSeconds?: number;
-  constructor(code: string, status: number, retryAfterSeconds?: number) {
+  constructor(code: LookupCode, status: number, retryAfterSeconds?: number) {
     super(code);
+    this.stage=code==="RATE_LIMITED"?"budget":"config";
     this.code = code;
     this.status = status;
     this.retryAfterSeconds = retryAfterSeconds;
@@ -197,11 +210,11 @@ export class Coordinator implements DurableObject {
       }
     } catch (error) {
       if (error instanceof OperatorFailure) {
-        diagnosticFailure(requestIdValue, "coordinator", error.code);
-        return Response.json({ error: { code: error.code, message: "운영 API 조회에 실패했습니다.", requestId: requestIdValue, ...(error.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: error.retryAfterSeconds }) } }, { status: error.status, headers: error.retryAfterSeconds === undefined ? undefined : { "Retry-After": String(error.retryAfterSeconds) } });
+        if(!error.upstream && error.stage==="budget")diagnosticFailure(requestIdValue,"budget",error.code);
+        return Response.json({ error: { code: error.code, stage:error.stage, upstream:error.upstream, message: "운영 API 조회에 실패했습니다.", requestId: requestIdValue, ...(error.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: error.retryAfterSeconds }) } }, { status: error.status, headers: error.retryAfterSeconds === undefined ? undefined : { "Retry-After": String(error.retryAfterSeconds) } });
       }
       diagnosticFailure(requestIdValue, "coordinator_exception", "OPERATOR_UNAVAILABLE");
-      return Response.json({ error: { code: "OPERATOR_UNAVAILABLE", message: "운영 API에 연결하지 못했습니다.", requestId: requestIdValue } }, { status: 502 });
+      return Response.json({ error: { code: "OPERATOR_UNAVAILABLE", stage:"coordinator", message: "운영 API에 연결하지 못했습니다.", requestId: requestIdValue } }, { status: 502 });
     }
   }
 
