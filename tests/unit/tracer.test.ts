@@ -670,3 +670,52 @@ test("플린트 스트라이크 조회 후 불굴을 거쳐도 같은 프리셋�
    assert.deepEqual(applyPlan(p,via,plan).profile.skills[0].tripods,direct);
  }
 });
+
+test("트레이서 상담은 검토된 기본 공략을 먼저 사용하고 논쟁과 개인 실험은 조건부로만 제공한다", () => {
+  const cases: [TracerRequest["style"], string, string, number, number?][] = [
+    ["셀레", "111", "조우 순서", 285, 418],
+    ["셀레", "111", "신속 얼마 줘?", 285, 418],
+    ["셀레", "111", "실버 수급은 게일 필수?", 285, 330],
+    ["셀레", "333", "속속 빼고 특신으로 가도 되나?", 389, 262],
+    ["퀘이사", "222", "포톤 잔량", 772],
+    ["퀘이사", "222", "기본 공격 보석", 520, 845],
+    ["퀘이사", "333", "스텔라 중첩", 772, 290],
+    ["퀘이사", "333", "각인 추천", 772, 633],
+    ["퀘이사", "111", "수동 해제 타이밍", 772, 311],
+  ];
+  assert.equal(tracerNotes.filter(n => n.grade === "A").length, 6);
+  assert.equal(tracerNotes.filter(n => n.grade === "B").length, 10);
+  for (const [style,core,question,first,conditional] of cases) {
+    const r = {...adviceRequest,style,core,question};
+    const notes = notesFor(r);
+    assert.equal(notes[0].id,first,question);
+    assert.equal(notes[0].grade,"A");
+    if (conditional) assert.ok(notes.some(n => n.id === conditional && n.grade === "B"),question);
+    assert.ok(notes.every(n => n.grade === "A" || n.id === conditional),question);
+    const payload = tracerPayload(r,"gpt-6-luna");
+    assert.deepEqual(JSON.parse(payload.input).notes,notes);
+    assert.deepEqual(payload.text.format.schema.properties.sources.items.enum,notes.map(n => n.id));
+    assert.ok(!/authorGroup|cycleExample|topic/.test(payload.input));
+    for (const id of [1211,851]) assert.ok(!validTracerAnswer({...reply,sources:[id]},r));
+    assert.ok(!validTracerAnswer({...reply,sources:[first,first]},r));
+  }
+});
+
+test("트레이서 상담은 동일 작성자 중복과 무관한 코어 자료를 차단한다", () => {
+  const select = (question:string) => notesFor({...adviceRequest,question});
+  for (const question of ["프리셋 비교","전체 프리셋 신속 각인 보석 사이클 비교","퀘이사 333 스텔라 중첩과 질증","셀레 111 vs 333 스킬 묶음 비교"]) {
+    const notes = select(question);
+    assert.ok(notes.length <= 6);
+    const grades = notes.map(n => n.grade);
+    assert.deepEqual(grades, [...grades].sort());
+    for (const pair of [[519,476],[290,633]]) assert.ok(notes.filter(n => pair.includes(n.id)).length <= 1);
+    if (question.includes("프리셋")) {
+      for (const key of ["셀레111","셀레333","퀘이사111","퀘이사222","퀘이사333"]) assert.ok(notes.some(n => n.build === key),key);
+    }
+  }
+  assert.deepEqual(select("셀레 111 vs 퀘이사 333 스텔라").map(n=>n.id),[285,772,290]);
+  assert.deepEqual(select("오로라 아처 스텔라 타이밍").map(n=>n.id),[772,290]);
+  assert.deepEqual(select("셀레 222 각인 추천"),[]);
+  assert.deepEqual(select("셀레 111 신속").map(n=>n.id),[285,418]);
+  assert.deepEqual(notesFor({...adviceRequest,core:"123",question:"세팅 점검"}),[]);
+});

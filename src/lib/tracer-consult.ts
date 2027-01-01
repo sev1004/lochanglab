@@ -65,7 +65,7 @@ export function tracerPayload(r: TracerRequest, model: string, retry = false) {
             "재시도는 수치와 번호를 적지 말고 스킬 이름과 동작만으로 짧게 답한다.",
           ]
         : []),
-      "notes는 인벤 유저 사례로 공식 수치가 아니다. 참고한 글의 id만 sources에 넣고 없으면 빈 배열. 글의 세팅과 계산기의 세팅을 구분한다. 직접 변경하거나 적용했다고 말하지 않는다.",
+      "notes는 인벤 사례다. 현재 계산표와 코어 조건을 우선하고 A는 기본 운용, B는 해당 조건을 명시한 대안으로만 인용한다. B만으로 필수 채용·최적 세팅을 권하지 않는다. 자료가 없으면 근거 부족을 밝힌다. 참고한 글의 id만 sources에 넣고 없으면 빈 배열. 글의 세팅과 계산기의 세팅을 구분한다. 직접 변경하거나 적용했다고 말하지 않는다.",
     ].join("\n"),
     input: JSON.stringify({ ...r, notes }),
     text: {
@@ -127,6 +127,7 @@ export function validTracerAnswer(
     ) &&
     Array.isArray(a.sources) &&
     a.sources.length <= 3 &&
+    new Set(a.sources).size === a.sources.length &&
     a.sources.every((id) => notes.some((n) => n.id === id))
   );
 }
