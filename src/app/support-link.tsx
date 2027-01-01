@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import {failureLabels,lookupDiagnostic,type Stage} from "@/lib/lostark-api/diagnostics";
 import { fetchCharacter, OPERATOR_API_ENABLED } from "@/lib/lostark-api/client";
 import { mapCharacterResponse } from "@/domain/character/character-mapper";
 import { supportPreview, supportNames, identityDefault } from "@/domain/combat/support-preview";
@@ -34,11 +35,17 @@ export function SupportLink({
     set(null);
     wait(true);
     tell("조회 중…");
+    let stage:Stage="config";
     try {
       const lookup = await lookupCharacter(query, async () => {
         if (!apiKey.trim() && !OPERATOR_API_ENABLED)
           throw new Error("API 설정에서 키를 등록해 주세요.");
-        return mapCharacterResponse(await fetchCharacter(query, apiKey.trim() || undefined));
+        stage="client";
+        const raw=await fetchCharacter(query, apiKey.trim() || undefined);
+        stage="mapping";
+        const mapped=mapCharacterResponse(raw);
+        stage="profile";
+        return mapped;
       }, {refresh:true, main:false});
       if (id !== token.current) return;
       try {
@@ -46,16 +53,17 @@ export function SupportLink({
         trackSearch(lookup.profile.className,true);
         tell((lookup.cached ? "저장본" : "API 조회") + " · " + new Date(lookup.savedAt).toLocaleString("ko-KR") +
           (lookup.persistent ? "" : " · 현재 탭에서만 유지"));
-      } catch {
-        trackSearchFailure({code:"NOT_SUPPORT"},true);
-        tell("서포터 캐릭터를 입력해 주세요.");
+      } catch (error) {
+        const wrongJob=error instanceof Error && error.message==="support";
+        trackSearchFailure({code:wrongJob?"NOT_SUPPORT":"MAPPING"},true,!!apiKey.trim(),"support");
+        tell(wrongJob?"서포터 캐릭터를 입력해 주세요.":"서포터 정보를 확인할 수 없어요.");
       }
     } catch (error) {
       if (id !== token.current) return;
-      trackSearchFailure(!apiKey.trim() && !OPERATOR_API_ENABLED ? {code:"OPERATOR_DISABLED"} : error,true);
-      if (id === token.current)
-        tell(!apiKey.trim() && !OPERATOR_API_ENABLED ? "API 설정에서 키를 등록해 주세요." :
-          "조회 실패 · 닉네임과 API 설정을 확인해 주세요.");
+      trackSearchFailure(!apiKey.trim() && !OPERATOR_API_ENABLED ? {code:"OPERATOR_DISABLED"} : error,true,!!apiKey.trim(),stage);
+      const {code}=lookupDiagnostic(error,!!apiKey.trim(),stage);
+      tell(!apiKey.trim() && !OPERATOR_API_ENABLED ? "API 설정에서 키를 등록해 주세요." :
+        "조회 실패 · "+failureLabels[code]);
     } finally {
       if (id === token.current) wait(false);
     }

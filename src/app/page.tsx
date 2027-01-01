@@ -61,6 +61,7 @@ import {
 import { loadLatestCharacter, lookupCharacter } from "@/lib/character-storage";
 import { CombatPower } from "./combat-power";
 import { SupportLink, type SupportBinding } from "./support-link";
+import {failureLabels, type Stage} from "@/lib/lostark-api/diagnostics";
 import { fetchCharacter, LostArkApiError, OPERATOR_API_ENABLED } from "@/lib/lostark-api/client";
 import { OperatorApiError } from "@/lib/lostark-api/operator-client";
 import { ENGRAVING_NAMES, engravingIcon } from "@/data/engraving-catalog";
@@ -988,13 +989,17 @@ const avatarSlots = ["무기", "머리", "상의", "하의"] as const;
 
 
 function errorMessage(error: unknown) {
+  if(error instanceof OperatorApiError || error instanceof LostArkApiError){
+    if(error.code==="EMPTY_RESULT"||error.code==="CHARACTER_NOT_FOUND"||error.code==="INVALID_NAME")
+      return "캐릭터를 찾을 수 없습니다. 닉네임을 확인해 주세요.";
+    if(error instanceof LostArkApiError && error.status<400)return failureLabels[error.code]+" · 잠시 후 다시 검색해 주세요.";
+  }
   if (error instanceof OperatorApiError) {
     if (error.code === "OPERATOR_DISABLED") return "API 키를 입력하거나 운영 조회 기능을 설정해주세요.";
-    if (error.code === "CHARACTER_NOT_FOUND") return "캐릭터를 찾을 수 없습니다.";
     if (error.code === "RATE_LIMITED") return `조회 요청이 많습니다. ${error.retryAfterSeconds ?? 1}초 후 다시 시도해주세요.`;
     if (error.code === "OPERATOR_AUTH_UNAVAILABLE") return "운영 API 설정에 문제가 있습니다. 개인 API 키를 사용해주세요.";
     if (error.code === "OPERATOR_TIMEOUT") return "운영 API 응답 시간이 초과되었습니다. 잠시 후 다시 시도해주세요.";
-    return "운영 API에 연결하지 못했습니다. 개인 API 키를 입력해 다시 시도해주세요.";
+    return failureLabels[error.code]+" · 잠시 후 다시 검색해 주세요.";
   }
   if (error instanceof LostArkApiError)
     return (
@@ -2767,13 +2772,19 @@ export default function Home() {
     }
     setSearching(true);
     setMessage("최신 정보를 조회하는 중입니다.");
+    let stage:Stage="config";
     try {
       const result = await lookupCharacter(query, async () => {
         if (!apiKey.trim() && !OPERATOR_API_ENABLED) {
           setMenu("api");
           throw new Error("API 키를 입력하거나 운영 조회 기능을 설정해주세요.");
         }
-        return mapCharacterResponse(await fetchCharacter(query, apiKey.trim() || undefined));
+        stage="client";
+        const raw=await fetchCharacter(query, apiKey.trim() || undefined);
+        stage="mapping";
+        const mapped=mapCharacterResponse(raw);
+        stage="profile";
+        return mapped;
       }, { refresh: true });
       const profile = result.profile;
       skipStartupRestore.current = true;
@@ -2781,13 +2792,14 @@ export default function Home() {
       if (/^#(setting|s)=/.test(location.hash)) history.replaceState(history.state,"",location.pathname + location.search);
       priorSetting.current = null;
       setShared(false);
+      stage="apply";
       applyProfile(profile,true);
       trackSearch(profile.className);
       setMessage("최신 정보 조회 완료" +
         " · " + new Date(result.savedAt).toLocaleString("ko-KR") +
         (result.persistent ? "" : " · 브라우저 저장 실패, 현재 탭에서만 유지됩니다."));
     } catch (error) {
-      trackSearchFailure(!apiKey.trim() && !OPERATOR_API_ENABLED ? {code:"OPERATOR_DISABLED"} : error);
+      trackSearchFailure(!apiKey.trim() && !OPERATOR_API_ENABLED ? {code:"OPERATOR_DISABLED"} : error,false,!!apiKey.trim(),stage);
       setMessage(errorMessage(error));
     } finally {
       setSearching(false);
@@ -4620,7 +4632,7 @@ export default function Home() {
         <p>Data based on Lostark Open API.</p>
         <details>
           <summary>이용 통계 설정</summary>
-          <p>방문·재방문, 화면 표시 시간, 직업별 캐릭터·서포터 조회 횟수와 실패 유형, 프리셋 적용·GPT 상담 결과를 집계합니다. 브라우저에 방문 날짜와 매일 바뀌는 임의 번호를 저장합니다. 창술사는 검색·편집·저장 시 코어, 보석, 스킬·트포, 각인·슬롯, 특성 분포도 집계합니다. 중복 제거를 위해 서버와 캐릭터명을 일별 해시로 변환해 전송합니다. 다음 날 집계 후 해시를 지우고 분포는 30일간 보관합니다. 이름 원문·장비·전분·상담 내용은 통계에 보내지 않습니다.</p>
+          <p>방문·재방문, 화면 표시 시간, 직업별 캐릭터·서포터 조회 횟수와 실패 유형·시각(분 단위)·조회 경로·단계·응답 코드, 프리셋 적용·GPT 상담 결과를 집계합니다. 브라우저에 방문 날짜와 매일 바뀌는 임의 번호를 저장합니다. 창술사는 검색·편집·저장 시 코어, 보석, 스킬·트포, 각인·슬롯, 특성 분포도 집계합니다. 중복 제거를 위해 서버와 캐릭터명을 일별 해시로 변환해 전송합니다. 다음 날 집계 후 해시를 지우고 분포는 30일간 보관합니다. 이름 원문·장비·전분·상담 내용은 통계에 보내지 않습니다.</p>
           <label>
             <input type="checkbox" checked={noUsage} onChange={e=>disableUsage(setUsageDisabled(e.target.checked))} />
             이 브라우저에서 통계 수집 끄기

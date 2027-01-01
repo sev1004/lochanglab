@@ -2,6 +2,7 @@ import { useState } from "react";
 import { breakdownSummary, pinnacle, type Breakdown } from "../../lib/usage-breakdown";
 import { koreanDay } from "../../lib/usage";
 import { consultSummary, type HealthRow } from "../../lib/consult-health";
+import { lookupStages, type SearchRecord } from "../../lib/lostark-api/diagnostics";
 
 type Daily = {day:string; searches:number; p222:number; p333:number; p113:number; p122:number};
 type Count = {label:string; n:number};
@@ -25,8 +26,8 @@ function Ranking({title,items}:{title:string;items:Count[]}){
   );
 }
 
-export function Activity({rows,activity,consult,selected,today}:{
-  rows:Daily[]; activity:Breakdown[]; consult:HealthRow[]; selected:string; today:string;
+export function Activity({rows,activity,consult,searchErrors,selected,today}:{
+  rows:Daily[]; activity:Breakdown[]; consult:HealthRow[]; searchErrors:SearchRecord[]; selected:string; today:string;
 }){
   const [period,setPeriod]=useState(1);
   const from=koreanDay(Date.parse(selected+"T00:00:00+09:00")-(period-1)*86400000);
@@ -45,6 +46,8 @@ export function Activity({rows,activity,consult,selected,today}:{
     ...stats.presets,
   ].filter(p=>p.n).sort((a,b)=>b.n-a.n);
   const failures=sum(stats.failed)+sum(stats.supportFailed);
+  const records=searchErrors.filter(includes);
+  const recorded=records.reduce((n,r)=>n+r.n,0);
   return (
     <section className="consult-health usage-activity" data-ui-width-group="직업별 이용 통계">
       <header data-ui-width-row="">
@@ -71,6 +74,27 @@ export function Activity({rows,activity,consult,selected,today}:{
             <span key={title+":"+item.label}>{title} · {item.label} {fmt(item.n)}회</span>
           )))}
       </div>
+      {failures>0 && (
+        <details className="search-log" data-ui-width-row="">
+          <summary>검색 오류 상세 · {fmt(recorded)}회 기록</summary>
+          {failures>recorded && <small>상세 기록이 없는 {fmt(failures-recorded)}회는 위 합계에만 포함돼요.</small>}
+          {records.length>0 && (
+            <>
+              <small>한국 시간 기준 최근 1,000개 기록 중 선택 기간을 표시해요. 같은 분에 발생한 동일 오류는 합쳐요. 응답 코드가 없으면 —로 표시해요.</small>
+              <ol aria-label="검색 오류 상세 기록" tabIndex={0}>
+                {records.map(r=>(
+                  <li key={[r.day,r.minute,r.action,r.via,r.stage,r.http,r.upstream].join("|")}>
+                    <time>{r.day.slice(5)} {r.minute}</time>
+                    <b>{r.action.split(":")[1]} · {fmt(r.n)}회</b>
+                    <span>{r.action.startsWith("support_")?"서포터":"캐릭터"} · {r.via==="operator"?"운영":"개인"} API · {lookupStages[r.stage]}</span>
+                    <span>조회 서버 {r.http||"—"} · 로아 API {r.upstream||"—"}</span>
+                  </li>
+                ))}
+              </ol>
+            </>
+          )}
+        </details>
+      )}
       <div className="usage-split" data-ui-width-row="">
         <Ranking title="프리셋 적용" items={presets}/>
         <div className="usage-ranking">

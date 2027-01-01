@@ -1,13 +1,17 @@
 import {validBuild,withCombos} from "../../src/lib/build-usage.ts";
 import {detailedActions} from "../../src/lib/usage-breakdown.ts";
+import {validLookupDetail,type LookupDetail} from "../../src/lib/lostark-api/diagnostics.ts";
 import type { ConsultCost } from "../../src/lib/consult-cost.ts";
 import { isAttempt, outcomes, type Attempt } from "../../src/lib/consult-health.ts";
 const actions=["visit","time","search",...outcomes,"222","333","113","122",...detailedActions];
-type Event={action:typeof actions[number];day:string;id:string;returning:boolean;seconds:number};
+type Event={action:typeof actions[number];day:string;id:string;returning:boolean;seconds:number;diagnostic?:LookupDetail};
 const day=(now:number)=>new Date(now+32400000).toISOString().slice(0,10);
 export function validEvent(input:unknown,now:number):input is Event{
-  if(!input || typeof input!=="object" || Object.keys(input).length!==5)return false;
+  if(!input || typeof input!=="object")return false;
   const e=input as Event;
+  const extra=Object.hasOwn(e,"diagnostic");
+  if(Object.keys(e).length!==(extra?6:5))return false;
+  if(extra && (typeof e.action!=="string"||! /^(support_)?failed:/.test(e.action)||!validLookupDetail(e.diagnostic)))return false;
   return e.day===day(now) && typeof e.returning==="boolean" && typeof e.id==="string" &&
     /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(e.id) &&
     actions.includes(e.action) && Number.isInteger(e.seconds) &&
@@ -30,6 +34,9 @@ export class UsageStats {
     sql.exec("CREATE TABLE IF NOT EXISTS devices (digest TEXT PRIMARY KEY,code TEXT UNIQUE,expires INTEGER NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS consultStats(day TEXT,event TEXT,n INTEGER,PRIMARY KEY(day,event))");
     sql.exec("CREATE TABLE IF NOT EXISTS activity(day TEXT,action TEXT,n INTEGER,PRIMARY KEY(day,action))");
+    sql.exec(`CREATE TABLE IF NOT EXISTS searchErrors(
+      day TEXT,minute TEXT,action TEXT,via TEXT,stage TEXT,http INTEGER,upstream INTEGER,n INTEGER,
+      PRIMARY KEY(day,minute,action,via,stage,http,upstream))`);
     sql.exec("CREATE TABLE IF NOT EXISTS consultCosts(day TEXT PRIMARY KEY, requests INTEGER, questions INTEGER, retries INTEGER, missing INTEGER, input INTEGER, cached INTEGER, output INTEGER, costNano INTEGER, retryNano INTEGER)");
     sql.exec("CREATE TABLE IF NOT EXISTS seen (day TEXT,id TEXT,repeat INTEGER,search INTEGER,chat INTEGER,seconds INTEGER,p222 INTEGER,p333 INTEGER,p113 INTEGER,p122 INTEGER,PRIMARY KEY(day,id))");
     sql.exec("CREATE VIEW IF NOT EXISTS totals AS SELECT day,count(*) visitors,sum(repeat) returningUsers,sum(search) searches,sum(chat) chats,sum(chat>0) chatUsers,sum(seconds) seconds,sum(p222) p222,sum(p333) p333,sum(p113) p113,sum(p122) p122 FROM seen GROUP BY day");
@@ -45,6 +52,7 @@ export class UsageStats {
     sql.exec("DELETE FROM devices WHERE expires<=?",Date.now());
     sql.exec("DELETE FROM consultStats WHERE day < ?",day(Date.now()-30*86400000));
     sql.exec("DELETE FROM activity WHERE day < ?",day(Date.now()-30*86400000));
+    sql.exec("DELETE FROM searchErrors WHERE day < ?",day(Date.now()-30*86400000));
     sql.exec("DELETE FROM consultCosts WHERE day < ?",day(Date.now()-30*86400000));
     sql.exec("INSERT OR REPLACE INTO history SELECT * FROM totals WHERE day < ?",today);
     sql.exec("DELETE FROM seen WHERE day < ?",today);
@@ -114,7 +122,8 @@ export class UsageStats {
         const consult=[...sql.exec("SELECT day,event,n FROM consultStats WHERE day>=? ORDER BY day DESC",day(now-30*86400000))];
         const costs=[...sql.exec("SELECT * FROM consultCosts WHERE day>=? ORDER BY day DESC",day(now-30*86400000))];
         const activity=[...sql.exec("SELECT day,action,n FROM activity WHERE day>=? ORDER BY day DESC",day(now-30*86400000))];
-        return Response.json({rows,consult,costs,activity},{headers:{"Cache-Control":"no-store"}});
+        const searchErrors=[...sql.exec("SELECT * FROM searchErrors WHERE day>=? ORDER BY day DESC,minute DESC LIMIT 1000",day(now-30*86400000))];
+        return Response.json({rows,consult,costs,activity,searchErrors},{headers:{"Cache-Control":"no-store"}});
       }
       return Response.json(rows,{headers:{"Cache-Control":"no-store"}});
     }
@@ -133,6 +142,12 @@ export class UsageStats {
     // One event updates both views. Never attach the class or failure detail to a visitor.
     const detailed=detailedActions.has(e.action);
     if(detailed)sql.exec("INSERT INTO activity VALUES(?,?,1) ON CONFLICT(day,action) DO UPDATE SET n=n+1",e.day,e.action);
+    if(detailed && e.diagnostic){
+      const {via,stage,http,upstream}=e.diagnostic;
+      const minute=new Date(now+32400000).toISOString().slice(11,16);
+      sql.exec("INSERT INTO searchErrors VALUES(?,?,?,?,?,?,?,1) ON CONFLICT DO UPDATE SET n=n+1",
+        day(now),minute,e.action,via,stage,http,upstream);
+    }
     const category=detailed?e.action.split(":")[0]:e.action;
     for(const action of outcomes)if(category===action)this.count(e.day,action);
     const n=(a:string)=>Number(category===a);
@@ -204,7 +219,7 @@ export async function usageRoute(req:Request,env:UsageEnv,report:boolean){
   if(validBuild(data,day(Date.now()))){
     return store.fetch(new Request("https://internal/build",{method:"POST",body:JSON.stringify(data)}));
   }
-  if(size>256)return fail(413);
+  if(size>384)return fail(413);
   if(!validEvent(data,Date.now()))return fail(400);
   return store.fetch(new Request("https://internal/event",{method:"POST",body:JSON.stringify(data)}));
 }

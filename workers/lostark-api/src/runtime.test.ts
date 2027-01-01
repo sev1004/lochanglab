@@ -31,6 +31,9 @@ test("Coordinator executed error, cache and concurrency contracts", async (t) =>
       if (mode === "throw") throw new TypeError("secret-sentinel");
       if (mode === "timeout") throw new DOMException("secret-sentinel", "AbortError");
       if (mode === "json") return new Response("secret-sentinel");
+      if (mode === "null") return Response.json(null);
+      if (mode === "missing") return Response.json({ArmoryProfile:null});
+      if (mode === "invalid") return Response.json([]);
       if (typeof mode === "number") return new Response("", { status: mode, headers: { "Retry-After": "17" } });
     }
     return Response.json(endpoint === "armory" ? { ArmoryProfile: { CharacterName: "test" },
@@ -95,6 +98,21 @@ test("Coordinator executed error, cache and concurrency contracts", async (t) =>
       values.set("blocked-until:v1", Date.now() - 1);
       coordinator = new Coordinator(state, env);
       assert.equal((await query()).status, 200);
+    });
+    for (const [input,http,code,upstream] of [
+      ["null",404,"EMPTY_RESULT",200],["missing",502,"PROFILE_MISSING",200],
+      ["invalid",502,"INVALID_DATA",200],["json",502,"BAD_JSON",200],
+      ["timeout",504,"OPERATOR_TIMEOUT",0],["throw",502,"UPSTREAM_NETWORK",0],
+      [404,404,"CHARACTER_NOT_FOUND",404],[429,429,"RATE_LIMITED",429],
+      [500,502,"UPSTREAM_ERROR",500],[403,503,"OPERATOR_AUTH_UNAVAILABLE",403],
+    ] as const) await t.test("armory detail "+input,async()=>{
+      reset();endpointFailure="armory";mode=input;
+      const r=await query();
+      const {error}=await r.json();
+      assert.deepEqual([r.status,error.code,error.stage,error.upstream],[http,code,"armory",upstream]);
+      assert.equal(calls,1);
+      assert.ok(!JSON.stringify(error).includes("secret-sentinel"));
+      assert.ok(![...values.keys()].some(k=>k.startsWith("character:")));
     });
     for (const failure of ["timeout", "json"]) await t.test(failure + " is classified", async () => {
       reset(); mode = failure;

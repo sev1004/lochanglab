@@ -45,6 +45,26 @@ test("operator client maps structured errors without exposing upstream details",
   }
 });
 
+test("search diagnostic preserves only known causes, stage and status codes",async()=>{
+  const {lookupDiagnostic}=await import("../../src/lib/lostark-api/diagnostics.ts");
+  const original=globalThis.fetch;
+  try{
+    globalThis.fetch=async()=>Response.json({error:{code:"UPSTREAM_ERROR",stage:"arkpassive",upstream:503,message:"private"}},{status:502});
+    await assert.rejects(fetchCharacterFromOperator("example","https://example.test"),e=>{
+      assert.deepEqual(lookupDiagnostic(e),{code:"UPSTREAM_ERROR",detail:{via:"operator",stage:"arkpassive",http:502,upstream:503}});
+      return true;
+    });
+    globalThis.fetch=async()=>Response.json(null);
+    await assert.rejects(fetchCharacter("example","key"),e=>{
+      assert.deepEqual(lookupDiagnostic(e,true),{code:"EMPTY_RESULT",detail:{via:"personal",stage:"armory",http:0,upstream:200}});
+      return true;
+    });
+    globalThis.fetch=async()=>{throw new TypeError("private");};
+    await assert.rejects(fetchCharacterFromOperator("example","https://example.test"),e=>lookupDiagnostic(e).code==="NETWORK");
+    assert.equal(lookupDiagnostic(new TypeError("x"),false,"mapping").code,"MAPPING");
+  }finally{globalThis.fetch=original;}
+});
+
 test("operator lookup stays off by default and does not issue a network request", async () => {
   const originalFetch = globalThis.fetch;
   let called = false;

@@ -575,8 +575,8 @@ test("직업별 검색은 성공마다 한 번 집계하고 서포터, 실패, �
   }});
   const env={USAGE:{get:()=>stats,idFromName:String},USAGE_TOKEN:"admin",USAGE_RATE:{limit:async()=>({success:true})}};
   const day=koreanDay(Date.now()),id=crypto.randomUUID();
-  const add=(action:string)=>{
-    const body=JSON.stringify({action,day,id,returning:false,seconds:0});
+  const add=(action:string,diagnostic?:unknown)=>{
+    const body=JSON.stringify({action,day,id,returning:false,seconds:0,diagnostic});
     return usageRoute(new Request("https://host/v1/usage",{method:"POST",headers:{"Content-Length":String(Buffer.byteLength(body))},body}),env,false);
   };
   const read=(key:string)=>usageRoute(new Request("https://host/internal/usage?dashboard=1",{headers:{Authorization:"Bearer "+key}}),env,true);
@@ -603,6 +603,21 @@ test("직업별 검색은 성공마다 한 번 집계하고 서포터, 실패, �
   await stats.alarm();
   assert.equal(db.prepare("SELECT * FROM activity WHERE day='2000-01-01'").get(),undefined);
   assert.deepEqual((await (await read("admin")).json()).activity,report.activity);
+  const diag={stage:"armory",via:"operator",http:404,upstream:200};
+  assert.equal((await add("search:창술사",diag)).status,400);
+  for(const malformed of [{...diag,name:"leak"},{...diag,http:600},{...diag,stage:"secret"},{...diag,via:"key"}]){
+    assert.equal((await add("failed:조회 결과 없음",malformed)).status,400);
+  }
+  for(let i=0;i<2;i++)assert.equal((await add("failed:조회 결과 없음",diag)).status,204);
+  const recent=await (await read("admin")).json();
+  assert.equal(recent.rows[0].searches,4);
+  assert.equal(recent.searchErrors.reduce((n:number,r:{n:number})=>n+r.n,0),2);
+  const {n,minute,...safe}=recent.searchErrors[0];
+  assert.match(minute,/^\d\d:\d\d$/);
+  assert.deepEqual(safe,{...diag,day,action:"failed:조회 결과 없음"});
+  db.exec("UPDATE searchErrors SET day='2000-01-01'");
+  await stats.alarm();
+  assert.equal(db.prepare("SELECT * FROM searchErrors").get(),undefined);
   db.close();
 });
 
