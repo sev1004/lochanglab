@@ -628,6 +628,11 @@ test("트레이서 상담은 프리셋별 자료만 선별하고 두 코어 비�
  for(const key of ["셀레111","셀레333"])assert.ok(both.some(n=>n.build===key));
  const raw=tracerPayload(adviceRequest,"gpt-6-luna",true);
  assert.ok(raw.instructions.includes("재시도"));
+ const prose = new RegExp(raw.text.format.schema.properties.answer.pattern);
+ assert.ok(prose.test("셀레 111 신궁"));
+ assert.ok(!prose.test("피해량 22% 증가"));
+ assert.ok(validTracerAnswer({...reply,answer:"셀레 111 신궁"}, adviceRequest));
+ assert.ok(!validTracerAnswer({...reply,answer:"피해량 111% 증가"}, adviceRequest));
  assert.equal(raw.store,false);
 });
 test("트레이서 상담은 원본에 없는 순서의 DPS를 생성하지 않고 6가지 대안을 분리한다",()=>{
